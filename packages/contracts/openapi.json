@@ -1,0 +1,130 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TwinCut Control API",
+    "version": "1.0.0",
+    "description": "Authenticated control plane for TwinCut crash-consistent recovery rehearsals."
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "summary": "Process liveness probe",
+        "responses": { "200": { "description": "Live" } }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "Database readiness probe",
+        "responses": {
+          "200": { "description": "Ready" },
+          "503": { "description": "Not ready" }
+        }
+      }
+    },
+    "/api/v1/runs": {
+      "post": {
+        "summary": "Create a recovery rehearsal run",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateRunRequest" }
+            }
+          }
+        },
+        "responses": {
+          "202": { "description": "Accepted" },
+          "400": { "description": "Validation error" },
+          "401": { "description": "Unauthenticated" },
+          "403": { "description": "Forbidden" },
+          "409": { "description": "Idempotency conflict" },
+          "429": { "description": "Queue or rate limit exceeded" },
+          "503": { "description": "Admission closed" }
+        }
+      },
+      "get": {
+        "summary": "List runs in authenticated workspace",
+        "responses": { "200": { "description": "Run list" } }
+      }
+    },
+    "/api/v1/runs/{id}": {
+      "get": {
+        "summary": "Get run status, counts, and trials",
+        "responses": {
+          "200": { "description": "Run details" },
+          "404": { "description": "Not found" }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/events": {
+      "get": {
+        "summary": "Stream or poll run events (supports Last-Event-ID)",
+        "responses": { "200": { "description": "SSE stream or JSON events" } }
+      }
+    },
+    "/api/v1/runs/{id}/trials/{trialId}": {
+      "get": {
+        "summary": "Get redacted trial observations, timings, and rationale",
+        "responses": { "200": { "description": "Trial details" } }
+      }
+    },
+    "/api/v1/runs/{id}/cancel": {
+      "post": {
+        "summary": "Request idempotent run cancellation",
+        "responses": { "202": { "description": "Cancellation requested" } }
+      }
+    },
+    "/api/v1/runs/{id}/reconcile": {
+      "post": {
+        "summary": "Administrator-only reconciliation on saved ownership evidence",
+        "responses": {
+          "202": { "description": "Reconciliation completed or queued" },
+          "403": { "description": "Administrator role required" }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/report": {
+      "get": {
+        "summary": "Export redacted JSON or CSV report",
+        "responses": { "200": { "description": "Redacted report" } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreateRunRequest": {
+        "type": "object",
+        "required": ["scenario", "pairs", "policies"],
+        "properties": {
+          "scenario": { "type": "string", "enum": ["booking-v1", "retail-v1"] },
+          "pairs": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["P0", "P1", "P2", "A0", "A1", "A2"] },
+            "minItems": 1,
+            "maxItems": 6
+          },
+          "policies": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["fresh", "stable", "guard", "witness"] },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "lineAliases": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^L-\\d{4}$" },
+            "maxItems": 5
+          },
+          "hardenedConcurrent": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

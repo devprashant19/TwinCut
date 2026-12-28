@@ -41,9 +41,36 @@ importers:
       '@twincut/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@twincut/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@twincut/runner':
+        specifier: workspace:*
+        version: link:../runner
       '@twincut/telemetry':
         specifier: workspace:*
         version: link:../../packages/telemetry
+      '@twincut/virtax':
+        specifier: workspace:*
+        version: link:../../packages/virtax
+
+  apps/runner:
+    dependencies:
+      '@twincut/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@twincut/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@twincut/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@twincut/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
+      '@twincut/virtax':
+        specifier: workspace:*
+        version: link:../../packages/virtax
 
   packages/contracts:
     dependencies:

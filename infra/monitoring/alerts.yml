@@ -1,0 +1,24 @@
+groups:
+  - name: twincut-alerts
+    rules:
+      - alert: TwinCutResidualCleanupDebt
+        expr: twincut_residual_resources > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nonzero TwinCut owned residual resources detected"
+      - alert: TwinCutStalledPendingOperation
+        expr: twincut_oldest_pending_ms > 300000
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TwinCut operation exceeded TRIAL_TIMEOUT_MS"
+      - alert: TwinCutApiDown
+        expr: up{job="twincut-api"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "TwinCut control API unreachable"

@@ -1,0 +1,131 @@
+services:
+  db:
+    image: postgres:16.6-alpine@sha256:47d43479a58cf6beaa6ff48b99d04a13f6e409d124455d18d71a73a25f1cc5d2
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: twincut
+      POSTGRES_USER: ${POSTGRES_MIGRATOR_USER:-twincut_migrator}
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?POSTGRES_MIGRATOR_PASSWORD required}
+    volumes:
+      - twincut_release_pg:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_MIGRATOR_USER:-twincut_migrator} -d twincut"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    image: ${TWINCUT_API_IMAGE:?TWINCUT_API_IMAGE required}
+    command: ["node", "packages/db/dist/cli-migrate.js"]
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?MIGRATION_DATABASE_URL required}
+    networks:
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: ${TWINCUT_API_IMAGE:?TWINCUT_API_IMAGE required}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      TWINCUT_MODE: ${TWINCUT_MODE:?TWINCUT_MODE required}
+      DATABASE_URL: ${API_DATABASE_URL:?API_DATABASE_URL required}
+      APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN required}
+      OIDC_ISSUER: ${OIDC_ISSUER:?OIDC_ISSUER required}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?OIDC_CLIENT_ID required}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?OIDC_CLIENT_SECRET required}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET required}
+      FIXTURE_IMAGE: ${FIXTURE_IMAGE:?FIXTURE_IMAGE required}
+      ALLOW_NEW_RUNS: ${ALLOW_NEW_RUNS:-false}
+      MAX_ACTIVE_PAIRS: ${MAX_ACTIVE_PAIRS:-1}
+      CAPTURE_TIMEOUT_MS: ${CAPTURE_TIMEOUT_MS:-120000}
+      TRIAL_TIMEOUT_MS: ${TRIAL_TIMEOUT_MS:-300000}
+      REPORT_RETENTION_DAYS: ${REPORT_RETENTION_DAYS:-7}
+    networks:
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/ready || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  runner:
+    image: ${TWINCUT_RUNNER_IMAGE:?TWINCUT_RUNNER_IMAGE required}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      TWINCUT_MODE: ${TWINCUT_MODE:?TWINCUT_MODE required}
+      DATABASE_URL: ${RUNNER_DATABASE_URL:?RUNNER_DATABASE_URL required}
+      APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN required}
+      OIDC_ISSUER: ${OIDC_ISSUER:?OIDC_ISSUER required}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?OIDC_CLIENT_ID required}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?OIDC_CLIENT_SECRET required}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET required}
+      VIRTAX_API: ${VIRTAX_API:?VIRTAX_API required}
+      VIRTAX_API_KEY: ${VIRTAX_API_KEY:?VIRTAX_API_KEY required}
+      FIXTURE_IMAGE: ${FIXTURE_IMAGE:?FIXTURE_IMAGE required}
+      MAX_ACTIVE_PAIRS: ${MAX_ACTIVE_PAIRS:-1}
+      CAPTURE_TIMEOUT_MS: ${CAPTURE_TIMEOUT_MS:-120000}
+      TRIAL_TIMEOUT_MS: ${TRIAL_TIMEOUT_MS:-300000}
+    networks:
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    image: ${TWINCUT_WEB_IMAGE:?TWINCUT_WEB_IMAGE required}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      TWINCUT_MODE: ${TWINCUT_MODE:?TWINCUT_MODE required}
+      APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN required}
+      API_INTERNAL_URL: http://api:8080
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  gateway:
+    image: caddy:2.8.4-alpine@sha256:93f97a89fb6db7b0f74b4ed2f2b3a9163e4a97754f85a6f59e0d3d4a5d7f461f
+    restart: unless-stopped
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ../gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - twincut_caddy_data:/data
+      - twincut_caddy_config:/config
+    networks:
+      - internal
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  twincut_release_pg:
+  twincut_caddy_data:
+  twincut_caddy_config:

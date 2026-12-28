@@ -10,6 +10,9 @@
   },
   "dependencies": {
     "@twincut/contracts": "workspace:*",
-    "@twincut/telemetry": "workspace:*"
+    "@twincut/domain": "workspace:*",
+    "@twincut/runner": "workspace:*",
+    "@twincut/telemetry": "workspace:*",
+    "@twincut/virtax": "workspace:*"
   }
 }
