@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16.6-alpine@sha256:47d43479a58cf6beaa6ff48b99d04a13f6e409d124455d18d71a73a25f1cc5d2
+    container_name: twincut-local-db
+    environment:
+      POSTGRES_DB: twincut
+      POSTGRES_USER: twincut_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-twincut_local_dev_pw}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - twincut_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U twincut_migrator -d twincut"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  twincut_pg_data:
+    name: twincut_pg_data

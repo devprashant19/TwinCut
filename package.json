@@ -1,0 +1,42 @@
+{
+  "name": "twincut",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TwinCut — Crash-consistent point-in-time recovery & fork-based rehearsal for distributed transactions",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "bootstrap": "pnpm install --frozen-lockfile",
+    "doctor": "tsx scripts/doctor.ts",
+    "lint": "eslint apps packages scripts tests",
+    "typecheck": "pnpm -r --if-present build && pnpm -r --if-present typecheck",
+    "test": "vitest run",
+    "test:local": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run test:guest",
+    "test:guest": "python -m unittest discover -s tests/guest -p \"test_*.py\"",
+    "build": "pnpm -r --if-present build",
+    "smoke": "tsx apps/cli/src/main.ts smoke",
+    "matrix": "tsx apps/cli/src/main.ts matrix",
+    "inventory": "tsx apps/cli/src/main.ts inventory",
+    "reconcile": "tsx apps/cli/src/main.ts reconcile",
+    "ingest": "tsx apps/cli/src/main.ts ingest",
+    "verify-data": "tsx apps/cli/src/main.ts verify-data",
+    "benchmark": "tsx apps/cli/src/main.ts benchmark",
+    "replay": "tsx apps/cli/src/main.ts replay",
+    "test:e2e": "vitest run tests/e2e",
+    "verify-evidence": "tsx scripts/verify-evidence.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.2",
+    "eslint": "^9.17.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.19.0",
+    "vitest": "^2.1.8"
+  }
+}

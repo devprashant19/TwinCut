@@ -1,0 +1,38 @@
+# Dependencies & build artifacts
+node_modules/
+.pnpm-store/
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Local secrets & runtime overrides
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Databases & local state
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Installer, cluster & Terraform state
+.virtax-state/
+cluster.toml
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl.bak
+
+# Generated reports & private artifacts
+reports/
+artifacts/private/
+*.log

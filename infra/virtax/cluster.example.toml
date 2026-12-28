@@ -1,0 +1,16 @@
+# Virtax Single-Node Cluster Template (Inert Example)
+# Copy to a private directory outside Git (e.g. ~/.twincut-virtax/cluster.toml) before running virtax-install.
+
+[cluster]
+name = "twincut-lab"
+pool_type = "file"
+pool_path = "/var/lib/virtax/pool"
+
+[[nodes]]
+name = "worker-01"
+ssh = "operator@10.0.10.20"
+at = "10.0.10.20"
+outside_interface = "eth0"
+vm_cidr = "10.240.0.0/16"
+service_cidr = "10.241.0.0/16"
+ingress_addresses = ["10.0.10.20"]
