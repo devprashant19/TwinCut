@@ -1,0 +1,13 @@
+# Third-Party Notices & Attributions
+
+## Software Dependencies
+- **virtax** (`0.1.25`) — Boxd / Virtax microVM TypeScript SDK (`https://github.com/boxd-sh/virtax`)
+- **Fastify** (`^5.2.0`), `@fastify/cors`, `@fastify/rate-limit` — MIT License
+- **Next.js** (`^15.1.6`), **React** (`^19.0.0`) — MIT License
+- **node-postgres (`pg`)** (`^8.13.1`) — MIT License
+- **Zod** (`^3.24.1`) — MIT License
+- **Vitest** (`^2.1.8`), **pg-mem** (`^3.0.1`) — MIT / Apache-2.0 Licenses
+
+## Research & Benchmark Dataset
+- **Online Retail Dataset** — Chen, D. (2015), *Online Retail*, UCI Machine Learning Repository, DOI: `10.24432/C5BW33`, licensed under **CC BY 4.0** (`https://creativecommons.org/licenses/by/4.0/`). Used under `fixtures/retail-v1/manifest.json` as deterministic pseudonymous replay inputs (`L-0001`–`L-0005`).
+- **Conceptual References** — SQLite Atomic Commit (`sqlite.org/atomiccommit.html`), `agent-retry-idempotency-lab` (`fabioffigueiredo/agent-retry-idempotency-lab`), Stripe Idempotent Requests (`docs.stripe.com/api/idempotent_requests`).

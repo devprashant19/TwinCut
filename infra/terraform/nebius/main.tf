@@ -47,8 +47,9 @@ resource "nebius_compute_v1_instance" "virtax_worker" {
 
   network_interfaces = [
     {
-      name      = "eth0"
-      subnet_id = var.subnet_id
+      name       = "eth0"
+      subnet_id  = var.subnet_id
+      ip_address = {}
     }
   ]
 
@@ -84,6 +85,7 @@ resource "nebius_compute_v1_instance" "management_host" {
     {
       name              = "eth0"
       subnet_id         = var.subnet_id
+      ip_address        = {}
       public_ip_address = {}
     }
   ]

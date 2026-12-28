@@ -1,0 +1,13 @@
+# TwinCut 170-Second Demonstration Guide
+
+## Timeline (170 seconds)
+1. **0:00–0:15 (15s)** — Show two healthy services and explain how independent checkpoint skew creates hidden duplicate writes (`P2`) or confirmed missing orders (`A0`).
+2. **0:15–0:40 (25s)** — Walk through the five quiescent source checkpoints (`P`, `R0`, `R1`, `A`, `R2`) and verify RAM marker equality.
+3. **0:40–1:10 (30s)** — Run `P2 stable`: sender holds volatile key `k` in RAM without a receipt while receiver SQLite lost its cache entry (`R2`). Show the 2-row `DUP` outcome.
+4. **1:10–1:40 (30s)** — Run `P2 guard` on fresh siblings: receiver inspects durable `effects` before issuing, recovers original receipt `1`, and leaves 1 row (`PASS`).
+5. **1:40–2:05 (25s)** — Run `A0 guard`: sender holds confirmed receipt `1` while receiver SQLite is empty (`R0`). Guard refuses retry (`BLOCK`) instead of losing or fabricating state.
+6. **2:05–2:30 (25s)** — Display the 24-cell matrix (`16 PASS, 3 DUP, 2 MISSING, 3 BLOCK`), shuffled invariance, and cold disk-only control (marker changes on cold boot).
+7. **2:30–2:50 (20s)** — Verify cleanup (`make inventory MODE=local`) and minimal one-command local reproduction (`make smoke MODE=local`).
+
+## Scope Disclosure
+Local mode executes authentic Python 3.12 + SQLite + HTTP guest transactions under `FakeVirtaxProvider`. Live microVM memory-bearing forks require an authorized Linux kernel `>= 6.17` KVM worker running `virtax`.

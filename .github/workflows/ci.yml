@@ -1,0 +1,33 @@
+name: TwinCut Local CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-local:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bootstrap dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Local doctor check
+        run: pnpm exec tsx scripts/doctor.ts --mode local
+      - name: Lint, typecheck, unit/integration tests, guest tests, and build
+        run: pnpm run test:local && pnpm run build
+      - name: Release secret & gate checks
+        run: pnpm run test:e2e

@@ -1,0 +1,58 @@
+{
+  "runId": "32f8e3de-6be9-4f93-9ed0-8cfc5044af23",
+  "mode": "local",
+  "providerKind": "virtax-fake",
+  "summary": {
+    "total": 4,
+    "matched": 4,
+    "unsafe": 1,
+    "counts": {
+      "PASS": 2,
+      "DUP": 1,
+      "MISSING": 0,
+      "BLOCK": 1,
+      "CONFLICT": 0,
+      "UNKNOWN": 0
+    }
+  },
+  "cleanupClean": true,
+  "offlineOk": true,
+  "trials": [
+    {
+      "pair": "P2",
+      "policy": "stable",
+      "expected": "DUP",
+      "observed": "DUP",
+      "matched": true,
+      "unsafe": true,
+      "cleanupClean": true
+    },
+    {
+      "pair": "P2",
+      "policy": "guard",
+      "expected": "PASS",
+      "observed": "PASS",
+      "matched": true,
+      "unsafe": false,
+      "cleanupClean": true
+    },
+    {
+      "pair": "A0",
+      "policy": "guard",
+      "expected": "BLOCK",
+      "observed": "BLOCK",
+      "matched": true,
+      "unsafe": false,
+      "cleanupClean": true
+    },
+    {
+      "pair": "A1",
+      "policy": "stable",
+      "expected": "PASS",
+      "observed": "PASS",
+      "matched": true,
+      "unsafe": false,
+      "cleanupClean": true
+    }
+  ]
+}
