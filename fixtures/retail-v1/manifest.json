@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "v1",
+  "source": {
+    "citation": "Chen, D. (2015), Online Retail, UCI Machine Learning Repository",
+    "doi": "10.24432/C5BW33",
+    "license": "CC BY 4.0",
+    "landingUrl": "https://archive.ics.uci.edu/dataset/352/online+retail",
+    "archiveUrl": "https://archive.ics.uci.edu/static/public/352/online+retail.zip"
+  },
+  "retrievedAtUtc": "2026-12-28T19:11:32.917900+00:00",
+  "datasetDigest": "43465a06f2ccf7c8b5bd2892bc7defb52f97487934fe93b16ae4c3936424676d",
+  "sheetName": "Online Retail",
+  "totalInputRows": 541909,
+  "acceptedCount": 530104,
+  "excludedCounts": {
+    "missing": 0,
+    "malformed": 0,
+    "cancelled": 9288,
+    "nonpositive": 2517,
+    "nonfinite": 0
+  },
+  "selectedLines": [
+    {
+      "lineId": "ret_5b2ef7d696d4be7c2332",
+      "selectionHash": "00001fa79469ccbadef91a4d3584151bc039879b7645ed8f07c36826da08b187",
+      "invoiceGroup": "d49771e68fb7",
+      "stockCode": "22604",
+      "quantity": 6,
+      "unitPriceGbp": "2.55",
+      "canonicalPayload": "{\"stockCode\":\"22604\",\"quantity\":6,\"unitPriceGbp\":\"2.55\"}",
+      "rowOrdinal": 509485,
+      "lineAlias": "L-0001"
+    },
+    {
+      "lineId": "ret_b593a9cea9a1a1f78bc2",
+      "selectionHash": "000074482f860e5661d4c7ce7a0c773d4c64dad5e096b4da4b73767efe92a4de",
+      "invoiceGroup": "5ba98c48ca48",
+      "stockCode": "22245",
+      "quantity": 24,
+      "unitPriceGbp": "0.85",
+      "canonicalPayload": "{\"stockCode\":\"22245\",\"quantity\":24,\"unitPriceGbp\":\"0.85\"}",
+      "rowOrdinal": 91581,
+      "lineAlias": "L-0002"
+    },
+    {
+      "lineId": "ret_45246b262bd913ff60b5",
+      "selectionHash": "000079238ac638fc47a04e79b3934120ac3708b85f976a4b2d6b86ac9180efaa",
+      "invoiceGroup": "aa0105a91fa2",
+      "stockCode": "21972",
+      "quantity": 2,
+      "unitPriceGbp": "1.45",
+      "canonicalPayload": "{\"stockCode\":\"21972\",\"quantity\":2,\"unitPriceGbp\":\"1.45\"}",
+      "rowOrdinal": 211471,
+      "lineAlias": "L-0003"
+    },
+    {
+      "lineId": "ret_3edf8ed0148ff607b868",
+      "selectionHash": "00008e2c63260752b2c5974affb1a9c5f697bb3cf60b8b424c043f1f615f5c55",
+      "invoiceGroup": "3f51fd541a7b",
+      "stockCode": "22720",
+      "quantity": 2,
+      "unitPriceGbp": "4.95",
+      "canonicalPayload": "{\"stockCode\":\"22720\",\"quantity\":2,\"unitPriceGbp\":\"4.95\"}",
+      "rowOrdinal": 113422,
+      "lineAlias": "L-0004"
+    },
+    {
+      "lineId": "ret_ec8330da1438865c5424",
+      "selectionHash": "0000a29629df118e4fad400c5990045491797afc737f60b783d8c5be4fe6d606",
+      "invoiceGroup": "00e5a27922f5",
+      "stockCode": "84581",
+      "quantity": 4,
+      "unitPriceGbp": "3.75",
+      "canonicalPayload": "{\"stockCode\":\"84581\",\"quantity\":4,\"unitPriceGbp\":\"3.75\"}",
+      "rowOrdinal": 332477,
+      "lineAlias": "L-0005"
+    }
+  ],
+  "archiveSha256": "f5385cbb54bbebf7196389109c6b0621faab0c304e3702548165e71c84aede8b",
+  "archiveBytes": 23715478,
+  "resourceName": "Online Retail.xlsx"
+}

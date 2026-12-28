@@ -1,0 +1,8 @@
+{
+  "P0": { "fresh": "PASS", "stable": "PASS", "guard": "PASS", "witness": "BLOCK" },
+  "P1": { "fresh": "DUP", "stable": "PASS", "guard": "PASS", "witness": "PASS" },
+  "P2": { "fresh": "DUP", "stable": "DUP", "guard": "PASS", "witness": "PASS" },
+  "A0": { "fresh": "MISSING", "stable": "MISSING", "guard": "BLOCK", "witness": "BLOCK" },
+  "A1": { "fresh": "PASS", "stable": "PASS", "guard": "PASS", "witness": "PASS" },
+  "A2": { "fresh": "PASS", "stable": "PASS", "guard": "PASS", "witness": "PASS" }
+}
