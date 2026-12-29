@@ -1,3 +1,5 @@
+data "aws_caller_identity" "current" {}
+
 data "aws_ami" "ubuntu_noble" {
   most_recent = true
   owners      = ["099720109477"] # Canonical
@@ -124,8 +126,18 @@ resource "aws_instance" "virtax_worker" {
   user_data_base64            = base64encode(local.worker_cloud_init)
   user_data_replace_on_change = true
 
-  cpu_options {
-    nested_virtualization = var.enable_nested_virtualization ? "enabled" : "disabled"
+  dynamic "cpu_options" {
+    for_each = var.enable_nested_virtualization ? [1] : []
+    content {
+      nested_virtualization = "enabled"
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.expected_account_id == "" || data.aws_caller_identity.current.account_id == var.expected_account_id
+      error_message = "Refusing AWS provisioning: active caller account does not match expected_account_id."
+    }
   }
 
   dynamic "instance_market_options" {
@@ -154,4 +166,51 @@ resource "aws_instance" "virtax_worker" {
 
   tags        = merge(local.common_tags, { Name = "twincut-aws-virtax-worker" })
   volume_tags = merge(local.common_tags, { Name = "twincut-aws-virtax-worker-root" })
+}
+
+# Cloud-native external automatic termination via AWS EventBridge Scheduler (independent of local PC or guest OS)
+data "aws_iam_policy_document" "scheduler_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "worker_terminator" {
+  name_prefix        = "twincut-ec2-reaper-"
+  assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
+  tags               = local.common_tags
+}
+
+data "aws_iam_policy_document" "worker_terminator" {
+  statement {
+    actions   = ["ec2:TerminateInstances"]
+    resources = [aws_instance.virtax_worker.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "worker_terminator" {
+  name   = "terminate-owned-virtax-worker"
+  role   = aws_iam_role.worker_terminator.id
+  policy = data.aws_iam_policy_document.worker_terminator.json
+}
+
+resource "aws_scheduler_schedule" "worker_auto_terminate" {
+  name_prefix                  = "twincut-reap-"
+  schedule_expression          = "at(${trimsuffix(var.expires_at_utc, "Z")})"
+  schedule_expression_timezone = "UTC"
+  action_after_completion      = "DELETE"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = "arn:aws:scheduler:::aws-sdk:ec2:terminateInstances"
+    role_arn = aws_iam_role.worker_terminator.arn
+    input    = jsonencode({ InstanceIds = [aws_instance.virtax_worker.id] })
+  }
 }

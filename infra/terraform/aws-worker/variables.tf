@@ -39,9 +39,15 @@ variable "owner_label" {
   description = "Named cost and cleanup owner tag"
 }
 
+variable "expected_account_id" {
+  type        = string
+  description = "Mandatory 12-digit AWS account guard; provisioning aborts if active caller account differs"
+  default     = ""
+}
+
 variable "expires_at_utc" {
   type        = string
-  description = "Mandatory ISO-8601 UTC deadline tag enforced by external scripts/aws-reap.ts"
+  description = "Mandatory ISO-8601 UTC deadline (YYYY-MM-DDTHH:MM:SSZ) enforced by AWS EventBridge Scheduler"
 }
 
 variable "operator_ssh_public_key" {
