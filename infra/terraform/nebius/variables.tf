@@ -5,8 +5,8 @@ variable "project_id" {
 
 variable "region" {
   type        = string
-  description = "Nebius region (e.g. eu-north1)"
-  default     = "eu-north1"
+  description = "Nebius region (e.g. eu-west1)"
+  default     = "eu-west1"
 }
 
 variable "subnet_id" {
@@ -27,7 +27,7 @@ variable "expires_at_utc" {
 variable "worker_platform" {
   type        = string
   description = "CPU-only Nebius compute platform (verified for KVM before apply)"
-  default     = "cpu-e2"
+  default     = "cpu-d3"
 }
 
 variable "worker_preset" {
