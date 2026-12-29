@@ -4,7 +4,7 @@ MODE ?= local
 RUN_ID ?=
 EVIDENCE_DIR ?=
 
-.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence audit
+.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence audit cloud-inventory cloud-reap
 
 bootstrap:
 	pnpm install --frozen-lockfile
@@ -59,3 +59,9 @@ verify-evidence:
 
 audit:
 	pnpm exec tsx scripts/verify-evidence.ts --audit
+
+cloud-inventory:
+	pnpm exec tsx scripts/nebius-reap.ts
+
+cloud-reap:
+	pnpm exec tsx scripts/nebius-reap.ts --apply

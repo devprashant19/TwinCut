@@ -76,9 +76,3 @@ variable "worker_public_ip" {
   description = "Assign a temporary public IP to the worker ONLY during initial Phase 02 capability verification"
   default     = false
 }
-
-variable "worker_auto_shutdown_minutes" {
-  type        = number
-  description = "Automatic OS halt timer in minutes so ephemeral worker compute spend stops inside the time envelope"
-  default     = 115
-}

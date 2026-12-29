@@ -12,7 +12,7 @@ resource "nebius_compute_v1_disk" "virtax_worker_boot" {
   parent_id      = var.project_id
   size_gibibytes = var.virtax_worker_disk_gb
   type           = "NETWORK_SSD"
-  labels         = local.common_labels
+  labels         = merge(local.common_labels, { role = "ephemeral-virtax-worker" })
 
   source_image_id     = startswith(var.ubuntu_image_family, "computeimage-") ? var.ubuntu_image_family : null
   source_image_family = startswith(var.ubuntu_image_family, "computeimage-") ? null : { image_family = var.ubuntu_image_family }
@@ -65,8 +65,6 @@ resource "nebius_compute_v1_instance" "virtax_worker" {
         sudo: ALL=(ALL) NOPASSWD:ALL
         ssh_authorized_keys:
           - ${var.operator_ssh_public_key}
-    runcmd:
-      - [ sh, -c, "shutdown -P +${var.worker_auto_shutdown_minutes} 'TwinCut bounded lab auto-halt timer expired' || true" ]
   YAML
 }
 
