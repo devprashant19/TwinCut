@@ -117,6 +117,8 @@ async function main(): Promise<number> {
     extraSecrets: [
       mergedEnv.NEBIUS_API_KEY ?? "",
       mergedEnv.NEBIUS_SECRET_KEY ?? "",
+      mergedEnv.NEBIUS_IAM_TOKEN ?? "",
+      mergedEnv.NEBIUS_PRIVATE_KEY_FILE ?? "",
       mergedEnv.VIRTAX_API_KEY ?? "",
       mergedEnv.OIDC_CLIENT_SECRET ?? "",
       mergedEnv.SESSION_SECRET ?? "",
@@ -171,12 +173,22 @@ async function main(): Promise<number> {
 
   if (requestedMode === "live") {
     const nebiusCli = tryExec("nebius version");
+    const hasSaEnv =
+      Boolean(mergedEnv.NEBIUS_SA_ID) &&
+      Boolean(mergedEnv.NEBIUS_PUBLIC_KEY_ID) &&
+      Boolean(mergedEnv.NEBIUS_PRIVATE_KEY_FILE) &&
+      fs.existsSync(mergedEnv.NEBIUS_PRIVATE_KEY_FILE ?? "");
+    const hasIamToken = Boolean(mergedEnv.NEBIUS_IAM_TOKEN);
     checks.push({
-      name: "nebius_iam_cli",
-      status: nebiusCli.ok ? "PASS" : "BLOCKED",
+      name: "nebius_iam_auth",
+      status: nebiusCli.ok || hasSaEnv || hasIamToken ? "PASS" : "BLOCKED",
       detail: nebiusCli.ok
         ? `nebius CLI present (${nebiusCli.out})`
-        : "nebius CLI / Compute IAM profile missing; cannot verify project/subnet/quotas",
+        : hasSaEnv
+          ? "Nebius service-account keypair env configured (PEM readable; redacted)"
+          : hasIamToken
+            ? "NEBIUS_IAM_TOKEN configured (redacted)"
+            : "nebius CLI / Compute IAM profile missing; cannot verify project/subnet/quotas",
     });
 
     if (mergedEnv.NEBIUS_API_KEY && mergedEnv.NEBIUS_SECRET_KEY) {
