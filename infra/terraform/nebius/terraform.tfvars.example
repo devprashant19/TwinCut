@@ -6,5 +6,6 @@ expires_at_utc          = "2027-01-03T00:00:00Z"
 worker_platform         = "cpu-e2"
 worker_preset           = "8vcpu-32gb"
 mgmt_preset             = "4vcpu-16gb"
-ubuntu_image_family     = "computeimage-e00xxxxxxxxxxx"
+ubuntu_image_family     = "ubuntu24.04-driverless"
 operator_ssh_public_key = "ssh-ed25519 AAAA... replace-before-apply"
+use_service_account_env = false

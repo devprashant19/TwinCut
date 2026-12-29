@@ -58,3 +58,9 @@ variable "virtax_worker_disk_gb" {
   description = "SSD size in GiB for Virtax local file pool and OS"
   default     = 120
 }
+
+variable "use_service_account_env" {
+  type        = bool
+  description = "Read service account credentials from NEBIUS_SA_ID, NEBIUS_PUBLIC_KEY_ID, and NEBIUS_PRIVATE_KEY_FILE"
+  default     = false
+}

@@ -14,7 +14,8 @@ resource "nebius_compute_v1_disk" "virtax_worker_boot" {
   type           = "NETWORK_SSD"
   labels         = local.common_labels
 
-  source_image_id = var.ubuntu_image_family
+  source_image_id     = startswith(var.ubuntu_image_family, "computeimage-") ? var.ubuntu_image_family : null
+  source_image_family = startswith(var.ubuntu_image_family, "computeimage-") ? null : { image_family = var.ubuntu_image_family }
 }
 
 resource "nebius_compute_v1_disk" "mgmt_boot" {
@@ -24,7 +25,8 @@ resource "nebius_compute_v1_disk" "mgmt_boot" {
   type           = "NETWORK_SSD"
   labels         = merge(local.common_labels, { role = "durable-management" })
 
-  source_image_id = var.ubuntu_image_family
+  source_image_id     = startswith(var.ubuntu_image_family, "computeimage-") ? var.ubuntu_image_family : null
+  source_image_family = startswith(var.ubuntu_image_family, "computeimage-") ? null : { image_family = var.ubuntu_image_family }
 }
 
 # Dedicated single-node Virtax KVM worker (no public IP; reachable only from private management subnet)
