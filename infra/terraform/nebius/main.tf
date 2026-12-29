@@ -9,12 +9,9 @@ locals {
   operator_cloud_init = join("\n", [
     "#cloud-config",
     "users:",
-    "  - default",
-    "  - name: operator",
-    "    groups: sudo",
+    "  - name: twincut",
     "    sudo: ALL=(ALL) NOPASSWD:ALL",
     "    shell: /bin/bash",
-    "    lock_passwd: true",
     "    ssh_authorized_keys:",
     "      - ${trimspace(var.operator_ssh_public_key)}",
     "",
