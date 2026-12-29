@@ -1,0 +1,157 @@
+data "aws_ami" "ubuntu_noble" {
+  most_recent = true
+  owners      = ["099720109477"] # Canonical
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+locals {
+  resolved_ami = var.ubuntu_ami_id != "" ? var.ubuntu_ami_id : data.aws_ami.ubuntu_noble.id
+
+  common_tags = {
+    App       = "twincut"
+    ManagedBy = "terraform"
+    Owner     = var.owner_label
+    ExpiresAt = var.expires_at_utc
+    Role      = "ephemeral-virtax-worker"
+  }
+
+  worker_cloud_init = join("\n", [
+    "#cloud-config",
+    "package_update: true",
+    "packages:",
+    "  - wireguard",
+    "  - ufw",
+    "users:",
+    "  - name: twincut",
+    "    sudo: ALL=(ALL) NOPASSWD:ALL",
+    "    shell: /bin/bash",
+    "    ssh_authorized_keys:",
+    "      - ${trimspace(var.operator_ssh_public_key)}",
+    "runcmd:",
+    "  - [ ufw, allow, from, \"${var.operator_ssh_cidr}\", to, any, port, \"22\", proto, tcp ]",
+    "  - [ ufw, allow, from, \"${var.management_public_ip_cidr}\", to, any, port, \"${var.wireguard_listen_port}\", proto, udp ]",
+    "  - [ ufw, allow, in, on, wg0, to, any, port, \"7400\", proto, tcp ]",
+    "  - [ ufw, --force, enable ]",
+    "  - [ iptables, -I, OUTPUT, 1, -d, \"169.254.169.254/32\", -m, owner, !, --uid-owner, root, -j, DROP ]",
+    "",
+  ])
+}
+
+resource "aws_vpc" "worker" {
+  cidr_block           = "10.88.0.0/24"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags                 = merge(local.common_tags, { Name = "twincut-aws-worker-vpc" })
+}
+
+resource "aws_internet_gateway" "worker" {
+  vpc_id = aws_vpc.worker.id
+  tags   = merge(local.common_tags, { Name = "twincut-aws-worker-igw" })
+}
+
+resource "aws_subnet" "worker_public" {
+  vpc_id                  = aws_vpc.worker.id
+  cidr_block              = "10.88.0.0/26"
+  map_public_ip_on_launch = true
+  tags                    = merge(local.common_tags, { Name = "twincut-aws-worker-subnet" })
+}
+
+resource "aws_route_table" "worker" {
+  vpc_id = aws_vpc.worker.id
+
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.worker.id
+  }
+
+  tags = merge(local.common_tags, { Name = "twincut-aws-worker-rt" })
+}
+
+resource "aws_route_table_association" "worker" {
+  subnet_id      = aws_subnet.worker_public.id
+  route_table_id = aws_route_table.worker.id
+}
+
+# Strict boundary: allow SSH from operator /32 and WireGuard UDP strictly from Nebius management /32.
+# Virtax port 7400 MUST NEVER be exposed publicly here; traffic arrives solely over encrypted wg0.
+resource "aws_security_group" "virtax_worker" {
+  name        = "twincut-aws-virtax-worker-sg"
+  description = "Allows SSH from operator and WireGuard UDP from Nebius management host only; blocks public Virtax API"
+  vpc_id      = aws_vpc.worker.id
+
+  ingress {
+    description = "Operator SSH bootstrap & preflight"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.operator_ssh_cidr]
+  }
+
+  ingress {
+    description = "Encrypted WireGuard tunnel from Nebius management host only"
+    from_port   = var.wireguard_listen_port
+    to_port     = var.wireguard_listen_port
+    protocol    = "udp"
+    cidr_blocks = [var.management_public_ip_cidr]
+  }
+
+  egress {
+    description = "Outbound updates, OCI image pulls, and WireGuard return traffic"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = merge(local.common_tags, { Name = "twincut-aws-virtax-worker-sg" })
+}
+
+resource "aws_instance" "virtax_worker" {
+  ami                         = local.resolved_ami
+  instance_type               = var.instance_type
+  subnet_id                   = aws_subnet.worker_public.id
+  vpc_security_group_ids      = [aws_security_group.virtax_worker.id]
+  associate_public_ip_address = true
+  user_data_base64            = base64encode(local.worker_cloud_init)
+  user_data_replace_on_change = true
+
+  cpu_options {
+    nested_virtualization = var.enable_nested_virtualization ? "enabled" : "disabled"
+  }
+
+  dynamic "instance_market_options" {
+    for_each = var.use_spot ? [1] : []
+    content {
+      market_type = "spot"
+      spot_options {
+        instance_interruption_behavior = "terminate"
+      }
+    }
+  }
+
+  # Enforce IMDSv2 + hop limit 1 so nested L2 microVMs cannot query L1 host instance metadata
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = var.root_volume_gb
+    encrypted             = true
+    delete_on_termination = true
+  }
+
+  tags        = merge(local.common_tags, { Name = "twincut-aws-virtax-worker" })
+  volume_tags = merge(local.common_tags, { Name = "twincut-aws-virtax-worker-root" })
+}

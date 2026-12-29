@@ -9,3 +9,8 @@
 - **`apps/runner`**: 5-point quiescent capture, isolated sibling restoration, matrix & retail replay, and dependency-ordered crash-safe cleanup/reconciliation.
 - **`apps/api`**: Fastify REST + SSE control plane with RBAC (`viewer`, `operator`, `administrator`), rate limits, maintenance switch, Prometheus `/metrics`, and OpenAPI 3.1.
 - **`apps/web`**: Next.js operator dashboard with 5-point timeline, 6×4 matrix, side-by-side `P2 stable` vs `P2 guard` comparison, and accessible inspection drawer.
+
+## Infrastructure Topology & Private Control Link
+- **Preferred (Pure Nebius)**: Nebius management host (`gateway`, `web`, `api`, `runner`, `db`, Nebius S3 Object Storage) + dedicated Nebius KVM worker (`ubuntu24.04-driverless` + kernel `>= 6.17` when Nebius enables nested virtualization `svm`/`vmx`).
+- **Hybrid Nebius + AWS Worker (Active Fallback)**: Nebius hosts the management stack (`twincut-management`, Caddy TLS `gateway`, `web`, `api`, `runner`, PostgreSQL 16, S3); AWS EC2 (`infra/terraform/aws-worker`, e.g. `m8i-flex.2xlarge` or `m8i.2xlarge` with `cpu_options.nested_virtualization = "enabled"`, `120 GiB` encrypted `gp3`) hosts ONLY the Virtax KVM worker. The runner connects strictly over a WireGuard (`wg0`, UDP `51820` restricted to the management host `/32`, `10.99.0.1 <-> 10.99.0.2:7400`) + `VIRTAX_API_KEY`/TLS boundary; Virtax control ports are never exposed publicly.
+- **Secondary Fallback (GCP)**: GCP Compute Engine (`n2-standard-8`, `--enable-nested-virtualization`) remains documented as a secondary worker fallback if needed.

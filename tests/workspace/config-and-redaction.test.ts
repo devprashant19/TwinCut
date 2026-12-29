@@ -37,6 +37,27 @@ describe("Phase 01 contracts, startup modes, and log redaction", () => {
     ).toThrow(/Security boundary violation/);
   });
 
+  it("rejects public plaintext HTTP VIRTAX_API URLs while permitting WireGuard RFC1918 or HTTPS endpoints", () => {
+    const base = {
+      TWINCUT_MODE: "live",
+      DATABASE_URL: "postgres://u:p@127.0.0.1:5432/twincut",
+      APP_ORIGIN: "https://twincut.example.com",
+      OIDC_ISSUER: "https://auth.example.com",
+      OIDC_CLIENT_ID: "cid",
+      OIDC_CLIENT_SECRET: "supersecret",
+      SESSION_SECRET: "a".repeat(32),
+      FIXTURE_IMAGE: `ghcr.io/org/guest@sha256:${"a".repeat(64)}`,
+      VIRTAX_API_KEY: "vx_secret_canary_value",
+    };
+
+    expect(() =>
+      parseRuntimeConfig({ ...base, VIRTAX_API: "http://198.51.100.20:7400" }, "runner"),
+    ).toThrow(/VIRTAX_API/);
+
+    const wg = parseRuntimeConfig({ ...base, VIRTAX_API: "http://10.99.0.2:7400" }, "runner");
+    expect(wg.TWINCUT_MODE).toBe("live");
+  });
+
   it("redacts authorization, cookies, retry keys, and canary secrets from JSON logs", () => {
     const lines: string[] = [];
     const canary = "canary-secret-token-987654";

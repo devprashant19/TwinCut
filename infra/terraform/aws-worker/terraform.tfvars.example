@@ -1,0 +1,10 @@
+aws_region                   = "us-east-1"
+instance_type                = "m8i-flex.2xlarge"
+enable_nested_virtualization = true
+use_spot                     = false
+root_volume_gb               = 120
+owner_label                  = "operator-name"
+expires_at_utc               = "2027-01-03T00:00:00Z"
+operator_ssh_public_key      = "ssh-ed25519 AAAA... replace-before-apply"
+operator_ssh_cidr            = "203.0.113.10/32"
+management_public_ip_cidr    = "198.51.100.20/32"

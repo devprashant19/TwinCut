@@ -4,7 +4,7 @@ MODE ?= local
 RUN_ID ?=
 EVIDENCE_DIR ?=
 
-.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence audit cloud-inventory cloud-reap
+.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence audit cloud-inventory cloud-reap aws-inventory aws-reap
 
 bootstrap:
 	pnpm install --frozen-lockfile
@@ -65,3 +65,9 @@ cloud-inventory:
 
 cloud-reap:
 	pnpm exec tsx scripts/nebius-reap.ts --apply
+
+aws-inventory:
+	pnpm exec tsx scripts/aws-reap.ts
+
+aws-reap:
+	pnpm exec tsx scripts/aws-reap.ts --apply

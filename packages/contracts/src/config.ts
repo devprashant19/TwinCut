@@ -25,6 +25,21 @@ const LocalConfigSchema = z.object({
   REPORT_RETENTION_DAYS: z.coerce.number().int().min(1).default(7),
 });
 
+function isPrivateOrEncryptedControlUrl(rawUrl: string): boolean {
+  const u = new URL(rawUrl);
+  if (u.protocol === "https:") return true;
+  if (u.protocol !== "http:") return false;
+  const host = u.hostname.toLowerCase();
+  if (host === "127.0.0.1" || host === "localhost" || host === "::1" || host.endsWith(".internal")) {
+    return true;
+  }
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 const LiveConfigSchema = z.object({
   TWINCUT_MODE: z.literal("live"),
   DATABASE_URL: z.string().url(),
@@ -34,7 +49,12 @@ const LiveConfigSchema = z.object({
   OIDC_CLIENT_ID: z.string().min(1),
   OIDC_CLIENT_SECRET: z.string().min(8),
   SESSION_SECRET: z.string().min(32),
-  VIRTAX_API: z.string().url(),
+  VIRTAX_API: z
+    .string()
+    .url()
+    .refine(isPrivateOrEncryptedControlUrl, {
+      message: "VIRTAX_API must use HTTPS or an encrypted private/WireGuard RFC1918 endpoint (never public plaintext HTTP)",
+    }),
   VIRTAX_API_KEY: z.string().min(12),
   FIXTURE_IMAGE: z.string().regex(/@sha256:[a-f0-9]{64}$/, {
     message: "FIXTURE_IMAGE must be pinned to an immutable @sha256 digest in live mode",

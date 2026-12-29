@@ -1,8 +1,9 @@
 # TwinCut Deployment & Rollback Runbook
 
 ## Architecture Boundary
-- The management Compose stack (`infra/compose/release.yaml`) runs `db`, `migrate`, `api`, `runner`, `web`, and `gateway` on a private management host.
-- The Virtax hypervisor (`virtax-control`, `virtax-worker`, `/dev/kvm`, local file pool) runs separately on a dedicated Linux worker (`infra/terraform/nebius`). Never co-locate or upgrade Virtax automatically with web deployments.
+- The management Compose stack (`infra/compose/release.yaml`) runs `db`, `migrate`, `api`, `runner`, `web`, and `gateway` on a private Nebius management host, alongside Nebius S3-compatible object storage.
+- **Worker Placement**: Pure Nebius KVM worker (`infra/terraform/nebius`) is preferred when nested `svm`/`vmx` is enabled. Where standard Nebius VMs do not expose nested virtualization, deploy the worker via `infra/terraform/aws-worker` (`m8i-flex.2xlarge` / `m8i.2xlarge`, `cpu_options.nested_virtualization = "enabled"`, IMDSv2 hop-limit `1`, GCP `n2-standard-8` secondary fallback).
+- **Encrypted Private Link (`wg0`)**: Connect the Nebius management `runner` to the remote Virtax worker strictly over WireGuard (`UDP 51820` allowed ONLY from the Nebius management `/32`, binding `VIRTAX_API` inside `10.99.0.2:7400` + `VIRTAX_API_KEY`, never exposing TCP `7400` publicly). Configure `wg0` up before bringing up `runner` (`extra_hosts` / host gateway route).
 - Only `gateway` (TLS Caddy on port 443) is exposed to authorized operators; `/api/*` disables response buffering (`flush_interval -1`) for SSE streams.
 
 ## Pre-Deployment Checklist
