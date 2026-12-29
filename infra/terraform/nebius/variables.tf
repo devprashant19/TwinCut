@@ -64,3 +64,21 @@ variable "use_service_account_env" {
   description = "Read service account credentials from NEBIUS_SA_ID, NEBIUS_PUBLIC_KEY_ID, and NEBIUS_PRIVATE_KEY_FILE"
   default     = false
 }
+
+variable "enable_management" {
+  type        = bool
+  description = "Provision the TwinCut management VM (keep false during initial worker-only KVM verification)"
+  default     = true
+}
+
+variable "worker_public_ip" {
+  type        = bool
+  description = "Assign a temporary public IP to the worker ONLY during initial Phase 02 capability verification"
+  default     = false
+}
+
+variable "worker_auto_shutdown_minutes" {
+  type        = number
+  description = "Automatic OS halt timer in minutes so ephemeral worker compute spend stops inside the time envelope"
+  default     = 115
+}

@@ -5,5 +5,5 @@ output "virtax_worker_id" {
 
 output "management_host_id" {
   description = "Resource ID of the TwinCut management instance"
-  value       = nebius_compute_v1_instance.management_host.id
+  value       = one(nebius_compute_v1_instance.management_host[*].id)
 }
