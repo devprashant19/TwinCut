@@ -5,6 +5,20 @@ locals {
     owner      = var.owner_label
     expires_at = var.expires_at_utc
   }
+
+  operator_cloud_init = join("\n", [
+    "#cloud-config",
+    "users:",
+    "  - default",
+    "  - name: operator",
+    "    groups: sudo",
+    "    sudo: ALL=(ALL) NOPASSWD:ALL",
+    "    shell: /bin/bash",
+    "    lock_passwd: true",
+    "    ssh_authorized_keys:",
+    "      - ${trimspace(var.operator_ssh_public_key)}",
+    "",
+  ])
 }
 
 resource "nebius_compute_v1_disk" "virtax_worker_boot" {
@@ -58,14 +72,7 @@ resource "nebius_compute_v1_instance" "virtax_worker" {
     }
   ]
 
-  cloud_init_user_data = <<-YAML
-    #cloud-config
-    users:
-      - name: operator
-        sudo: ALL=(ALL) NOPASSWD:ALL
-        ssh_authorized_keys:
-          - ${var.operator_ssh_public_key}
-  YAML
+  cloud_init_user_data = local.operator_cloud_init
 }
 
 # Management host running TLS gateway, Next.js web, Fastify API, single runner, and private PostgreSQL
@@ -97,12 +104,5 @@ resource "nebius_compute_v1_instance" "management_host" {
     }
   ]
 
-  cloud_init_user_data = <<-YAML
-    #cloud-config
-    users:
-      - name: operator
-        sudo: ALL=(ALL) NOPASSWD:ALL
-        ssh_authorized_keys:
-          - ${var.operator_ssh_public_key}
-  YAML
+  cloud_init_user_data = local.operator_cloud_init
 }
