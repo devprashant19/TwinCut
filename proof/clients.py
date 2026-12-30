@@ -53,7 +53,7 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
             open_question = dict(client=i, n=n, ask=[str(x) for x in q], unknown=True, asked=asked)
             w.write(words(*(str(x).encode() for x in q)))
             await w.drain()
-            a = await answer(r)
+            a = await (asyncio.wait_for(answer(r), 2) if again else answer(r))
             open_question = None
             book.answered()
             book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=time.time())
@@ -74,6 +74,9 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
         w.close()
         book.write(client=i, end="whole", rounds=n)
         return n, True
+    except asyncio.CancelledError:
+        if open_question: book.write(**open_question)
+        raise
     except Exception as e:
         if open_question: book.write(**open_question)
         book.write(client=i, end="broken", rounds=n, why=repr(e), at=time.time())
@@ -96,6 +99,12 @@ async def main():
         await asyncio.wait(late)
         book.write(end="stuck", clients=len(late))
     took = time.monotonic() - began
+    # What is there in the end, asked by someone who was not part of it.
+    try:
+        r, w = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 5)
+        w.write(words(b"GET", b"total")); await w.drain()
+        book.write(final=int(await asyncio.wait_for(answer(r), 5) or 0)); w.close()
+    except Exception as e: book.write(final=None, why=repr(e))
     book.write(answers=book.count, seconds=round(took, 3), longest_silence=round(book.gap, 3))
     book.f.close()
     print(json.dumps(dict(answers=book.count, per_second=round(book.count / took), longest_silence_s=round(book.gap, 3), stuck=len(late))))

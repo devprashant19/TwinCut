@@ -174,7 +174,14 @@ describe("keeper", () => {
     }
     const keeper = await resume();
     for (let i = 0; i < 2; i++) await keeper.takePoint();
-    expect(await client.disk.list({ labels: { [FOR]: "redis" } })).toHaveLength(1);
+    const needed = new Set([
+      ...(await client.point.list()).flatMap((p) => Object.values(p.disks)),
+      ...(await kept())!.devices.flatMap((d) => (d.kind === "block" ? [d.disk] : [])),
+    ]);
+    const there = (await client.disk.list({ labels: { [FOR]: "redis" } })).map((d) => d.id);
+    expect(there.filter((d) => !needed.has(d))).toEqual([]);
+    for (const disk of needed) await client.disk.get(disk);
+    expect(named("refused")).toEqual([]);
     expect((await client.disk.get(first)).id).toBe(first);
   });
 

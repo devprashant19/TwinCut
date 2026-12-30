@@ -73,13 +73,13 @@ export class Cloud {
 
   /** Kills the process that runs the machine, on the worker. It works only when that is this host. */
   killHypervisor(machine: OciMachine): void {
-        // The process carries no name, but a thread of it is named after the boot disk.
-        const disk = machine.devices.find((d) => d.kind === "block" && d.boot);
-        if (disk?.kind !== "block") throw new Error("no boot disk");
-        const find = `grep -l "^link-${disk.disk.slice(0, 10)}$" /proc/[0-9]*/task/*/comm 2>/dev/null | cut -d/ -f3 | sort -u`;
-        const pid = execFileSync("sudo", ["sh", "-c", find]).toString().trim();
-        if (!/^\d+$/.test(pid)) throw new Error(`which process runs ${disk.disk}? "${pid}"`);
-        execFileSync("sudo", ["kill", "-9", pid]);
+    // The process carries no name, but a thread of it is named after the boot disk.
+    const disk = machine.devices.find((d) => d.kind === "block" && d.boot);
+    if (disk?.kind !== "block") throw new Error("no boot disk");
+    const find = `grep -l "^link-${disk.disk.slice(0, 10)}$" /proc/[0-9]*/task/*/comm 2>/dev/null | cut -d/ -f3 | sort -u`;
+    const pid = execFileSync("sudo", ["sh", "-c", find]).toString().trim();
+    if (!/^\d+$/.test(pid)) throw new Error(`which process runs ${disk.disk}? "${pid}"`);
+    execFileSync("sudo", ["kill", "-9", pid]);
   }
 
   private async sysrq(machine: MachineId, key: string): Promise<void> {

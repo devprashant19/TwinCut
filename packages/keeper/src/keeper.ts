@@ -342,7 +342,10 @@ export class Keeper {
   private async sweep(): Promise<void> {
     const machine = await this.current();
     const used = new Set(machine?.devices.flatMap((d) => (d.kind === "block" ? [d.disk] : [])));
-    for (const disk of await this.client.disk.list({ labels: { [FOR]: this.kept.name } })) {
+    // The disks are listed first: one that is made after that is not looked at.
+    const disks = await this.client.disk.list({ labels: { [FOR]: this.kept.name } });
+    for (const point of await this.client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
+    for (const disk of disks) {
       if (!used.has(disk.id)) await this.client.disk.remove(disk).catch(() => undefined);
     }
   }

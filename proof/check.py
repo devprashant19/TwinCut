@@ -29,6 +29,9 @@ totals = sorted(((r["answer"], r) for r in asked if r["ask"][:2] == ["INCR", "to
 numbers = [n for n, _ in totals if isinstance(n, int)]
 missing = len(set(range(1, max(numbers, default=0) + 1)) - set(numbers))
 lost = max(0, missing - sum(r["ask"][:2] == ["INCR", "total"] for r in unknown))
+# Every one of them counts in the end as well: none was forgotten after it was told.
+final = next((r["final"] for r in rows if "final" in r), None)
+forgotten = max(0, len(numbers) - final) if final is not None else None
 doubled = len(numbers) - len(set(numbers))
 for n, r in totals:
     if not isinstance(n, int): bad("error", r)
@@ -58,8 +61,8 @@ for r in asked:
     elif op == "GET" and r["answer"] != keys.get(key): bad("get", r)
 
 tail = rows[-1]
-result = dict(ok=not (lost or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients, answers=len(asked), acknowledged_writes=sum(r["ask"][0] in ("INCR", "RPUSH", "SET") for r in asked),
-              lost=lost, unanswered=len(unknown), doubled=doubled, connections=clients, broken=broken, wrong=dict(wrong), longest_silence_s=tail.get("longest_silence"), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
+result = dict(ok=not (lost or forgotten or forgotten is None or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients, answers=len(asked), acknowledged_writes=sum(r["ask"][0] in ("INCR", "RPUSH", "SET") for r in asked),
+              lost=lost, forgotten=forgotten, unanswered=len(unknown), doubled=doubled, connections=clients, broken=broken, wrong=dict(wrong), longest_silence_s=tail.get("longest_silence"), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
 print(json.dumps(result))
 for kind, r in examples.items(): print(f"  first {kind}: {json.dumps(r)[:300]}", file=sys.stderr)
 sys.exit(not result["ok"])

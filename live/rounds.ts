@@ -2,6 +2,9 @@
  * Redis with nothing on disk, eight clients that never reconnect, and a machine that keeps dying.
  * Every answer the clients were told is checked afterwards by a program that knows nothing of the gate.
  *
+ * With free turns the gate may refuse a recovery. That leaves clients waiting, and is written down as
+ * what it is; it must never leave them with a wrong answer.
+ *
  *   tsx live/rounds.ts [ROUNDS] [strict|free]
  */
 import { Cloud, DEATHS, MIB, save, sleep, Watched, type Death } from "./cloud.js";
@@ -18,10 +21,11 @@ try {
 
   const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 9} --rate 150 --grace 60 --out /history.jsonl`);
   let over = false;
-  void load.finally(() => (over = true));
+  load.finally(() => (over = true)).catch(() => undefined);
   await sleep(3000);
   const refusals = () => kept.events.filter((e) => e.what === "refused").length;
   const deaths: { how: Death; noticed_ms: number; back_ms: number; point_age_ms: number; refused_first: number; fed_again: number; compared: number; probe_ms: number; replay_ms: number; down_ms: number; took: object }[] = [];
+  let refused: string | undefined;
   for (let i = 0; i < rounds; i++) {
     const how = DEATHS[i % DEATHS.length]!;
     await sleep(1000 + Math.random() * 4000);
@@ -30,22 +34,29 @@ try {
     console.log(`--- ${i + 1} of ${rounds}: ${how}`);
     await cloud.lose("redis", how);
     const lost = await kept.next("lost", at);
-    const back = await kept.next("recovered", at);
+    const back = await kept.next("recovered", at).catch((error: unknown) => {
+      const end = kept.events.at(-1);
+      if (turns === "strict" || end?.what !== "given-up") throw error;
+      refused = end.why;
+    });
+    if (!back) break;
     const { gate, age, took } = back.recovery;
     deaths.push({ how, noticed_ms: lost.at - at, back_ms: back.at - at, point_age_ms: age, refused_first: refusals() - before, ...gate, took });
     await kept.next("point", back.at);
   }
-  if (over) console.log("the clients were done before the last death");
+  const early = over;
+  if (early) console.log("the clients were done before the last death");
   const said = await load;
   console.log(said.out, said.err);
   const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
   console.log(checked.out, checked.err);
   if (!checked.out) throw new Error(`the checker ended with ${checked.code}`);
-  const verdict = JSON.parse(checked.out) as { ok: boolean };
-  save(`rounds-${turns}`, { turns, software: "redis 7.4, nothing on disk", rounds: deaths, verdict });
+  const verdict = JSON.parse(checked.out) as { ok: boolean; lost: number; doubled: number; wrong: object };
+  save(`rounds-${turns}`, { turns, software: "redis 7.4, nothing on disk", asked_for: rounds, recovered: deaths.length, ...(refused ? { refused } : {}), rounds: deaths, verdict });
   console.table(deaths.map(({ took: _, ...d }) => d));
   await kept.stop();
-  code = verdict.ok && !over ? 0 : 1;
+  const right = refused ? !verdict.lost && !verdict.doubled && !Object.keys(verdict.wrong).length : verdict.ok;
+  code = right && !early ? 0 : 1;
 } catch (error) {
   console.error(error);
 } finally {

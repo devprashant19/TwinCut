@@ -17,6 +17,7 @@ const PORTS: [u16; 3] = [1, 2, 3];
 /// Between two looks while nothing asks for one.
 const EVERY: Duration = Duration::from_millis(100);
 const AGAIN: Duration = Duration::from_millis(20);
+const SILENT: Duration = Duration::from_millis(500);
 /// The clock in the numbers ticks once in 64 ns. A busy machine may answer the three this far apart: 50 ms.
 /// Another kernel looks the same by chance once in seven million times.
 const SLACK: i32 = 50 * 15_625;
@@ -39,6 +40,8 @@ pub enum Verdict {
 struct Round {
     number: u64,
     sent: Instant,
+    /// How often it was asked without an answer. Time alone would count when the gate itself stood still.
+    tries: u32,
     heard: [Option<Number>; 3],
 }
 
@@ -93,9 +96,9 @@ impl Pulse {
         self.rounds + 1
     }
 
-    /// How long the machine has not answered at all.
-    pub fn silent_for(&self) -> Duration {
-        self.answered.elapsed()
+    /// The machine has not answered for half a second, and was asked all the while.
+    pub fn is_silent(&self) -> bool {
+        self.round.as_ref().is_some_and(|r| r.tries >= 20) && self.answered.elapsed() > SILENT
     }
 
     pub fn wait(&self) -> Duration {
@@ -111,11 +114,11 @@ impl Pulse {
         };
         self.us = Some(us);
         match &mut self.round {
-            Some(r) if now >= r.sent + AGAIN => r.sent = now,
+            Some(r) if now >= r.sent + AGAIN => (r.sent, r.tries) = (now, r.tries + 1),
             None if self.wanted || now >= self.next => {
                 self.wanted = false;
                 self.rounds += 1;
-                self.round = Some(Round { number: self.rounds, sent: now, heard: [None; 3] });
+                self.round = Some(Round { number: self.rounds, sent: now, tries: 0, heard: [None; 3] });
             }
             _ => return,
         }

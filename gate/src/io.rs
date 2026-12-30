@@ -70,7 +70,6 @@ impl Sock {
 }
 
 const SILENT: &str = "the machine does not answer";
-const SILENT_AFTER: Duration = Duration::from_millis(500);
 
 /// A process that is killed loses its connections one by one, and the port it listens on maybe last.
 /// So nobody hears of an end before there was no other for this long, or before the longer time went by.
@@ -304,7 +303,7 @@ impl Gate {
                 }
                 self.carry_out()?;
             }
-            if self.up && self.suspect.is_none() && self.pulse.silent_for() > SILENT_AFTER {
+            if self.up && self.suspect.is_none() && self.pulse.is_silent() {
                 self.suspect = Some(SILENT.into());
             }
             self.probe(now)?;

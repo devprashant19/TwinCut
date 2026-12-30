@@ -4,7 +4,7 @@
  *
  *   tsx live/orders.ts [ROUNDS]
  */
-import type { NetState } from "virtax";
+import type { NetState, OciMachine } from "virtax";
 import { Cloud, DEATHS, MIB, save, sleep, Watched } from "./cloud.js";
 
 interface Order {
@@ -13,6 +13,12 @@ interface Order {
   readonly n: number;
   readonly amount: number;
   readonly receipt: string;
+}
+
+/** Asked in the payment service's own machine. */
+async function chargesOf(payments: OciMachine): Promise<string> {
+  await cloud.sh(payments, "wget -qO /charges http://127.0.0.1:9000/charges");
+  return cloud.client.machine.fs.readText(payments, "/charges");
 }
 
 const rounds = Number(process.argv[2] ?? 6);
@@ -38,7 +44,7 @@ try {
   await sleep(1500);
   await kept.next("point", Date.now());
 
-  const load = cloud.sh(people, `node /buyers.mjs ${kept.address}:8080 8 ${rounds * 9}`);
+  const load = cloud.sh(people, `node /buyers.mjs ${kept.address}:8080 8 ${rounds * 9} >/told.json`);
   await sleep(2000);
   const deaths = [];
   for (let i = 0; i < rounds; i++) {
@@ -51,10 +57,11 @@ try {
     deaths.push({ how, point_age_ms: recovery.age, ...recovery.gate });
     await kept.next("point", at);
   }
-  const { out, err } = await load;
-  if (!out) throw new Error(`the buyers ended early: ${err}`);
+  const { err } = await load;
+  if (err) throw new Error(`the buyers ended early: ${err}`);
+  const out = await cloud.client.machine.fs.readText(people, "/told.json");
   const { told, broken, list, longest_wait_ms } = JSON.parse(out) as { told: Order[]; broken: string[]; list: Order[]; longest_wait_ms: number };
-  const charges = JSON.parse((await cloud.sh(payments, "wget -qO- http://127.0.0.1:9000/charges")).out) as { order: number; amount: number; receipt: string }[];
+  const charges = JSON.parse(await chargesOf(payments)) as { order: number; amount: number; receipt: string }[];
 
   const charged = new Map<number, number>();
   for (const c of charges) charged.set(c.order, (charged.get(c.order) ?? 0) + 1);
