@@ -20,7 +20,7 @@ ps -eo pid,args | grep -i "$R" | grep -v grep | cut -c1-200 || true
 t=$(ms); vx machine kill "$R" || vx machine stop --force "$R" || vx machine stop "$R"; echo "dead $(($(ms)-t)) ms"
 for _ in $(seq 50); do vx machine remove "$R" && break; sleep .1; done; echo "removed $(($(ms)-t)) ms"
 d=$(vx point get "$P" --json | jq -r '.disks[]|select(.name=="boot").disk'); c=$(vx disk copy "$d" --name again --json | jq -r .id); vx disk wait "$c" >/dev/null
-for _ in $(seq 40); do N=$(vx machine create "$c" --point "$P" --name redis-again --memory 256M --net "eth0=$net:$rip" --wait --json 2>/tmp/err | jq -r .id) && [ -n "$N" ] && break; cat /tmp/err; sleep .5; done
+for _ in $(seq 40); do N=$(vx machine create "$c" --point "$P" --name redis-again --net "eth0=$net:$rip" --wait --json 2>/tmp/err | jq -r .id) && [ -n "$N" ] && break; cat /tmp/err; sleep .5; done
 echo "copy runs $(($(ms)-t)) ms after the removal began"
 x "$G" "touch /tmp/go2"; for _ in $(seq 150); do x "$G" "test -e /tmp/at3 || grep -q Traceback /tmp/log" && break; sleep .2; done
 x "$G" "cat /tmp/log" | tee log; grep -q ^PASS log
