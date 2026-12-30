@@ -1,0 +1,12 @@
+//! The gate stands between a machine and everyone it talks to. It writes down every byte that
+//! crosses, so that an old point of the machine can be brought up to date and joined to the
+//! connections that are still open.
+//!
+//! [`core`] decides and never touches a socket. [`io`] owns the sockets and decides nothing.
+
+pub mod control;
+pub mod core;
+pub mod io;
+pub mod journal;
+pub mod sys;
+pub mod tape;

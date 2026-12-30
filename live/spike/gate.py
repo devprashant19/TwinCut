@@ -29,5 +29,5 @@ while len(r)<len(got)-o0:
     if not d: break
     r+=d
 print('replayed in %.1f ms, identical: %s'%((time.time()-t)*1e3,r==got[o0:]))
-a=call(1); print('next answer',a,'expected',int(last[1:])+1); ok=r==got[o0:] and int(a[1:])==int(last[1:])+1
+ok=r==got[o0:]; a=call(1); print('next answer',a,'expected',int(last[1:])+1); ok=ok and int(a[1:])==int(last[1:])+1
 print('PASS' if ok else 'FAIL',flush=True); wait('3')

@@ -1,0 +1,110 @@
+"""Stands in for a machine in tests without Virtax: a small Redis-like server whose memory and
+connections can be saved while it runs, and started again from any save. SIGUSR1 saves to the file
+named in ./save-as. The sockets are saved with TCP repair, unacknowledged bytes included."""
+import os, pickle, select, signal, socket, struct, sys, time
+
+T, MINE = socket.IPPROTO_TCP, ("10.77.1.2", 6379)
+SERVICE = ("10.77.1.1", 9001)
+def opt(s, name, value): s.setsockopt(T, name, value)
+def outq(s):
+    import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x5411, b"\0" * 4))[0]
+
+class Conn:
+    def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin = s, b"", b"", b"", False, False, False
+    def save(self):
+        s = self.s
+        try:
+            while (d := s.recv(1 << 20)): self.inb += d
+            self.ended = True
+        except BlockingIOError: pass
+        opt(s, 19, 1)
+        opt(s, 20, 2); snd = struct.unpack("I", s.getsockopt(T, 21, 4))[0]
+        opt(s, 20, 1); rcv = struct.unpack("I", s.getsockopt(T, 21, 4))[0]
+        opt(s, 19, -1); s.setsockopt(1, 2, 1)
+        info = s.getsockopt(T, socket.TCP_INFO, 24); left = min(max(outq(s) - self.fin, 0), len(self.sent)); snd = (snd - self.fin) & 0xffffffff
+        return dict(me=s.getsockname(), peer=s.getpeername(), snd=snd, rcv=rcv, ws=info[6], opts=info[5], mss=struct.unpack("I", info[16:20])[0],
+                    inb=self.inb, outb=self.outb, sent=self.sent, left=left, ended=self.ended, quit=self.quit, fin=self.fin)
+    @staticmethod
+    def load(d):
+        s = socket.socket(); s.setsockopt(1, 2, 1); opt(s, 19, 1); s.bind(d["me"])
+        opt(s, 20, 2); opt(s, 21, struct.pack("I", (d["snd"] - d["left"]) & 0xffffffff))
+        opt(s, 20, 1); opt(s, 21, struct.pack("I", d["rcv"]))
+        s.connect(d["peer"])
+        o = struct.pack("II", 2, d["mss"])
+        if d["opts"] & 4: o += struct.pack("II", 3, (d["ws"] & 15) | (d["ws"] >> 4) << 16)
+        if d["opts"] & 2: o += struct.pack("II", 4, 0)
+        opt(s, 22, o)
+        if d["left"]: opt(s, 20, 2); s.sendall(d["sent"][-d["left"]:])
+        opt(s, 19, 0); s.setsockopt(1, 2, 1); s.setblocking(False)
+        c = Conn(s); c.inb, c.outb, c.sent, c.ended, c.quit, c.fin = d["inb"], d["outb"], d["sent"], d["ended"], d["quit"], d["fin"]
+        if c.fin: s.shutdown(1)
+        return c
+
+data, conns, payers, service = {}, [], [], None
+odd = "--odd" in sys.argv
+def parse(b):
+    if not b.startswith(b"*"): return None, b
+    parts, i = [], b.find(b"\r\n")
+    if i < 0: return None, b
+    n, at = int(b[1:i]), i + 2
+    for _ in range(n):
+        i = b.find(b"\r\n", at)
+        if i < 0: return None, b
+        k = int(b[at + 1:i]); at = i + 2 + k + 2
+        if len(b) < at: return None, b
+        parts.append(b[at - k - 2:at - 2].decode())
+    return parts, b[at:]
+def bulk(x): return b"$%d\r\n%s\r\n" % (len(x), x.encode())
+def handle(c, w):
+    global service
+    op, k = w[0].upper(), w[1] if len(w) > 1 else None
+    if op == "INCR": data[k] = data.get(k, 0) + (2 if odd and data.get(k, 0) > 50 else 1); return b":%d\r\n" % data[k]
+    if op == "RPUSH": data.setdefault(k, []).append(w[2]); return b":%d\r\n" % len(data[k])
+    if op == "LRANGE": v = data.get(k, []); return b"*%d\r\n" % len(v) + b"".join(map(bulk, v))
+    if op == "SET": data[k] = w[2]; return b"+OK\r\n"
+    if op == "GET": return bulk(str(data[k])) if k in data else b"$-1\r\n"
+    if op == "BIG": return bulk("x" * int(k))
+    if op == "RANDOM": return bulk(os.urandom(8).hex())
+    if op == "PAY":
+        if service is None or service.ended:
+            s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
+        payers.append(c); service.outb += f"charge {k}\n".encode(); return b""
+    if op == "QUIT": c.outb += b"+OK\r\n"; return None
+    return b"-ERR\r\n"
+def save(*_):
+    name = open("save-as").read().strip()
+    saved = [c.save() for c in conns]
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None), open(name + ".part", "wb"))
+    os.rename(name + ".part", name)
+want = []
+signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
+if "--from" in sys.argv:
+    data, saved, p, i = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
+    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None
+l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(100); l.setblocking(False)
+while True:
+    if want: want.clear(); save()
+    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .05)
+    if l in r:
+        s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
+    for c in list(conns):
+        try:
+            if c.s in r:
+                d = c.s.recv(65536); c.inb += d; c.ended = not d
+            if c is service:
+                while b"\n" in c.inb:
+                    line, c.inb = c.inb.split(b"\n", 1); payers.pop(0).outb += b"+" + line + b"\r\n"
+            else:
+                while True:
+                    q, c.inb = parse(c.inb)
+                    if q is None: break
+                    a = handle(c, q)
+                    if a is None: c.quit = True; break
+                    c.outb += a
+            if c.outb:
+                n = c.s.send(c.outb); c.sent = (c.sent + c.outb[:n])[-(4 << 20):]; c.outb = c.outb[n:]
+            if c.quit and not c.outb and not c.fin: c.s.shutdown(1); c.fin = True
+            if c.ended and not c.outb and c not in payers:
+                c.s.close(); conns.remove(c)
+        except BlockingIOError: pass
+        except OSError: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); payers[:] = [p for p in payers if p is not c]

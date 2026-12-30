@@ -1,0 +1,549 @@
+//! The core against a simulated world: a small server with shared state, clients, a payment service,
+//! captures at any moment, and deaths at any moment. Every run is one seed.
+//!
+//! The world keeps its own books. A client accepts an answer only if it is the next one it is owed,
+//! and at the end the answers of all clients together must be what one server, asked each question
+//! once, would have said.
+
+use std::collections::{BTreeMap, VecDeque};
+use twincut_gate::core::*;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        (self.next() >> 11) % n
+    }
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// The machine's end of one connection, with what TCP would remember of it.
+#[derive(Clone, Default)]
+struct Socket {
+    read: u64,
+    unread: VecDeque<u8>,
+    line: Vec<u8>,
+    written: u64,
+    unsent: VecDeque<u8>,
+    heard_end: bool,
+    ended: bool,
+}
+
+/// Counts orders. `add` answers with the shared count; `pay` asks the service first; `quit` ends.
+#[derive(Clone, Default)]
+struct Machine {
+    count: u64,
+    sockets: BTreeMap<Id, Socket>,
+    /// The connection to the service, and who waits for its answers, in order.
+    service: Option<Id>,
+    wants_service: bool,
+    to_service: VecDeque<u8>,
+    payers: VecDeque<Id>,
+    /// Makes this copy answer differently from now on.
+    odd: bool,
+}
+
+impl Machine {
+    /// Handles one byte of one connection.
+    fn step(&mut self, id: Id) {
+        let Some(byte) = self.sockets.get_mut(&id).and_then(|s| s.unread.pop_front()) else {
+            if let Some(s) = self.sockets.get_mut(&id).filter(|s| s.heard_end && !s.ended) {
+                if !self.payers.contains(&id) {
+                    s.ended = true;
+                }
+            }
+            return;
+        };
+        let s = self.sockets.get_mut(&id).unwrap();
+        if byte != b'\n' {
+            s.line.push(byte);
+            return;
+        }
+        let line = String::from_utf8(std::mem::take(&mut s.line)).unwrap();
+        if Some(id) == self.service {
+            let payer = self.payers.pop_front().expect("an answer nobody asked for");
+            self.count += 1;
+            let answer = format!("{line} {}\n", self.count);
+            self.sockets.get_mut(&payer).unwrap().unsent.extend(answer.bytes());
+        } else if let Some(order) = line.strip_prefix("pay ") {
+            self.payers.push_back(id);
+            self.to_service.extend(format!("charge {order}\n").bytes());
+            self.wants_service = self.service.is_none();
+        } else if line == "quit" {
+            s.unsent.extend(b"bye\n");
+            s.ended = true;
+        } else {
+            self.count += 1 + u64::from(self.odd);
+            let answer = format!("{line} {}\n", self.count);
+            self.sockets.get_mut(&id).unwrap().unsent.extend(answer.bytes());
+        }
+        self.pass_on();
+    }
+
+    fn pass_on(&mut self) {
+        if let Some(s) = self.service.and_then(|id| self.sockets.get_mut(&id)) {
+            s.unsent.append(&mut self.to_service);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Client {
+    to_ask: VecDeque<String>,
+    asked: VecDeque<String>,
+    outbox: VecDeque<u8>,
+    inbox: Vec<u8>,
+    numbers: Vec<u64>,
+    ready: bool,
+    leaves: bool,
+    left: bool,
+    said_bye: bool,
+}
+
+struct World {
+    rng: Rng,
+    core: Core,
+    machine: Option<Machine>,
+    /// On the wire to the machine: bytes it has not yet acknowledged.
+    wire: BTreeMap<Id, VecDeque<u8>>,
+    wire_end: BTreeMap<Id, bool>,
+    clients: BTreeMap<Id, Client>,
+    service_in: Vec<u8>,
+    service_out: VecDeque<u8>,
+    service: Option<Id>,
+    charges: Vec<String>,
+    points: Vec<(String, Option<Machine>)>,
+    copies: BTreeMap<String, Machine>,
+    now: u64,
+    deaths: u64,
+    /// Clients ask before they were answered, and requests arrive in pieces.
+    hasty: bool,
+}
+
+impl World {
+    fn new(seed: u64, turns: Turns) -> Self {
+        World {
+            rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            core: Core::new(turns),
+            machine: Some(Machine::default()),
+            wire: BTreeMap::new(),
+            wire_end: BTreeMap::new(),
+            clients: BTreeMap::new(),
+            service_in: Vec::new(),
+            service_out: VecDeque::new(),
+            service: None,
+            charges: Vec::new(),
+            points: Vec::new(),
+            copies: BTreeMap::new(),
+            now: 0,
+            deaths: 0,
+            hasty: turns == Turns::Free,
+        }
+    }
+
+    fn act(&mut self) {
+        loop {
+            let actions = self.core.take_actions();
+            if actions.is_empty() {
+                return;
+            }
+            for a in actions {
+                match a {
+                    Action::ConnectNear(id) => {
+                        self.machine.as_mut().expect("connect to a dead machine").sockets.insert(id, Socket::default());
+                        self.core.near_connected(id);
+                    }
+                    Action::SendNear(id, bytes) => self.wire.entry(id).or_default().extend(bytes),
+                    Action::EndNear(id) => _ = self.wire_end.insert(id, true),
+                    Action::CloseNear(id) => {
+                        if self.wire.get(&id).is_none_or(|w| w.is_empty()) && !self.wire_end.contains_key(&id) {
+                            self.machine.as_mut().unwrap().sockets.remove(&id);
+                            self.core.near_closed(id);
+                        } else {
+                            self.settle(id);
+                            self.machine.as_mut().unwrap().sockets.remove(&id);
+                            self.core.near_closed(id);
+                        }
+                    }
+                    Action::ResetNear(id) | Action::DropNear(id) => {
+                        self.wire.remove(&id);
+                        self.wire_end.remove(&id);
+                    }
+                    Action::ConnectFar(id) => {
+                        assert!(self.service.replace(id).is_none(), "the service was called twice");
+                        self.core.far_connected(id);
+                    }
+                    Action::ReadFar(id) => {
+                        if Some(id) == self.service {
+                            let bytes: Vec<u8> = self.service_out.drain(..).collect();
+                            if bytes.is_empty() {
+                                self.core.far_silent(id)
+                            } else {
+                                self.core.far_bytes(id, &bytes)
+                            }
+                            continue;
+                        }
+                        let c = self.clients.get_mut(&id).unwrap();
+                        c.ready = false;
+                        let n = if self.hasty { 1 + self.rng.below(40) as usize } else { usize::MAX }.min(c.outbox.len());
+                        let bytes: Vec<u8> = c.outbox.drain(..n).collect();
+                        let (more, left) = (!c.outbox.is_empty(), c.left);
+                        if !bytes.is_empty() {
+                            self.core.far_bytes(id, &bytes);
+                        } else if left {
+                            self.core.far_ended(id);
+                            continue;
+                        } else {
+                            self.core.far_silent(id);
+                        }
+                        if more || left {
+                            self.clients.get_mut(&id).unwrap().ready = true;
+                            self.core.far_ready(id);
+                        }
+                    }
+                    Action::SendFar(id, bytes) => {
+                        if Some(id) == self.service {
+                            self.service_in.extend(bytes);
+                        } else {
+                            self.clients.get_mut(&id).unwrap().inbox.extend(bytes);
+                        }
+                    }
+                    Action::EndFar(id) => {
+                        if let Some(c) = self.clients.get_mut(&id) {
+                            assert!(c.left || c.said_bye || c.inbox.ends_with(b"bye\n"), "client {id} was cut off");
+                        }
+                    }
+                    Action::ResetFar(id) => panic!("client {id} was reset"),
+                }
+            }
+        }
+    }
+
+    /// Everything on the wire of one connection arrives.
+    fn settle(&mut self, id: Id) {
+        let Some(s) = self.machine.as_mut().and_then(|m| m.sockets.get_mut(&id)) else {
+            return;
+        };
+        if let Some(w) = self.wire.get_mut(&id) {
+            s.read += w.len() as u64;
+            s.unread.append(w);
+        }
+        if self.wire_end.remove(&id).is_some() {
+            s.read += 1;
+            s.heard_end = true;
+        }
+    }
+
+    fn pick(&mut self, ids: Vec<Id>) -> Option<Id> {
+        (!ids.is_empty()).then(|| ids[self.rng.below(ids.len() as u64) as usize])
+    }
+
+    fn step(&mut self, calm: bool) {
+        self.now += self.rng.below(3);
+        self.core.tick(self.now);
+        self.act();
+        match self.rng.below(if calm { 80 } else { 100 }) {
+            0..15 => {
+                // A client asks, or leaves.
+                let ids = self
+                    .clients
+                    .iter()
+                    .filter(|(_, c)| !c.left && !c.to_ask.is_empty() && (self.hasty || c.asked.is_empty()))
+                    .map(|(id, _)| *id)
+                    .collect();
+                if let Some(id) = self.pick(ids) {
+                    let c = self.clients.get_mut(&id).unwrap();
+                    let ask = c.to_ask.pop_front().unwrap();
+                    c.outbox.extend(format!("{ask}\n").bytes());
+                    c.asked.push_back(ask);
+                    c.ready = true;
+                    self.core.far_ready(id);
+                }
+                let ids = self
+                    .clients
+                    .iter()
+                    .filter(|(_, c)| c.leaves && !c.left && c.to_ask.is_empty() && c.asked.is_empty())
+                    .map(|(id, _)| *id);
+                let ids = ids.collect();
+                if let Some(id) = self.pick(ids) {
+                    self.clients.get_mut(&id).unwrap().left = true;
+                    self.core.far_ready(id);
+                }
+            }
+            15..30 => {
+                // Bytes reach the machine, all of a segment or part of it.
+                let ids = self.wire.iter().filter(|(_, w)| !w.is_empty()).map(|(id, _)| *id).chain(self.wire_end.keys().copied()).collect();
+                if let Some(id) = self.pick(ids) {
+                    let n = 1 + self.rng.below(30);
+                    if let Some(s) = self.machine.as_mut().and_then(|m| m.sockets.get_mut(&id)) {
+                        let w = self.wire.entry(id).or_default();
+                        let n = n.min(w.len() as u64);
+                        s.read += n;
+                        s.unread.extend(w.drain(..n as usize));
+                        if w.is_empty() && self.wire_end.remove(&id).is_some() {
+                            s.read += 1;
+                            s.heard_end = true;
+                        }
+                    }
+                }
+            }
+            30..55 => {
+                // The program works.
+                let n = 1 + self.rng.below(20);
+                for _ in 0..n {
+                    let busy = |s: &Socket| !s.unread.is_empty() || (s.heard_end && !s.ended);
+                    let ids = self.machine.iter().flat_map(|m| m.sockets.iter().filter(|(_, s)| busy(s)).map(|(id, _)| *id)).collect();
+                    if let (Some(id), Some(m)) = (self.pick(ids), self.machine.as_mut()) {
+                        m.step(id);
+                    }
+                }
+                if self.machine.as_ref().is_some_and(|m| m.wants_service) && matches!(self.core.state, State::Live | State::Replaying) {
+                    let id = self.core.near_opened(9001);
+                    let m = self.machine.as_mut().unwrap();
+                    (m.wants_service, m.service) = (false, Some(id));
+                    m.sockets.insert(id, Socket::default());
+                    m.pass_on();
+                }
+            }
+            55..75 => {
+                // What it wrote reaches the gate.
+                let ids = self
+                    .machine
+                    .iter()
+                    .flat_map(|m| m.sockets.iter().filter(|(_, s)| !s.unsent.is_empty() || s.ended).map(|(id, _)| *id))
+                    .collect();
+                if let Some(id) = self.pick(ids) {
+                    let n = 1 + self.rng.below(30);
+                    let s = self.machine.as_mut().unwrap().sockets.get_mut(&id).unwrap();
+                    let n = n.min(s.unsent.len() as u64);
+                    let bytes: Vec<u8> = s.unsent.drain(..n as usize).collect();
+                    s.written += n;
+                    let ended = s.ended && s.unsent.is_empty();
+                    if !bytes.is_empty() {
+                        self.core.near_bytes(id, &bytes);
+                    }
+                    if ended {
+                        self.core.near_ended(id);
+                    }
+                }
+            }
+            75..80 => {
+                // The service charges and answers.
+                while let Some(i) = self.service_in.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = self.service_in.drain(..=i).collect();
+                    let line = String::from_utf8(line).unwrap();
+                    self.charges.push(line.trim().into());
+                    self.service_out.extend(format!("paid {}", line.strip_prefix("charge ").unwrap()).bytes());
+                }
+                if let Some(id) = self.service.filter(|_| !self.service_out.is_empty()) {
+                    self.core.far_ready(id);
+                }
+            }
+            80..86 => {
+                // A capture: asked for, taken at some later moment, ready later still.
+                match self.points.last_mut() {
+                    Some((_, taken @ None)) if self.machine.is_some() => *taken = self.machine.clone(),
+                    Some((name, Some(_))) if !self.copies.contains_key(name) => {
+                        let (name, taken) = self.points.pop().unwrap();
+                        if self.core.mark_end(&name).is_ok() {
+                            self.copies.insert(name, taken.unwrap());
+                        }
+                    }
+                    _ if self.core.state == State::Live && self.machine.is_some() && !self.core.window_open() => {
+                        let name = format!("p{}", self.now);
+                        let on_wire: BTreeMap<Id, u64> = self
+                            .core
+                            .conns
+                            .keys()
+                            .map(|id| (*id, self.wire.get(id).map_or(0, |w| w.len() as u64) + u64::from(self.wire_end.contains_key(id))))
+                            .collect();
+                        if self.core.mark_begin(&name, |id| on_wire[&id]).is_ok() {
+                            self.points.push((name, None));
+                        }
+                        if self.copies.len() > 3 {
+                            let old = self.copies.keys().next().unwrap().clone();
+                            self.copies.remove(&old);
+                            self.core.forget(&old).unwrap();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            86..90 => {
+                let quits = self.rng.chance(30);
+                self.connect(3, !quits, quits);
+            }
+            90..92 if self.machine.is_some() && !self.copies.is_empty() => {
+                // It dies, with everything on the wire.
+                self.machine = None;
+                self.wire.clear();
+                self.wire_end.clear();
+                self.points.clear();
+                self.core.lost();
+                self.deaths += 1;
+            }
+            92..100 if self.machine.is_none() => self.recover(false),
+            _ => {}
+        }
+        self.act();
+        self.collect();
+    }
+
+    fn connect(&mut self, asks: u64, leaves: bool, quits: bool) {
+        let id = self.core.far_opened(6379);
+        let mut c = Client { leaves, ..Client::default() };
+        for i in 0..asks {
+            let kind = if self.rng.chance(25) { "pay" } else { "add" };
+            c.to_ask.push_back(format!("{kind} c{id}n{i}"));
+        }
+        if quits {
+            c.to_ask.push_back("quit".into());
+        }
+        self.clients.insert(id, c);
+    }
+
+    fn recover(&mut self, odd: bool) {
+        let names: Vec<String> = self.copies.keys().cloned().collect();
+        let name = names[self.rng.below(names.len() as u64) as usize].clone();
+        let mut copy = self.copies[&name].clone();
+        copy.odd = odd;
+        let answers = self
+            .core
+            .to_ask(&name)
+            .unwrap()
+            .into_iter()
+            .map(|id| {
+                let answer = match copy.sockets.get(&id) {
+                    Some(s) => Answer::Holds { read: s.read, written: s.written },
+                    None => Answer::Unknown,
+                };
+                (id, answer)
+            })
+            .collect();
+        // Bytes the copy had written but the gate had not logged are sent again by its TCP.
+        self.core.restored(&name, false, &answers).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (id, s) in &mut copy.sockets {
+            let logged = self.core.conns.get(id).map_or(s.written, |c| c.written);
+            assert!(s.written <= logged || self.core.conns[id].output.end() == logged, "a gap on connection {id}");
+        }
+        self.machine = Some(copy);
+        self.core.go_on();
+    }
+
+    /// Clients read what they were sent, and hold it against what they are owed.
+    fn collect(&mut self) {
+        for (id, c) in &mut self.clients {
+            while let Some(i) = c.inbox.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = c.inbox.drain(..=i).collect();
+                let line = String::from_utf8(line).unwrap();
+                // A hasty client's `add` may overtake its `pay`, which waits for the service.
+                let name = line.split_whitespace().nth(1).unwrap_or("quit");
+                let i = if self.hasty { c.asked.iter().position(|a| a.ends_with(name)).unwrap_or(0) } else { 0 };
+                let owed = c.asked.remove(i).unwrap_or_else(|| panic!("client {id} got {line:?} for nothing"));
+                if owed == "quit" {
+                    assert_eq!(line, "bye\n");
+                    c.said_bye = true;
+                    continue;
+                }
+                let owed = owed.replace("pay ", "paid ");
+                let number = line.strip_prefix(&format!("{owed} ")).unwrap_or_else(|| panic!("client {id} is owed {owed:?}, got {line:?}"));
+                c.numbers.push(number.trim().parse().unwrap());
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        for _ in 0..200_000 {
+            if self.machine.is_none() {
+                self.recover(false);
+            }
+            self.step(true);
+            if self.clients.values().all(|c| c.to_ask.is_empty() && c.asked.is_empty()) {
+                break;
+            }
+        }
+        let mut numbers: Vec<u64> = self.clients.values().flat_map(|c| c.numbers.iter().copied()).collect();
+        let unanswered: usize = self.clients.values().map(|c| c.to_ask.len() + c.asked.len()).sum();
+        if unanswered > 0 {
+            for (id, c) in self.clients.iter().filter(|(_, c)| !c.asked.is_empty() || !c.to_ask.is_empty()) {
+                let k = &self.core.conns[id];
+                println!(
+                    "client {id}: asked {:?}, outbox {}, near {:?}, fed {} of {}, written {} of {}",
+                    c.asked,
+                    c.outbox.len(),
+                    k.near,
+                    k.fed,
+                    k.input.end(),
+                    k.written,
+                    k.output.end()
+                );
+                let s = &self.machine.as_ref().unwrap().sockets.get(id);
+                println!("  machine: {:?}", s.map(|s| (s.read, s.unread.len(), s.line.len(), s.written, s.unsent.len(), s.ended)));
+            }
+        }
+        assert_eq!(unanswered, 0, "state {:?}, cursor {} of {}", self.core.state, self.core.cursor(), self.core.end());
+        numbers.sort_unstable();
+        let right: Vec<u64> = (1..=numbers.len() as u64).collect();
+        assert_eq!(numbers, right, "an answer is missing or was given twice");
+        let mut charges = self.charges.clone();
+        charges.sort();
+        charges.dedup();
+        assert_eq!(charges.len(), self.charges.len(), "an order was charged twice");
+    }
+}
+
+fn run(seed: u64, turns: Turns) -> World {
+    let mut w = World::new(seed, turns);
+    for _ in 0..3 {
+        w.connect(12, false, false);
+    }
+    for _ in 0..if w.hasty { 600 } else { 3_000 } {
+        w.step(false);
+        if matches!(w.core.state, State::Refused(_)) {
+            break;
+        }
+    }
+    w
+}
+
+#[test]
+fn no_answer_is_lost_or_given_twice() {
+    let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
+    let mut deaths = 0;
+    for seed in 1..=seeds {
+        let r = std::panic::catch_unwind(|| {
+            let mut w = run(seed, Turns::Strict { patience: 1_000_000 });
+            assert!(!matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
+            w.finish();
+            w.deaths
+        });
+        deaths += r.unwrap_or_else(|_| panic!("seed {seed}"));
+    }
+    println!("{seeds} runs, {deaths} deaths");
+    assert!(deaths > seeds);
+}
+
+#[test]
+fn racing_requests_are_refused_or_right() {
+    let (mut right, mut refused) = (0, 0);
+    for seed in 1..=300 {
+        let mut w = run(seed, Turns::Free);
+        if matches!(w.core.state, State::Refused(_)) {
+            refused += 1;
+        } else {
+            w.collect();
+            let mut seen = std::collections::HashSet::new();
+            assert!(w.clients.values().flat_map(|c| &c.numbers).all(|n| seen.insert(*n)), "seed {seed}: a number was given twice");
+            right += 1;
+        }
+    }
+    println!("{right} right, {refused} refused");
+    assert!(right > 0 && refused > 0);
+}

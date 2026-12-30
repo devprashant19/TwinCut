@@ -1,0 +1,67 @@
+//! The control socket: one command per connection, one line of JSON back.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Status,
+    MarkBegin(String),
+    MarkEnd(String),
+    Forget(String),
+    Lost,
+    Restored { point: String, paced: bool },
+    Quit,
+}
+
+pub fn parse(line: &str) -> Result<Command, String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    Ok(match words[..] {
+        ["status"] => Command::Status,
+        ["mark-begin", p] => Command::MarkBegin(p.into()),
+        ["mark-end", p] => Command::MarkEnd(p.into()),
+        ["forget", p] => Command::Forget(p.into()),
+        ["lost"] => Command::Lost,
+        ["restored", p] => Command::Restored { point: p.into(), paced: false },
+        ["restored", p, "paced"] => Command::Restored { point: p.into(), paced: true },
+        ["quit"] => Command::Quit,
+        _ => return Err(format!("not a command: {}", line.trim())),
+    })
+}
+
+pub fn read(stream: &UnixStream) -> Result<Command, String> {
+    // The gate has one thread, so a caller that says nothing may not hold it up.
+    stream.set_nonblocking(false).and_then(|()| stream.set_read_timeout(Some(Duration::from_millis(100)))).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream.take(4096)).read_line(&mut line).map_err(|e| e.to_string())?;
+    parse(&line)
+}
+
+pub fn answer(mut stream: &UnixStream, result: Result<String, String>) {
+    let line = result.unwrap_or_else(|why| format!("{{\"error\":{}}}", quote(&why)));
+    // The caller may be gone. The command was carried out all the same.
+    let _ = stream.write_all((line + "\n").as_bytes());
+}
+
+pub fn quote(s: &str) -> String {
+    let mut q = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => q.extend(['\\', c]),
+            c if c < ' ' => q += &format!("\\u{:04x}", c as u32),
+            c => q.push(c),
+        }
+    }
+    q + "\""
+}
+
+/// The caller's side.
+pub fn send(socket: &Path, command: &str) -> Result<String, String> {
+    let mut s = UnixStream::connect(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
+    s.write_all((command.to_owned() + "\n").as_bytes()).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    s.read_to_string(&mut line).map_err(|e| e.to_string())?;
+    Ok(line)
+}

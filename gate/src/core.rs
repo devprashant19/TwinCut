@@ -1,0 +1,1048 @@
+//! What the gate decides, without a socket in sight.
+//!
+//! Everything that crosses the gate becomes a record in one log, and one cursor delivers the log to
+//! the machine. While all is well the cursor stands at the end. After a loss it is set back, and the
+//! same code brings the restored copy up to date. Three rules hold at every step:
+//!
+//! 1. An input is delivered only after every output logged before it was produced again.
+//! 2. Nothing new leaves for a client or a service before the whole log was reproduced.
+//! 3. The first output byte that differs from the log stops the gate.
+
+use crate::journal::Entry;
+use crate::tape::Tape;
+use std::collections::{BTreeMap, HashSet, VecDeque};
+
+pub type Id = u64;
+/// A place in the log. It never changes, also when the front of the log is dropped.
+pub type Lsn = u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Someone connected to the machine.
+    Client,
+    /// The machine connected to someone.
+    Service,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Open,
+    In {
+        from: u64,
+        to: u64,
+    },
+    Out {
+        from: u64,
+        to: u64,
+    },
+    InEnd,
+    OutEnd,
+    Reset,
+    /// Taken back: it came from a copy that was refused or lost before it caught up.
+    Void,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub id: Id,
+    pub kind: Kind,
+    /// Milliseconds since the gate started, for a replay at the original pace.
+    pub at: u64,
+}
+
+/// What the socket layer has to do. It is told, and reports back what happened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    ConnectNear(Id),
+    SendNear(Id, Vec<u8>),
+    EndNear(Id),
+    /// Both directions ended. Report [`Core::near_closed`] once the machine acknowledged it all.
+    CloseNear(Id),
+    ResetNear(Id),
+    /// Close without a word on the wire.
+    DropNear(Id),
+    ConnectFar(Id),
+    /// Read once from the far side and report the bytes, or its end.
+    ReadFar(Id),
+    SendFar(Id, Vec<u8>),
+    EndFar(Id),
+    ResetFar(Id),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Near {
+    None,
+    Connecting,
+    Up,
+    /// This connection is over for the machine.
+    Gone,
+}
+
+#[derive(Clone, Debug)]
+pub struct Conn {
+    pub side: Side,
+    pub port: u16,
+    pub input: Tape,
+    pub output: Tape,
+    pub opened: Lsn,
+    pub in_end: Option<Lsn>,
+    pub out_end: Option<Lsn>,
+    pub reset: Option<Lsn>,
+    /// Both directions ended and the machine acknowledged all of it.
+    pub closed: Option<Lsn>,
+    pub near: Near,
+    /// How far the machine that runs now has been fed, and how far it has written.
+    pub fed: u64,
+    pub written: u64,
+    in_end_sent: bool,
+    out_end_seen: bool,
+    far_up: bool,
+    far_wanted: bool,
+    far_sent: u64,
+    far_end_sent: bool,
+    /// The far side ended inside a point window. The machine hears of it when the window closes.
+    end_held: bool,
+    /// The far side is not there any more, so nobody waits for the output.
+    far_gone: bool,
+    /// What a copy said past the end of the log. It counts once the whole log was reproduced.
+    early: Vec<u8>,
+    early_end: bool,
+    early_reset: bool,
+    /// The machine asked this service something and has no answer yet.
+    asking: bool,
+}
+
+impl Conn {
+    pub fn new(side: Side, port: u16, opened: Lsn) -> Self {
+        Self {
+            side,
+            port,
+            input: Tape::default(),
+            output: Tape::default(),
+            opened,
+            in_end: None,
+            out_end: None,
+            reset: None,
+            closed: None,
+            near: Near::None,
+            fed: 0,
+            written: 0,
+            in_end_sent: false,
+            out_end_seen: false,
+            far_up: false,
+            far_wanted: false,
+            far_sent: 0,
+            far_end_sent: false,
+            end_held: false,
+            far_gone: false,
+            early: Vec::new(),
+            early_end: false,
+            early_reset: false,
+            asking: false,
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.reset.is_some() || (self.in_end.is_some() && self.out_end.is_some())
+    }
+
+    fn over_before(&self, lsn: Lsn) -> bool {
+        self.reset.or(self.closed).is_some_and(|at| at < lsn)
+    }
+
+    /// Sequence numbers used towards the machine: the bytes, and one for the end.
+    pub fn sent_with_end(&self) -> u64 {
+        self.fed + u64::from(self.in_end_sent)
+    }
+}
+
+/// A point of the machine, as the gate knows it: where in the log it must lie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Point {
+    pub name: String,
+    /// Everything before this place is certainly in the point.
+    pub low: Lsn,
+    /// The capture happened between these two places.
+    pub begin: Lsn,
+    pub end: Option<Lsn>,
+}
+
+/// What the restored kernel said about one connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// It has read `read` and written `written`, each with one more for an end.
+    Holds {
+        read: u64,
+        written: u64,
+    },
+    Unknown,
+    Silent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    Live,
+    /// The machine is gone and nothing is delivered.
+    Lost,
+    Replaying,
+    Refused(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turns {
+    /// One client request at a time, and the next once its answer begins or `patience` ms went by.
+    Strict {
+        patience: u64,
+    },
+    Free,
+}
+
+/// How long Linux remembers a connection that it ended itself, and how many of them for certain: half
+/// of what a guest of 256 MiB keeps.
+const REMEMBERED_MS: u64 = 60_000;
+const MOST_REMEMBERED: usize = 500;
+
+/// The longest that a silent service can keep everyone else waiting.
+const SERVICE_PATIENCE_MS: u64 = 10_000;
+
+struct Turn {
+    id: Id,
+    since: u64,
+    until: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub fed_again: u64,
+    pub compared: u64,
+    pub skipped: u64,
+}
+
+pub struct Core {
+    turns: Turns,
+    pub state: State,
+    pub conns: BTreeMap<Id, Conn>,
+    pub points: Vec<Point>,
+    pub counts: Counts,
+    log: VecDeque<Record>,
+    first: Lsn,
+    cursor: Lsn,
+    next_id: Id,
+    turn: Option<Turn>,
+    waiting: VecDeque<Id>,
+    waiting_set: HashSet<Id>,
+    /// Set for a replay at the original pace: gate time minus log time.
+    pace: Option<u64>,
+    now: u64,
+    /// A replay that makes no progress for `patience_ms` is refused.
+    pub stall: u64,
+    progress: u64,
+    actions: Vec<Action>,
+    entries: Vec<Entry>,
+}
+
+impl Core {
+    pub fn new(turns: Turns) -> Self {
+        Self {
+            turns,
+            state: State::Live,
+            conns: BTreeMap::new(),
+            points: Vec::new(),
+            counts: Counts::default(),
+            log: VecDeque::new(),
+            first: 0,
+            cursor: 0,
+            next_id: 1,
+            turn: None,
+            waiting: VecDeque::new(),
+            waiting_set: HashSet::new(),
+            pace: None,
+            now: 0,
+            stall: 10_000,
+            progress: 0,
+            actions: Vec::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    /// What has to be written down before the actions are carried out.
+    pub fn take_entries(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.entries)
+    }
+
+    pub fn take_actions(&mut self) -> Vec<Action> {
+        std::mem::take(&mut self.actions)
+    }
+
+    pub fn end(&self) -> Lsn {
+        self.first + self.log.len() as u64
+    }
+
+    pub fn first(&self) -> Lsn {
+        self.first
+    }
+
+    pub fn cursor(&self) -> Lsn {
+        self.cursor
+    }
+
+    pub fn records(&self) -> impl Iterator<Item = (Lsn, &Record)> {
+        self.log.iter().enumerate().map(|(i, r)| (self.first + i as u64, r))
+    }
+
+    pub fn held_bytes(&self) -> u64 {
+        self.conns.values().map(|c| c.input.end() - c.input.base() + c.output.end() - c.output.base()).sum()
+    }
+
+    // --- The log on disk ---
+
+    /// Everything that is still needed, as entries that rebuild it.
+    pub fn snapshot(&self) -> Vec<Entry> {
+        let mut entries = vec![Entry::First { lsn: self.first, next_id: self.next_id }];
+        for (id, c) in &self.conns {
+            // What is before the log's front has no record of its own any more.
+            entries.push(Entry::Conn {
+                id: *id,
+                side: c.side,
+                port: c.port,
+                opened: c.opened,
+                bases: (c.input.base(), c.output.base()),
+                ends: [c.in_end, c.out_end, c.reset, c.closed],
+            });
+        }
+        for (_, r) in self.records() {
+            let (id, at) = (r.id, r.at);
+            entries.push(match r.kind {
+                Kind::Open => Entry::Open { id, side: self.conns[&id].side, port: self.conns[&id].port, at },
+                Kind::In { from, to } => Entry::In { id, at, bytes: self.conns[&id].input.copy(from, to) },
+                Kind::Out { from, to } => Entry::Out { id, at, bytes: self.conns[&id].output.copy(from, to) },
+                Kind::InEnd => Entry::InEnd { id, at },
+                Kind::OutEnd => Entry::OutEnd { id, at },
+                Kind::Reset => Entry::Reset { id, at },
+                Kind::Void => Entry::Gap,
+            });
+        }
+        entries.extend(self.points.iter().cloned().map(Entry::Point));
+        entries
+    }
+
+    /// Rebuilds the state from the log on disk, after the gate itself was lost. Nobody is connected
+    /// any more, and the machine is lost until a copy of it is restored.
+    pub fn resume(turns: Turns, entries: impl IntoIterator<Item = Entry>) -> Self {
+        let mut core = Self::new(turns);
+        core.state = State::Lost;
+        for e in entries {
+            let lsn = core.end();
+            let record = |id, kind, at| Record { id, kind, at };
+            match e {
+                Entry::First { lsn, next_id } => (core.first, core.cursor, core.next_id) = (lsn, lsn, next_id),
+                Entry::Conn { id, side, port, opened, bases, ends } => {
+                    let mut c = Conn::new(side, port, opened);
+                    (c.input, c.output) = (Tape::starting_at(bases.0), Tape::starting_at(bases.1));
+                    [c.in_end, c.out_end, c.reset, c.closed] = ends;
+                    core.conns.insert(id, c);
+                }
+                Entry::Open { id, side, port, at } => {
+                    core.conns.entry(id).or_insert_with(|| Conn::new(side, port, lsn));
+                    core.next_id = core.next_id.max(id + 1);
+                    core.log.push_back(record(id, Kind::Open, at));
+                }
+                Entry::In { id, at, bytes } => {
+                    let t = &mut core.conn(id).input;
+                    let from = t.end();
+                    t.push(&bytes);
+                    let to = t.end();
+                    core.log.push_back(record(id, Kind::In { from, to }, at));
+                }
+                Entry::Out { id, at, bytes } => {
+                    let t = &mut core.conn(id).output;
+                    let from = t.end();
+                    t.push(&bytes);
+                    let to = t.end();
+                    core.log.push_back(record(id, Kind::Out { from, to }, at));
+                }
+                Entry::InEnd { id, at } => {
+                    core.conn(id).in_end = Some(lsn);
+                    core.log.push_back(record(id, Kind::InEnd, at));
+                }
+                Entry::OutEnd { id, at } => {
+                    core.conn(id).out_end = Some(lsn);
+                    core.log.push_back(record(id, Kind::OutEnd, at));
+                }
+                Entry::Reset { id, at } => {
+                    core.conn(id).reset = Some(lsn);
+                    core.log.push_back(record(id, Kind::Reset, at));
+                }
+                Entry::Closed { id } => _ = core.conn(id).closed.get_or_insert(lsn),
+                Entry::Void { id } => {
+                    core.log.iter_mut().filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
+                    core.conns.remove(&id);
+                }
+                Entry::Gap => core.log.push_back(record(0, Kind::Void, 0)),
+                Entry::Point(p) => {
+                    core.points.retain(|known| known.name != p.name);
+                    core.points.push(p);
+                }
+                Entry::Forget { name } => core.points.retain(|p| p.name != name),
+                Entry::Ends { .. } => {}
+            }
+        }
+        core.points.retain(|p| p.end.is_some());
+        for c in core.conns.values_mut() {
+            c.far_gone = true;
+            c.far_wanted = true;
+        }
+        core
+    }
+
+    /// Connections whose far side did not live to see the machine return end now.
+    fn end_orphans(&mut self) {
+        let orphans: Vec<Id> =
+            self.conns.iter().filter(|(_, c)| c.far_gone && c.in_end.is_none() && c.reset.is_none()).map(|(id, _)| *id).collect();
+        for id in orphans {
+            self.log_in_end(id);
+        }
+    }
+
+    // --- What happened on the far side ---
+
+    pub fn far_opened(&mut self, port: u16) -> Id {
+        let id = self.open(Side::Client, port);
+        let c = self.conn(id);
+        c.far_up = true;
+        self.advance();
+        id
+    }
+
+    /// The far side has something to read. It is read when its turn comes.
+    pub fn far_ready(&mut self, id: Id) {
+        if self.waiting_set.insert(id) {
+            self.waiting.push_back(id);
+        }
+        self.admit();
+    }
+
+    pub fn far_bytes(&mut self, id: Id, bytes: &[u8]) {
+        let Some(c) = self.conns.get_mut(&id).filter(|c| c.reset.is_none()) else {
+            return;
+        };
+        c.asking = false;
+        let from = c.input.end();
+        c.input.push(bytes);
+        let to = c.input.end();
+        self.append(id, Kind::In { from, to });
+        self.advance();
+    }
+
+    pub fn far_ended(&mut self, id: Id) {
+        let in_window = self.window_open();
+        let Some(c) = self.conns.get_mut(&id).filter(|c| c.in_end.is_none() && c.reset.is_none()) else {
+            return;
+        };
+        if in_window {
+            c.end_held = true;
+            self.end_turn(id);
+        } else {
+            self.log_in_end(id);
+            if self.conn(id).out_end.is_some() {
+                self.end_turn(id);
+            }
+        }
+        self.advance();
+    }
+
+    /// The far side was ready, but there was nothing to read after all.
+    pub fn far_silent(&mut self, id: Id) {
+        self.end_turn(id);
+        self.admit();
+    }
+
+    /// The far side broke off. The machine sees a normal end, so that a replay sees the same.
+    pub fn far_broke(&mut self, id: Id) {
+        if let Some(c) = self.conns.get_mut(&id) {
+            c.far_up = false;
+            c.far_gone = true;
+        }
+        self.far_ended(id);
+    }
+
+    pub fn far_connected(&mut self, id: Id) {
+        self.conn(id).far_up = true;
+        self.flush_far();
+    }
+
+    // --- What happened on the machine's side ---
+
+    pub fn near_connected(&mut self, id: Id) {
+        let c = self.conn(id);
+        if c.near == Near::Connecting {
+            c.near = Near::Up;
+        }
+        self.advance();
+    }
+
+    /// The connection attempt got no answer. It is made again on the next tick.
+    pub fn near_unreachable(&mut self, id: Id) {
+        let c = self.conn(id);
+        if c.near == Near::Connecting {
+            c.near = Near::None;
+        }
+    }
+
+    /// The machine opened a connection to a service. In a replay it is one that it opened before.
+    pub fn near_opened(&mut self, port: u16) -> Id {
+        let known = self.conns.iter().find(|(_, c)| c.side == Side::Service && c.port == port && c.near == Near::None);
+        let id = match known.map(|(id, _)| *id) {
+            Some(id) => id,
+            None => self.open(Side::Service, port),
+        };
+        self.conn(id).near = Near::Up;
+        self.advance();
+        id
+    }
+
+    pub fn near_bytes(&mut self, id: Id, bytes: &[u8]) {
+        if !matches!(self.state, State::Live | State::Replaying) {
+            return;
+        }
+        let Some(c) = self.conns.get_mut(&id).filter(|c| c.near == Near::Up) else {
+            return;
+        };
+        let old = c.output.end().saturating_sub(c.written).min(bytes.len() as u64) as usize;
+        if let Some(at) = (old > 0).then(|| c.output.first_difference(c.written, &bytes[..old])).flatten() {
+            let i = (at - c.written) as usize;
+            let was = c.output.copy(at, (at + 24).min(c.output.end()));
+            let is = &bytes[i..(i + 24).min(bytes.len())];
+            let why = format!(
+                "connection {id}, output byte {at}: the machine said \"{}\" before and now says \"{}\"",
+                was.escape_ascii(),
+                is.escape_ascii()
+            );
+            return self.refuse(why);
+        }
+        c.written += bytes.len() as u64;
+        self.counts.compared += old as u64;
+        self.progress = self.now;
+        if old < bytes.len() && self.state == State::Replaying {
+            c.early.extend(&bytes[old..]);
+        } else if old < bytes.len() {
+            c.asking = true;
+            let from = c.output.end();
+            c.output.push(&bytes[old..]);
+            let to = c.output.end();
+            self.append(id, Kind::Out { from, to });
+            self.end_turn(id);
+        }
+        self.advance();
+    }
+
+    pub fn near_ended(&mut self, id: Id) {
+        if !matches!(self.state, State::Live | State::Replaying) {
+            return;
+        }
+        let Some(c) = self.conns.get_mut(&id).filter(|c| c.near == Near::Up && !c.out_end_seen) else {
+            return;
+        };
+        if c.written < c.output.end() {
+            let (written, before) = (c.written, c.output.end());
+            return self.refuse(format!("connection {id}: the machine ended it after {written} bytes, before after {before}"));
+        }
+        c.out_end_seen = true;
+        if c.out_end.is_none() && self.state == State::Replaying {
+            c.early_end = true;
+        } else if c.out_end.is_none() {
+            let lsn = self.append(id, Kind::OutEnd);
+            self.conn(id).out_end = Some(lsn);
+            self.end_turn(id);
+        }
+        self.advance();
+    }
+
+    pub fn near_broke(&mut self, id: Id) {
+        if !matches!(self.state, State::Live | State::Replaying) {
+            return;
+        }
+        let Some(c) = self.conns.get_mut(&id).filter(|c| !matches!(c.near, Near::Gone | Near::None)) else {
+            return;
+        };
+        if self.state == State::Replaying && c.reset.is_none() {
+            if c.written < c.output.end() || c.fed < c.input.end() {
+                return self.refuse(format!("connection {id}: the machine broke it off, and had not before"));
+            }
+            c.early_reset = true;
+        }
+        c.near = Near::Gone;
+        if c.reset.is_none() && !c.early_reset {
+            let lsn = self.append(id, Kind::Reset);
+            self.conn(id).reset = Some(lsn);
+            self.actions.push(Action::ResetFar(id));
+            self.end_turn(id);
+        }
+        self.advance();
+    }
+
+    /// The machine has acknowledged everything on a connection that ended both ways.
+    pub fn near_closed(&mut self, id: Id) {
+        let end = self.end();
+        if let Some(c) = self.conns.get_mut(&id).filter(|c| c.near == Near::Up) {
+            c.near = Near::Gone;
+            c.closed.get_or_insert(end);
+            self.entries.push(Entry::Closed { id });
+        }
+        self.advance();
+    }
+
+    // --- Points ---
+
+    pub fn window_open(&self) -> bool {
+        self.points.iter().any(|p| p.end.is_none())
+    }
+
+    /// A capture is about to be asked for. `unacknowledged` says how many bytes, and ends, each
+    /// connection's kernel has not yet seen acknowledged by the machine.
+    pub fn mark_begin(&mut self, name: &str, unacknowledged: impl Fn(Id) -> u64) -> Result<Lsn, String> {
+        if self.state != State::Live {
+            return Err("the machine is not live".into());
+        }
+        if self.points.iter().any(|p| p.name == name) {
+            return Err(format!("{name} is marked already"));
+        }
+        let sure: BTreeMap<Id, u64> =
+            self.conns.iter().map(|(id, c)| (*id, c.sent_with_end().saturating_sub(unacknowledged(*id)))).collect();
+        let certain = |r: &Record| {
+            let Some(c) = self.conns.get(&r.id) else {
+                return true;
+            };
+            match r.kind {
+                _ if c.near == Near::Gone => true,
+                Kind::Open => c.near == Near::Up,
+                Kind::In { to, .. } => sure[&r.id] >= to,
+                Kind::InEnd => sure[&r.id] > c.input.end(),
+                Kind::Out { .. } | Kind::OutEnd | Kind::Reset | Kind::Void => true,
+            }
+        };
+        let low = self.records().find(|(_, r)| !certain(r)).map_or(self.end(), |(lsn, _)| lsn).min(self.cursor);
+        let p = Point { name: name.into(), low, begin: self.end(), end: None };
+        self.entries.push(Entry::Point(p.clone()));
+        self.points.push(p);
+        Ok(low)
+    }
+
+    /// The point is ready, so its moment is behind us.
+    pub fn mark_end(&mut self, name: &str) -> Result<(), String> {
+        let end = self.end();
+        let p = self.points.iter_mut().find(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
+        p.end.get_or_insert(end);
+        self.entries.push(Entry::Point(p.clone()));
+        self.release_ends();
+        Ok(())
+    }
+
+    pub fn forget(&mut self, name: &str) -> Result<(), String> {
+        let i = self.points.iter().position(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
+        self.points.remove(i);
+        self.entries.push(Entry::Forget { name: name.into() });
+        self.release_ends();
+        self.trim();
+        Ok(())
+    }
+
+    fn release_ends(&mut self) {
+        if self.window_open() {
+            return;
+        }
+        let held: Vec<Id> = self.conns.iter().filter(|(_, c)| c.end_held).map(|(id, _)| *id).collect();
+        for id in held {
+            self.conn(id).end_held = false;
+            if self.conn(id).reset.is_none() {
+                self.log_in_end(id);
+            }
+        }
+        self.advance();
+    }
+
+    /// Drops what no kept point can need.
+    fn trim(&mut self) {
+        let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor).min(self.cursor);
+        while self.first < low {
+            self.log.pop_front();
+            self.first += 1;
+        }
+        let mut need: BTreeMap<Id, (Option<u64>, Option<u64>)> = BTreeMap::new();
+        for r in &self.log {
+            let (input, output) = need.entry(r.id).or_default();
+            match r.kind {
+                Kind::In { from, .. } => _ = input.get_or_insert(from),
+                Kind::Out { from, .. } => _ = output.get_or_insert(from),
+                _ => {}
+            }
+        }
+        self.conns.retain(|id, c| {
+            let (input, output) = need.get(id).copied().unwrap_or_default();
+            c.input.trim(input.unwrap_or(c.fed).min(c.fed));
+            let unsent = if c.far_gone { c.written } else { c.far_sent };
+            c.output.trim(output.unwrap_or(c.written).min(c.written).min(unsent));
+            !(c.over_before(low) && c.near == Near::Gone && unsent == c.output.end())
+        });
+    }
+
+    // --- Loss and return ---
+
+    /// The machine is gone for good.
+    pub fn lost(&mut self) {
+        self.state = State::Lost;
+        for p in self.points.extract_if(.., |p| p.end.is_none()) {
+            self.entries.push(Entry::Forget { name: p.name });
+        }
+        self.release_ends();
+        self.put_down();
+    }
+
+    /// Lets go of a machine that is lost or refused, and of all it said that was not yet believed.
+    fn put_down(&mut self) {
+        self.pace = None;
+        let mut void = HashSet::new();
+        for (id, c) in &mut self.conns {
+            if matches!(c.near, Near::Up | Near::Connecting) {
+                self.actions.push(Action::DropNear(*id));
+            }
+            if c.near != Near::Gone || !c.over() {
+                c.near = Near::None;
+            }
+            c.early.clear();
+            c.early_end = false;
+            c.early_reset = false;
+            if c.side == Side::Service && !c.far_wanted {
+                void.insert(*id);
+            }
+        }
+        for r in self.log.iter_mut().filter(|r| void.contains(&r.id)) {
+            r.kind = Kind::Void;
+        }
+        self.entries.extend(void.iter().map(|id| Entry::Void { id: *id }));
+        self.conns.retain(|id, _| !void.contains(id));
+    }
+
+    /// The copy has reproduced the whole log, so what it said beyond it counts now.
+    fn believe(&mut self) {
+        let ids: Vec<Id> =
+            self.conns.iter().filter(|(_, c)| !c.early.is_empty() || c.early_end || c.early_reset).map(|(id, _)| *id).collect();
+        for id in ids {
+            let c = self.conn(id);
+            let early = std::mem::take(&mut c.early);
+            let (end, reset) = (std::mem::take(&mut c.early_end), std::mem::take(&mut c.early_reset));
+            if !early.is_empty() {
+                let from = c.output.end();
+                c.output.push(&early);
+                let to = c.output.end();
+                self.append(id, Kind::Out { from, to });
+            }
+            if end {
+                let lsn = self.append(id, Kind::OutEnd);
+                self.conn(id).out_end = Some(lsn);
+            }
+            if reset {
+                let lsn = self.append(id, Kind::Reset);
+                self.conn(id).reset = Some(lsn);
+                self.actions.push(Action::ResetFar(id));
+            }
+            self.end_turn(id);
+        }
+    }
+
+    /// The connections that the copy started from `name` may hold.
+    pub fn to_ask(&self, name: &str) -> Result<Vec<Id>, String> {
+        if !matches!(self.state, State::Lost | State::Refused(_)) {
+            return Err("the machine was not reported lost".into());
+        }
+        let p = self.points.iter().find(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
+        let end = p.end.ok_or(format!("{name} never became ready"))?;
+        Ok(self.conns.iter().filter(|(_, c)| c.opened < end && !c.over_before(p.begin)).map(|(id, _)| *id).collect())
+    }
+
+    /// The restored copy has answered. Sets the cursor back, or says why this point cannot be used.
+    pub fn restored(&mut self, name: &str, paced: bool, answers: &BTreeMap<Id, Answer>) -> Result<(), String> {
+        let asked: HashSet<Id> = self.to_ask(name)?.into_iter().collect();
+        let p = self.points.iter().find(|p| p.name == name).expect("checked by to_ask").clone();
+        let end = p.end.expect("checked by to_ask");
+        let ended_at = self.log.get((end - self.first).saturating_sub(1) as usize).map_or(0, |r| r.at);
+        let ended = self.records().filter(|(lsn, r)| *lsn < end && r.kind == Kind::OutEnd && r.at + REMEMBERED_MS > ended_at).count();
+        let crowded = ended > MOST_REMEMBERED;
+        let mut next = BTreeMap::new();
+        for (id, c) in &self.conns {
+            let fresh = (Near::None, 0, 0, false, false);
+            let finished = (Near::Gone, c.input.end(), c.output.end(), true, true);
+            let place = if !asked.contains(id) {
+                if c.opened >= end { fresh } else { finished }
+            } else {
+                match answers.get(id).unwrap_or(&Answer::Silent) {
+                    Answer::Silent => {
+                        return Err(format!("connection {id}: the restored machine did not answer"));
+                    }
+                    Answer::Holds { read, written } => {
+                        let (input, output) = (c.input.end(), c.output.end());
+                        if *read < c.input.base() || *read > input + 1 || *written < c.output.base() {
+                            return Err(format!(
+                                "connection {id}: read {read} and written {written} do not fit the log ({}..{input}, {}..{output})",
+                                c.input.base(),
+                                c.output.base()
+                            ));
+                        }
+                        (Near::Up, (*read).min(input), (*written).min(output), *read > input, c.out_end.is_some() && *written > output)
+                    }
+                    // It opened around the moment of the point. Had the machine known it and ended it by
+                    // then, its kernel would still remember it, unless it had too many such to remember.
+                    Answer::Unknown if c.opened >= p.begin => {
+                        let forgotten = c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && crowded);
+                        if forgotten {
+                            return Err(format!("connection {id} came and went while the point was taken"));
+                        }
+                        fresh
+                    }
+                    // The machine had closed it: it heard our end, or it ended or broke it off itself.
+                    Answer::Unknown
+                        if c.in_end.is_some_and(|at| at < p.begin) || [c.out_end, c.reset].iter().flatten().any(|at| *at < end) =>
+                    {
+                        finished
+                    }
+                    Answer::Unknown => {
+                        return Err(format!("connection {id} was open, and the point does not know it"));
+                    }
+                }
+            };
+            next.insert(*id, place);
+        }
+        for (id, (near, fed, written, in_end_sent, out_end_seen)) in next {
+            let c = self.conn(id);
+            (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (near, fed, written, in_end_sent, out_end_seen);
+        }
+        self.counts = Counts::default();
+        self.cursor = p.low;
+        self.pace = paced.then(|| self.now - self.log.get((p.low - self.first) as usize).map_or(self.now, |r| r.at));
+        self.state = State::Replaying;
+        self.progress = self.now;
+        Ok(())
+    }
+
+    /// Goes on after the socket layer has built the sockets for [`Core::restored`].
+    pub fn go_on(&mut self) {
+        self.advance();
+    }
+
+    // --- Time ---
+
+    pub fn tick(&mut self, now: u64) {
+        self.now = now;
+        if let (State::Live, Some(t), Turns::Strict { patience }) = (&self.state, &mut self.turn, self.turns)
+            && t.until <= now
+        {
+            // A machine that waits for a service is not slow, and its turn is not over.
+            let waits = self.conns.values().any(|c| c.side == Side::Service && c.asking && !c.over());
+            if waits && now < t.since + SERVICE_PATIENCE_MS { t.until = now + patience } else { self.turn = None }
+        }
+        if self.state == State::Replaying && self.pace.is_none() && now > self.progress + self.stall {
+            let at = self.at_cursor().map_or("the end".into(), |r| format!("connection {}, {:?}", r.id, r.kind));
+            return self.refuse(format!("the machine said nothing for {} ms at {at}", self.stall));
+        }
+        if matches!(self.state, State::Live | State::Replaying) {
+            let again: Vec<Id> = self
+                .conns
+                .iter()
+                .filter(|(_, c)| c.side == Side::Client && c.near == Near::None && c.opened < self.cursor)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in again {
+                self.conn(id).near = Near::Connecting;
+                self.actions.push(Action::ConnectNear(id));
+            }
+        }
+        self.advance();
+    }
+
+    /// When [`Core::tick`] has something to do, if nothing else happens before.
+    pub fn next_tick(&self) -> Option<u64> {
+        let turn = self.turn.as_ref().filter(|_| self.state == State::Live && !self.waiting.is_empty()).map(|t| t.until);
+        let paced = self.pace.filter(|_| self.state == State::Replaying).and_then(|pace| self.at_cursor().map(|r| r.at + pace));
+        turn.into_iter().chain(paced).min()
+    }
+
+    // --- Inside ---
+
+    fn conn(&mut self, id: Id) -> &mut Conn {
+        self.conns.get_mut(&id).expect("a connection the gate made up")
+    }
+
+    fn open(&mut self, side: Side, port: u16) -> Id {
+        let id = self.next_id;
+        self.next_id += 1;
+        let lsn = self.end();
+        self.conns.insert(id, Conn::new(side, port, lsn));
+        self.append(id, Kind::Open);
+        id
+    }
+
+    fn append(&mut self, id: Id, kind: Kind) -> Lsn {
+        let lsn = self.end();
+        self.log.push_back(Record { id, kind, at: self.now });
+        let c = &self.conns[&id];
+        self.entries.push(match kind {
+            Kind::Open => Entry::Open { id, side: c.side, port: c.port, at: self.now },
+            Kind::In { from, to } => Entry::In { id, at: self.now, bytes: c.input.copy(from, to) },
+            Kind::Out { from, to } => Entry::Out { id, at: self.now, bytes: c.output.copy(from, to) },
+            Kind::InEnd => Entry::InEnd { id, at: self.now },
+            Kind::OutEnd => Entry::OutEnd { id, at: self.now },
+            Kind::Reset => Entry::Reset { id, at: self.now },
+            Kind::Void => unreachable!("records are only voided later"),
+        });
+        lsn
+    }
+
+    fn log_in_end(&mut self, id: Id) {
+        let lsn = self.append(id, Kind::InEnd);
+        self.conn(id).in_end = Some(lsn);
+    }
+
+    fn at_cursor(&self) -> Option<Record> {
+        self.log.get((self.cursor - self.first) as usize).copied()
+    }
+
+    fn refuse(&mut self, why: String) {
+        self.state = State::Refused(why);
+        self.put_down();
+    }
+
+    fn end_turn(&mut self, id: Id) {
+        if self.turn.as_ref().is_some_and(|t| t.id == id) {
+            self.turn = None;
+        }
+    }
+
+    fn admit(&mut self) {
+        while let Some(&id) = self.waiting.front() {
+            if let Turns::Strict { patience } = self.turns {
+                let client = self.conns.get(&id).is_some_and(|c| c.side == Side::Client);
+                if client && self.turn.is_some() {
+                    // A service's answer never waits: the request that has the turn may need it.
+                    let Some(i) = self.waiting.iter().position(|id| self.conns.get(id).is_none_or(|c| c.side == Side::Service)) else {
+                        return;
+                    };
+                    let id = self.waiting.remove(i).expect("just found");
+                    self.waiting_set.remove(&id);
+                    self.actions.push(Action::ReadFar(id));
+                    continue;
+                }
+                if client {
+                    self.turn = Some(Turn { id, since: self.now, until: self.now + patience });
+                }
+            }
+            self.waiting.pop_front();
+            self.waiting_set.remove(&id);
+            self.actions.push(Action::ReadFar(id));
+        }
+    }
+
+    /// Delivers as much of the log as the rules allow.
+    fn advance(&mut self) {
+        while matches!(self.state, State::Live | State::Replaying) {
+            let Some(r) = self.at_cursor() else {
+                if self.state == State::Live {
+                    break;
+                }
+                self.state = State::Live;
+                self.pace = None;
+                self.believe();
+                self.end_orphans();
+                continue;
+            };
+            if r.kind == Kind::Void {
+                self.cursor += 1;
+                continue;
+            }
+            if self.pace.is_some_and(|pace| matches!(r.kind, Kind::In { .. }) && r.at + pace > self.now) {
+                break;
+            }
+            let replaying = self.state == State::Replaying;
+            let c = self.conns.get_mut(&r.id).expect("a record of a dropped connection");
+            match r.kind {
+                _ if c.near == Near::Gone => self.counts.skipped += 1,
+                Kind::Open => match (c.side, c.near) {
+                    (Side::Client, Near::None) => {
+                        c.near = Near::Connecting;
+                        self.actions.push(Action::ConnectNear(r.id));
+                    }
+                    (Side::Service, Near::None) => break,
+                    _ => {}
+                },
+                Kind::In { to, .. } => {
+                    if c.fed < to {
+                        if c.near != Near::Up {
+                            break;
+                        }
+                        let bytes = c.input.copy(c.fed, to);
+                        c.fed = to;
+                        if replaying {
+                            self.counts.fed_again += bytes.len() as u64;
+                        }
+                        self.actions.push(Action::SendNear(r.id, bytes));
+                    }
+                }
+                Kind::Out { to, .. } => {
+                    if c.written < to {
+                        break;
+                    }
+                }
+                Kind::InEnd => {
+                    if !c.in_end_sent {
+                        if c.near != Near::Up {
+                            break;
+                        }
+                        c.in_end_sent = true;
+                        self.actions.push(Action::EndNear(r.id));
+                    }
+                }
+                Kind::OutEnd => {
+                    if !c.out_end_seen {
+                        break;
+                    }
+                }
+                Kind::Reset => {
+                    self.actions.push(Action::ResetNear(r.id));
+                    c.near = Near::Gone;
+                }
+                Kind::Void => {}
+            }
+            self.cursor += 1;
+            self.progress = self.now;
+            if matches!(r.kind, Kind::InEnd | Kind::OutEnd) && c.near == Near::Up && c.in_end_sent && c.out_end_seen {
+                self.actions.push(Action::CloseNear(r.id));
+            }
+        }
+        if self.state == State::Live {
+            self.flush_far();
+            self.admit();
+        }
+    }
+
+    fn flush_far(&mut self) {
+        if self.state != State::Live {
+            return;
+        }
+        for (id, c) in &mut self.conns {
+            if c.side == Side::Service && !c.far_up && !c.far_wanted {
+                c.far_wanted = true;
+                self.actions.push(Action::ConnectFar(*id));
+            }
+            if !c.far_up || c.far_end_sent || c.reset.is_some() {
+                continue;
+            }
+            if c.far_sent < c.output.end() {
+                self.actions.push(Action::SendFar(*id, c.output.copy(c.far_sent, c.output.end())));
+                c.far_sent = c.output.end();
+            }
+            if c.out_end.is_some() {
+                c.far_end_sent = true;
+                self.actions.push(Action::EndFar(*id));
+            }
+        }
+    }
+}

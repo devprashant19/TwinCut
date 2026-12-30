@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Clients that never reconnect. Each asks one question at a time, over one connection, and writes
+down every answer. What the answers mean is for check.py to say.
+
+    clients.py HOST:PORT --clients 8 --seconds 20 --out history.jsonl
+"""
+import argparse, asyncio, json, os, sys, time
+
+def words(*w):
+    return b"*%d\r\n" % len(w) + b"".join(b"$%d\r\n%s\r\n" % (len(x), x) for x in w)
+
+async def answer(r):
+    line = await r.readuntil(b"\r\n")
+    kind, rest = line[:1], line[1:-2]
+    if kind == b"$":
+        n = int(rest)
+        return None if n < 0 else (await r.readexactly(n + 2))[:-2].decode()
+    if kind == b"*":
+        return [await answer(r) for _ in range(int(rest))]
+    if kind == b":":
+        return int(rest)
+    return (line[:-2]).decode()
+
+class Book:
+    def __init__(self, path):
+        self.f, self.last, self.count, self.gap = open(path, "w", buffering=1 << 16), time.monotonic(), 0, 0.0
+    def write(self, **k):
+        self.f.write(json.dumps(k) + "\n")
+    def answered(self):
+        now = time.monotonic()
+        self.gap, self.last, self.count = max(self.gap, now - self.last), now, self.count + 1
+
+async def client(i, host, port, book, until, mix, rate):
+    n, big = 0, 0
+    try:
+        r, w = await asyncio.open_connection(host, port, limit=1 << 26)
+        async def ask(*q):
+            asked = time.time()
+            w.write(words(*(str(x).encode() for x in q)))
+            await w.drain()
+            a = await answer(r)
+            book.answered()
+            book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=time.time())
+            return a
+        while time.monotonic() < until:
+            n += 1
+            await ask("INCR", "total")
+            await ask("RPUSH", f"list:{i}", n)
+            if mix and n % 5 == 0:
+                await ask("SET", f"last:{i}", f"{i}-{n}")
+                await ask("GET", f"last:{i}")
+            if mix and n % 50 == 0:
+                await ask("LRANGE", f"list:{i}", 0, -1)
+            if rate:
+                await asyncio.sleep(1 / rate)
+        await ask("LRANGE", f"list:{i}", 0, -1)
+        w.close()
+        book.write(client=i, end="whole", rounds=n)
+    except Exception as e:
+        book.write(client=i, end="broken", rounds=n, why=repr(e), at=time.time())
+
+async def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("at"); p.add_argument("--clients", type=int, default=8); p.add_argument("--seconds", type=float, default=20)
+    p.add_argument("--out", default="history.jsonl"); p.add_argument("--plain", action="store_true"); p.add_argument("--rate", type=float, default=0)
+    p.add_argument("--grace", type=float, default=60)
+    a = p.parse_args()
+    host, port = a.at.rsplit(":", 1)
+    book, began = Book(a.out), time.monotonic()
+    until = began + a.seconds
+    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate)) for i in range(a.clients)]
+    done, late = await asyncio.wait(tasks, timeout=a.seconds + a.grace)
+    for t in late:
+        t.cancel()
+    if late:
+        await asyncio.wait(late)
+        book.write(end="stuck", clients=len(late))
+    took = time.monotonic() - began
+    book.write(answers=book.count, seconds=round(took, 3), longest_silence=round(book.gap, 3))
+    book.f.close()
+    print(json.dumps(dict(answers=book.count, per_second=round(book.count / took), longest_silence_s=round(book.gap, 3), stuck=len(late))))
+
+asyncio.run(main())

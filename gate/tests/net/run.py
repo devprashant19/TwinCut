@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""The gate on real Linux TCP, without Virtax. Needs only unprivileged namespaces:
+
+    gate/tests/net/run.py [NAME ...]
+"""
+import json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(HERE + "/../../.."); GATE = os.environ.get("GATE", ROOT + "/gate/target/release/twincut-gate")
+if os.environ.get("IN_NS") != "1":
+    os.execvpe("unshare", ["unshare", "-rnm", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], {**os.environ, "IN_NS": "1"})
+
+def sh(c, ok=False): return subprocess.run(c, shell=True, check=not ok, capture_output=True, text=True).stdout
+sh("mount --make-rprivate /; mount -t tmpfs t /run; ip link set lo up")
+
+class Lab:
+    def __init__(self, *flags):
+        self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []
+        self.machine = None; self.house(); self.wire(); self.machine = self.start(); self.gate = self.start_gate()
+        self.server = socket.create_server(("10.77.0.1", 9001)); threading.Thread(target=self.serve, daemon=True).start()
+    def house(self):
+        sh("ip netns add gate; ip link add c0 type veth peer name g0; ip link set g0 netns gate; ip addr add 10.77.0.1/24 dev c0; ip link set c0 up")
+        sh("ip -n gate addr add 10.77.0.2/24 dev g0; ip -n gate link set g0 up; ip -n gate link set lo up")
+    def kill_gate(self):
+        self.gate.kill(); self.gate.wait(); self.kill_gate_net()
+    def kill_gate_net(self):
+        if os.path.exists(self.dir + "/ctl"): os.remove(self.dir + "/ctl")
+        sh("ip netns del gate; ip link del c0", ok=True); time.sleep(.05); self.house()
+    def wire(self):
+        sh("ip netns add box; ip -n gate link add g1 type veth peer name m0; ip -n gate link set m0 netns box; ip -n gate addr add 10.77.1.1/24 dev g1; ip -n gate link set g1 up; ip netns exec gate sh -c 'echo 0 >/proc/sys/net/ipv4/conf/g1/rp_filter'")
+        sh("ip -n box addr add 10.77.1.2/24 dev m0; ip -n box link set m0 up; ip -n box link set lo up")
+    def serve(self):
+        while True:
+            try: s, _ = self.server.accept()
+            except OSError: return
+            threading.Thread(target=self.one, args=(s,), daemon=True).start()
+    def one(self, s):
+        f = s.makefile("rb")
+        for line in f:
+            self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
+    def start(self, *a):
+        p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a")); time.sleep(.25); return p
+    def start_gate(self, *more):
+        p = subprocess.Popen(["ip", "netns", "exec", "gate", GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001",
+                              "--control", self.dir + "/ctl", *self.flags, *more], stderr=open(self.dir + "/gate.err", "a"))
+        for _ in range(100):
+            if os.path.exists(self.dir + "/ctl"): break
+            time.sleep(.02)
+        time.sleep(.05); return p
+    def ctl(self, *w):
+        r = subprocess.run([GATE, "ctl", "--control", self.dir + "/ctl", *w], capture_output=True, text=True); return json.loads(r.stdout or '{"error":"%s"}' % r.stderr.strip())
+    def point(self, wait=.0):
+        self.n += 1; p = f"p{self.n}"; assert "error" not in self.ctl("mark-begin", p); time.sleep(wait)
+        open(self.dir + "/save-as", "w").write(p); os.kill(self.machine.pid, signal.SIGUSR1)
+        while not os.path.exists(f"{self.dir}/{p}"): time.sleep(.005)
+        time.sleep(wait); self.ctl("mark-end", p); return p
+    def die(self):
+        # Its network goes first, so that its kernel cannot say goodbye.
+        sh("ip -n gate link del g1"); self.machine.kill(); self.machine.wait(); sh("ip netns del box")
+    def back(self, p, *a, tell=True):
+        # Nothing may take the address before the gate has let go of the old machine: a kernel without
+        # the connections would answer its last retransmissions with resets.
+        if tell: self.ctl("lost")
+        self.wire()
+        self.machine = self.start("--from", p, *a)
+    def recover(self, p, *a, paced=False):
+        self.back(p, *a); self.ctl("restored", p, *(["paced"] if paced else [])); return self.settle()
+    def settle(self, seconds=20):
+        end = time.time() + seconds
+        while time.time() < end:
+            s = self.ctl("status")
+            if s.get("state") in ("live", "refused"): return s
+            time.sleep(.02)
+        return self.ctl("status")
+    def clients(self, *a, n=8, seconds=6):
+        self.history = self.dir + "/history.jsonl"
+        self.load = subprocess.Popen([sys.executable, ROOT + "/proof/clients.py", "10.77.0.2:6379", "--clients", str(n), "--seconds", str(seconds), "--grace", "15", "--out", self.history, *a], stdout=subprocess.PIPE, text=True)
+    def verdict(self):
+        self.load.wait(); r = subprocess.run([sys.executable, ROOT + "/proof/check.py", self.history], capture_output=True, text=True); self.why = r.stderr; return json.loads(r.stdout)
+    def close(self):
+        for p in (self.gate, self.machine):
+            p.kill(); p.wait()
+        self.server.shutdown(2); self.server.close(); sh("ip netns del gate; ip netns del box; ip link del c0", ok=True); time.sleep(.05)
+        for f in ("gate.err", "machine.err"):
+            t = open(f"{self.dir}/{f}").read()
+            if t: print(f"   {f}: {t[-1500:]}")
+        shutil.rmtree(self.dir)
+
+def talk(*q, s=None, at=("10.77.0.2", 6379)):
+    s = s or socket.create_connection(at, timeout=15); s.sendall(b"*%d\r\n" % len(q) + b"".join(b"$%d\r\n%s\r\n" % (len(str(x)), str(x).encode()) for x in q)); return s
+def hear(s, end=b"\r\n"):
+    b = b""
+    while not b.endswith(end): 
+        d = s.recv(1 << 16)
+        if not d: raise EOFError(b)
+        b += d
+    return b
+def good(v, l): assert v["ok"], (v, l.why); return v
+
+def under_load(l):
+    "dies under load, comes back from a point that is seconds old"
+    l.clients(); time.sleep(1.5); p = l.point(); time.sleep(2); l.die(); time.sleep(.3); s = l.recover(p); assert s["state"] == "live", s
+    v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def many_deaths(l):
+    "six deaths, each from a random one of the last points, the newest or not"
+    l.clients(seconds=12); r = random.Random(4); ps = [l.point()]
+    for i in range(6):
+        for _ in range(r.randrange(3)): time.sleep(r.random() * .4); ps.append(l.point(r.random() * .05))
+        while len(ps) > 3: l.ctl("forget", ps.pop(0))
+        time.sleep(r.random() * .8); l.die(); p = r.choice(ps); s = l.recover(p); assert s["state"] == "live", (i, p, s)
+    v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes"
+def twice(l):
+    "dies again while it is being brought up to date"
+    l.clients(); time.sleep(.5); p = l.point(); time.sleep(3); l.die(); l.back(p); l.ctl("restored", p); time.sleep(.12); at = l.ctl("status")["state"]; l.die(); s = l.recover(p); assert s["state"] == "live", s
+    good(l.verdict(), l); return f"second death while {at}"
+def payments(l):
+    "calls to a service are made once"
+    p, orders, n = l.point(), [], [0]; stop = time.time() + 5; bad = []
+    def shop(i):
+        s = None
+        while time.time() < stop:
+            n[0] += 1; o = f"o{i}-{n[0]}"; s = talk("PAY", o, s=s); a = hear(s); orders.append(o)
+            if a != b"+paid %s\r\n" % o.encode(): bad.append((o, a))
+    ts = [threading.Thread(target=shop, args=(i,)) for i in range(4)]; [t.start() for t in ts]
+    time.sleep(1.2); p2 = l.point(); time.sleep(.8); l.die(); s1 = l.recover(p); assert s1["state"] == "live", s1
+    time.sleep(.6); l.die(); s = l.recover(p2); assert s["state"] == "live", s; [t.join() for t in ts]
+    assert not bad, bad[:3]; assert len(l.charges) == len(set(l.charges)), "charged twice"; assert sorted(l.charges) == sorted(orders), (len(l.charges), len(orders)); return f"{len(orders)} orders, {len(l.charges)} charges"
+def crowded(l):
+    "a point whose kernel had too many ended connections to remember is refused"
+    stop = time.time() + 2.5
+    def one():
+        try:
+            while time.time() < stop: s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close()
+        except (EOFError, OSError): pass
+    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; time.sleep(1.2); p = l.point(.1); time.sleep(.3); l.die(); s = l.recover(p); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
+def odd(l):
+    "a machine that answers differently is refused, and nobody hears it"
+    l.clients("--rate", "50", seconds=3); time.sleep(.3); p = l.point(); time.sleep(1); l.die(); s = l.recover(p, "--odd"); assert s["state"] == "refused", s; why = s["why"]
+    l.die(); s = l.recover(p); assert s["state"] == "live", s; good(l.verdict(), l); return why
+def chance(l):
+    "answers made of fresh randomness are refused"
+    s = talk("INCR", "a"); hear(s); p = l.point(); talk("RANDOM", s=s); hear(s); l.die(); r = l.recover(p); assert r["state"] == "refused", r; return r["why"]
+def big(l):
+    "a large answer to a slow client, cut in the middle"
+    s = talk("INCR", "a"); hear(s); p = l.point(); talk("BIG", 30_000_000, s=s); time.sleep(.3); l.die(); got = len(s.recv(1 << 20)); r = l.recover(p); 
+    while got < 30_000_000 + 13: got += len(s.recv(1 << 20))
+    talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; return f"{got} bytes"
+def leaves(l):
+    "clients come and go while the machine is away"
+    a, b = talk("INCR", "a"), talk("INCR", "a"); hear(a); hear(b); p = l.point(); talk("INCR", "a", s=b); hear(b); l.die(); l.ctl("lost"); a.close(); c = talk("INCR", "a"); time.sleep(.2); s = l.recover(p); assert s["state"] == "live", s
+    assert hear(c) == b":4\r\n"; talk("INCR", "a", s=b); assert hear(b) == b":5\r\n"; return "4, 5"
+def short(l):
+    "hundreds of connections of one request each, across a point and a death"
+    seen, stop = [], time.time() + 4
+    def one():
+        while time.time() < stop:
+            s = talk("INCR", "t"); seen.append(int(hear(s)[1:])); time.sleep(.03)
+            if len(seen) % 2: talk("QUIT", s=s); hear(s)
+            s.close()
+    ts = [threading.Thread(target=one) for _ in range(6)]; [t.start() for t in ts]; time.sleep(.8); p = l.point(.1); time.sleep(.7); l.die(); s = l.recover(p); assert s["state"] == "live", s
+    time.sleep(.3); p = l.point(.05); l.die(); s = l.recover(p); assert s["state"] == "live", s; [t.join() for t in ts]
+    assert sorted(seen) == list(range(1, len(seen) + 1)), "a number is missing or doubled"; return f"{len(seen)} connections"
+def gate_dies(l):
+    "gate and machine die together; the log on disk rebuilds every answer"
+    l.clients(seconds=3); time.sleep(.6); p = l.point(); time.sleep(1); l.die(); l.kill_gate(); l.load.wait()
+    told = max(json.loads(x)["answer"] for x in open(l.history) if '"total"' in x); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s
+    n = talk("GET", "total"); hear(n); n = int(hear(talk("INCR", "total"))[1:]); assert told < n <= told + 9, (told, n); return f"told {told}, next {n}"
+def tampered(l):
+    "a log that was changed on disk is refused, with its checksum wrong or made right"
+    s = talk("INCR", "a"); hear(s); p = l.point(); talk("SET", "k", "abc", s=s); hear(s); talk("GET", "k", s=s); hear(s); l.die(); l.kill_gate()
+    f = l.dir + "/log"; b = open(f, "rb").read(); i = b.rindex(b"$3\r\nabc") + 4; bad = b[:i] + b"X" + b[i + 1:]; open(f, "wb").write(bad)
+    r = subprocess.run(["ip", "netns", "exec", "gate", GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", "--log", f, "--resume", "--control", l.dir + "/ctl"], capture_output=True, text=True, timeout=5)
+    assert "damaged" in r.stderr, r; at, out = 0, b""
+    while at < len(bad):
+        n = struct.unpack("<I", bad[at:at + 4])[0]; body = bad[at + 12:at + 12 + n]; out += struct.pack("<III", n, n ^ 0xffffffff, zlib.crc32(body)) + body; at += 12 + n
+    open(f, "wb").write(out); l.kill_gate_net(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "refused", r; return r["why"]
+
+TESTS = dict(under_load=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], big=[], leaves=[], short=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
+failed = 0
+for name in sys.argv[1:] or TESTS:
+    t = globals()[name]; l = None; began = time.time()
+    try:
+        flags = TESTS[name]; Lab.flagdir = None
+        l = Lab.__new__(Lab); d = tempfile.mkdtemp(prefix="gate-"); mk = tempfile.mkdtemp; tempfile.mkdtemp = lambda **k: d
+        l.__init__(*[f.replace("{dir}", d) for f in flags]); tempfile.mkdtemp = mk
+        said = t(l); print(f"ok   {name}: {t.__doc__} ({said}) [{time.time() - began:.1f} s]", flush=True)
+    except BaseException as e:
+        failed += 1; print(f"FAIL {name}: {t.__doc__}: {type(e).__name__}: {str(e)[:1200]}", flush=True)
+        if isinstance(e, KeyboardInterrupt): raise
+        try: print("   status:", l.ctl("status"))
+        except Exception: pass
+    finally:
+        if l: l.close()
+print(f"{failed} failed"); sys.exit(failed > 0)

@@ -1,0 +1,294 @@
+//! The log on disk. If the gate is lost together with the machine, the log and any point still
+//! rebuild every answer that was given.
+//!
+//! A file is a row of frames: length, its complement, CRC-32 of the body, body. A last frame that was not written to
+//! its end is dropped, since nothing that it describes was carried out yet. Any other damage makes the
+//! log useless: what it no longer tells may have been told to a client.
+
+use crate::core::{Id, Lsn, Point, Side};
+use crate::sys::{Addr, Ends};
+use std::fs::{File, OpenOptions};
+use std::io::{Error, Read, Result, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    First { lsn: Lsn, next_id: Id },
+    Conn { id: Id, side: Side, port: u16, opened: Lsn, bases: (u64, u64), ends: [Option<Lsn>; 4] },
+    Open { id: Id, side: Side, port: u16, at: u64 },
+    In { id: Id, at: u64, bytes: Vec<u8> },
+    Out { id: Id, at: u64, bytes: Vec<u8> },
+    InEnd { id: Id, at: u64 },
+    OutEnd { id: Id, at: u64 },
+    Reset { id: Id, at: u64 },
+    Closed { id: Id },
+    Void { id: Id },
+    Gap,
+    Point(Point),
+    Forget { name: String },
+    Ends { id: Id, ends: Ends },
+}
+
+fn crc(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut t = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut k = 0;
+            while k < 8 {
+                c = if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+                k += 1;
+            }
+            t[i] = c;
+            i += 1;
+        }
+        t
+    };
+    !bytes.iter().fold(!0, |c, b| TABLE[((c ^ u32::from(*b)) & 255) as usize] ^ (c >> 8))
+}
+
+#[derive(Default)]
+struct Out(Vec<u8>);
+impl Out {
+    fn n(&mut self, n: u64) -> &mut Self {
+        self.0.extend(n.to_le_bytes());
+        self
+    }
+    fn maybe(&mut self, n: Option<u64>) -> &mut Self {
+        self.n(n.map_or(0, |n| n + 1))
+    }
+    fn bytes(&mut self, b: &[u8]) -> &mut Self {
+        self.n(b.len() as u64);
+        self.0.extend(b);
+        self
+    }
+    fn side(&mut self, s: Side) -> &mut Self {
+        self.n(u64::from(s == Side::Service))
+    }
+}
+
+struct In<'a>(&'a [u8]);
+impl In<'_> {
+    fn n(&mut self) -> Option<u64> {
+        let (n, rest) = self.0.split_first_chunk::<8>()?;
+        self.0 = rest;
+        Some(u64::from_le_bytes(*n))
+    }
+    fn maybe(&mut self) -> Option<Option<u64>> {
+        Some(self.n()?.checked_sub(1))
+    }
+    fn bytes(&mut self) -> Option<Vec<u8>> {
+        let n = self.n()? as usize;
+        let (b, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(b.to_vec())
+    }
+    fn side(&mut self) -> Option<Side> {
+        Some(if self.n()? == 1 { Side::Service } else { Side::Client })
+    }
+    fn addr(&mut self) -> Option<Addr> {
+        Some(Addr { ip: (self.n()? as u32).into(), port: self.n()? as u16 })
+    }
+}
+
+impl Entry {
+    fn encode(&self) -> Vec<u8> {
+        let mut o = Out::default();
+        match self {
+            Entry::First { lsn, next_id } => o.n(0).n(*lsn).n(*next_id),
+            Entry::Conn { id, side, port, opened, bases, ends } => {
+                o.n(1).n(*id).side(*side).n(u64::from(*port)).n(*opened).n(bases.0).n(bases.1);
+                ends.iter().fold(&mut o, |o, e| o.maybe(*e))
+            }
+            Entry::Open { id, side, port, at } => o.n(2).n(*id).side(*side).n(u64::from(*port)).n(*at),
+            Entry::In { id, at, bytes } => o.n(3).n(*id).n(*at).bytes(bytes),
+            Entry::Out { id, at, bytes } => o.n(4).n(*id).n(*at).bytes(bytes),
+            Entry::InEnd { id, at } => o.n(5).n(*id).n(*at),
+            Entry::OutEnd { id, at } => o.n(6).n(*id).n(*at),
+            Entry::Reset { id, at } => o.n(7).n(*id).n(*at),
+            Entry::Closed { id } => o.n(8).n(*id),
+            Entry::Void { id } => o.n(9).n(*id),
+            Entry::Gap => o.n(10),
+            Entry::Point(p) => o.n(11).bytes(p.name.as_bytes()).n(p.low).n(p.begin).maybe(p.end),
+            Entry::Forget { name } => o.n(12).bytes(name.as_bytes()),
+            Entry::Ends { id, ends: e } => {
+                o.n(13).n(*id);
+                for a in [e.us, e.them] {
+                    o.n(u64::from(u32::from(a.ip))).n(u64::from(a.port));
+                }
+                o.n(u64::from(e.first_out)).n(u64::from(e.first_in)).n(u64::from(e.mss));
+                o.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
+            }
+        };
+        o.0
+    }
+
+    fn decode(b: &[u8]) -> Option<Entry> {
+        let mut i = In(b);
+        let e = match i.n()? {
+            0 => Entry::First { lsn: i.n()?, next_id: i.n()? },
+            1 => Entry::Conn {
+                id: i.n()?,
+                side: i.side()?,
+                port: i.n()? as u16,
+                opened: i.n()?,
+                bases: (i.n()?, i.n()?),
+                ends: [i.maybe()?, i.maybe()?, i.maybe()?, i.maybe()?],
+            },
+            2 => Entry::Open { id: i.n()?, side: i.side()?, port: i.n()? as u16, at: i.n()? },
+            3 => Entry::In { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
+            4 => Entry::Out { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
+            5 => Entry::InEnd { id: i.n()?, at: i.n()? },
+            6 => Entry::OutEnd { id: i.n()?, at: i.n()? },
+            7 => Entry::Reset { id: i.n()?, at: i.n()? },
+            8 => Entry::Closed { id: i.n()? },
+            9 => Entry::Void { id: i.n()? },
+            10 => Entry::Gap,
+            11 => Entry::Point(Point { name: String::from_utf8(i.bytes()?).ok()?, low: i.n()?, begin: i.n()?, end: i.maybe()? }),
+            12 => Entry::Forget { name: String::from_utf8(i.bytes()?).ok()? },
+            13 => Entry::Ends {
+                id: i.n()?,
+                ends: Ends {
+                    us: i.addr()?,
+                    them: i.addr()?,
+                    first_out: i.n()? as u32,
+                    first_in: i.n()? as u32,
+                    mss: i.n()? as u32,
+                    scale_out: i.n()? as u8,
+                    scale_in: i.n()? as u8,
+                    options: i.n()? as u8,
+                },
+            },
+            _ => return None,
+        };
+        i.0.is_empty().then_some(e)
+    }
+}
+
+pub struct Journal {
+    path: PathBuf,
+    file: File,
+    sync: bool,
+    pub size: u64,
+    /// The size right after the file was last rewritten.
+    clean: u64,
+}
+
+impl Journal {
+    /// Starts a new log in place of whatever was there.
+    pub fn create(path: &Path, sync: bool, entries: &[Entry]) -> Result<Self> {
+        let new = path.with_extension("new");
+        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&new)?;
+        let mut j = Self { path: path.into(), file, sync, size: 0, clean: 0 };
+        j.write(entries)?;
+        j.file.sync_data()?;
+        std::fs::rename(&new, path)?;
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            File::open(dir)?.sync_all()?;
+        }
+        j.clean = j.size;
+        Ok(j)
+    }
+
+    pub fn write(&mut self, entries: &[Entry]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut b = Vec::new();
+        for e in entries {
+            let body = e.encode();
+            b.extend((body.len() as u32).to_le_bytes());
+            b.extend((!(body.len() as u32)).to_le_bytes());
+            b.extend(crc(&body).to_le_bytes());
+            b.extend(body);
+        }
+        self.file.write_all(&b)?;
+        self.size += b.len() as u64;
+        if self.sync {
+            self.file.sync_data()?;
+        }
+        Ok(())
+    }
+
+    /// Whether most of the file is about bytes that no point needs any more.
+    pub fn is_stale(&self, held: u64) -> bool {
+        self.size > (held + self.clean.min(held)) * 2 + (16 << 20)
+    }
+
+    pub fn rewrite(&mut self, entries: &[Entry]) -> Result<()> {
+        *self = Self::create(&self.path, self.sync, entries)?;
+        Ok(())
+    }
+}
+
+pub fn load(path: &Path) -> Result<Vec<Entry>> {
+    let mut b = Vec::new();
+    File::open(path)?.read_to_end(&mut b)?;
+    parse(&b).map_err(|at| Error::other(format!("{} is damaged at byte {at}", path.display())))
+}
+
+/// The entries, or where the damage begins.
+fn parse(all: &[u8]) -> std::result::Result<Vec<Entry>, usize> {
+    let mut b = all;
+    let mut entries = Vec::new();
+    while let Some((head, rest)) = b.split_first_chunk::<12>() {
+        let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("four bytes"));
+        let (len, sum) = (word(0), word(8));
+        let whole = word(4) == !len;
+        let Some((body, rest)) = rest.split_at_checked(if whole { len as usize } else { 0 }) else {
+            break;
+        };
+        let Some(e) = (whole && crc(body) == sum).then(|| Entry::decode(body)).flatten() else {
+            // After a power cut the end of the file may be there without its bytes.
+            return if b.iter().all(|b| *b == 0) { Ok(entries) } else { Err(all.len() - b.len()) };
+        };
+        entries.push(e);
+        b = rest;
+    }
+    Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn some() -> Vec<Entry> {
+        let a = |port| Addr { ip: [10, 64, 0, 2].into(), port };
+        let ends = Ends { us: a(4000), them: a(6379), first_out: u32::MAX, first_in: 7, mss: 1410, scale_out: 7, scale_in: 9, options: 6 };
+        vec![
+            Entry::First { lsn: 5, next_id: 3 },
+            Entry::Conn { id: 1, side: Side::Service, port: 9001, opened: 0, bases: (4, 9), ends: [Some(0), None, None, Some(8)] },
+            Entry::Open { id: 2, side: Side::Client, port: 6379, at: 12 },
+            Entry::Ends { id: 2, ends },
+            Entry::In { id: 2, at: 13, bytes: b"PING\r\n".to_vec() },
+            Entry::Out { id: 2, at: 14, bytes: b"+PONG\r\n".to_vec() },
+            Entry::Point(Point { name: "p".into(), low: 5, begin: 6, end: None }),
+            Entry::Forget { name: "p".into() },
+            Entry::Gap,
+        ]
+    }
+
+    #[test]
+    fn a_cut_file_keeps_what_came_before_and_a_changed_one_is_refused() {
+        let dir = std::env::temp_dir().join(format!("gate-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Journal::create(&dir.join("log"), false, &some()).unwrap();
+        let b = std::fs::read(dir.join("log")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(parse(&b), Ok(some()));
+        assert_eq!(parse(&[&b[..], &[0; 40]].concat()), Ok(some()));
+        for i in 0..b.len() {
+            let cut = parse(&b[..i]).unwrap();
+            assert!(cut.len() < some().len() && some().starts_with(&cut), "cut at {i}");
+            let mut bad = b.clone();
+            bad[i] ^= 0x10;
+            assert!(parse(&bad).is_err(), "changed at {i}");
+        }
+    }
+
+    #[test]
+    fn crc_is_the_usual_one() {
+        assert_eq!(crc(b"123456789"), 0xcbf4_3926);
+    }
+}
