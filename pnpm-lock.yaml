@@ -11,6 +11,9 @@ importers:
       '@eslint/js':
         specifier: ^9.17.0
         version: 9.39.5
+      '@twincut/keeper':
+        specifier: workspace:*
+        version: link:packages/keeper
       '@types/node':
         specifier: ^22.10.2
         version: 22.20.8
@@ -77,6 +80,9 @@ importers:
       '@twincut/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@twincut/keeper':
+        specifier: workspace:*
+        version: link:../../packages/keeper
       '@twincut/runner':
         specifier: workspace:*
         version: link:../runner
@@ -86,6 +92,9 @@ importers:
       '@twincut/virtax':
         specifier: workspace:*
         version: link:../../packages/virtax
+      virtax:
+        specifier: 0.1.27
+        version: 0.1.27
 
   apps/runner:
     dependencies:
@@ -157,6 +166,12 @@ importers:
       '@twincut/contracts':
         specifier: workspace:*
         version: link:../contracts
+
+  packages/keeper:
+    dependencies:
+      virtax:
+        specifier: 0.1.27
+        version: 0.1.27
 
   packages/telemetry: {}
 

@@ -1,0 +1,156 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { connect, type Client, type MachineId, type NetworkId, type OciMachine } from "virtax";
+import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
+
+/** What the live tests share: machines on one network, and ways to lose one. */
+export const MIB = 1 << 20;
+const LABEL = { "twincut-live": "yes" };
+
+export class Cloud {
+  private constructor(
+    readonly client: Client,
+    readonly network: NetworkId,
+  ) {}
+
+  static async open(name: string): Promise<Cloud> {
+    const client = await connect();
+    return new Cloud(client, (await client.network.create({ name, labels: LABEL })).id);
+  }
+
+  async machine(name: string, image: string, command: string[], options: { memory?: number; env?: Record<string, string>; cpus?: number } = {}): Promise<OciMachine> {
+    const from = await this.client.image.oci(image, { name, labels: LABEL });
+    const [first, ...rest] = command;
+    const made = await this.client.machine.create(
+      {
+        name,
+        labels: LABEL,
+        from,
+        memory: options.memory ?? 256 * MIB,
+        cpus: options.cpus ?? 1,
+        ...(options.env ? { env: options.env } : {}),
+        // Without this, the image's own command stays and these are its arguments.
+        ...(first === "--" ? { args: rest } : { command: [first ?? "sleep"], args: rest }),
+        devices: [this.client.machine.device.net({ name: "eth0", network: this.network })],
+      },
+      { wait: true },
+    );
+    if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error(`${name} did not start: ${JSON.stringify(made)}`);
+    return made.arrived;
+  }
+
+  async put(machine: OciMachine, files: Record<string, string>): Promise<void> {
+    for (const [to, from] of Object.entries(files)) await this.client.machine.fs.write(machine, to, fs.readFileSync(new URL(from, import.meta.url)));
+  }
+
+  async sh(machine: OciMachine, command: string, timeout?: number): Promise<{ code: number; out: string; err: string }> {
+    const r = await this.client.machine.exec(machine, ["sh", "-c", command], timeout ? { timeout } : {});
+    return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
+  }
+
+  async current(name: string): Promise<OciMachine> {
+    const [machine] = await this.client.machine.list({ name });
+    if (machine?.kind !== "oci") throw new Error(`${name} is not there`);
+    return machine;
+  }
+
+  /** Loses the machine, in one of the ways a machine is lost. */
+  async lose(name: string, how: Death): Promise<void> {
+    const machine = await this.current(name);
+    switch (how) {
+      case "removed":
+        await this.client.machine.stop(machine, { force: true, wait: true });
+        await this.client.machine.remove(machine);
+        return;
+      case "kernel panic":
+        return this.sysrq(machine.id, "c");
+      case "reset":
+        return this.sysrq(machine.id, "b");
+      case "hypervisor killed": {
+        // The process carries no name, but a thread of it is named after the boot disk.
+        const disk = machine.devices.find((d) => d.kind === "block" && d.boot);
+        if (disk?.kind !== "block") throw new Error("no boot disk");
+        const find = `grep -l "^link-${disk.disk.slice(0, 10)}$" /proc/[0-9]*/task/*/comm 2>/dev/null | cut -d/ -f3 | sort -u`;
+        const pid = execFileSync("sudo", ["sh", "-c", find]).toString().trim();
+        if (!/^\d+$/.test(pid)) throw new Error(`which process runs ${disk.disk}? "${pid}"`);
+        execFileSync("sudo", ["kill", "-9", pid]);
+        return;
+      }
+    }
+  }
+
+  private async sysrq(machine: MachineId, key: string): Promise<void> {
+    // The machine is gone before it can say how that went.
+    const gone = this.client.machine.exec(machine, ["sh", "-c", `echo ${key} >/proc/sysrq-trigger`], { timeout: 3 });
+    await gone.catch(() => undefined);
+  }
+
+  async close(): Promise<void> {
+    for (const m of await this.client.machine.list({ labels: LABEL })) {
+      if (m.phase !== "stopped") await this.client.machine.stop(m, { force: true, wait: true }).catch(() => undefined);
+      await this.client.machine.remove(m, { disks: "all" }).catch(() => undefined);
+    }
+    await this.client.close();
+  }
+}
+
+export type Death = "removed" | "kernel panic" | "reset" | "hypervisor killed";
+export const DEATHS: readonly Death[] = ["kernel panic", "hypervisor killed", "removed", "reset"];
+
+/** A keeper at work, and what it said. */
+export class Watched {
+  readonly events: KeeperEvent[] = [];
+  private keeper!: Keeper;
+  private running!: Promise<string>;
+  private constructor(
+    private readonly cloud: Cloud,
+    readonly name: string,
+  ) {}
+
+  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program">, options: KeeperOptions): Promise<Watched> {
+    const watched = new Watched(cloud, name);
+    const program = fs.readFileSync(new URL("../gate/target/release/twincut-gate", import.meta.url));
+    const tell = (event: KeeperEvent) => {
+      watched.events.push(event);
+      console.log(JSON.stringify(event));
+    };
+    watched.keeper = await Keeper.protect(cloud.client, name, { program, ...gate }, { ...options, tell });
+    watched.running = watched.keeper.run();
+    return watched;
+  }
+
+  get address(): string {
+    return this.keeper.gate.address;
+  }
+
+  get gate(): Keeper["gate"] {
+    return this.keeper.gate;
+  }
+
+  /** The next event of this kind that happens after `since`. */
+  async next<W extends KeeperEvent["what"]>(what: W, since: number, patience = 60_000): Promise<Extract<KeeperEvent, { what: W }>> {
+    for (const end = Date.now() + patience; Date.now() < end; await new Promise((r) => setTimeout(r, 5))) {
+      const event = this.events.find((e): e is Extract<KeeperEvent, { what: W }> => e.what === what && e.at >= since);
+      if (event) return event;
+      if (this.events.at(-1)?.what === "given-up") break;
+    }
+    throw new Error(`no "${what}" within ${patience} ms: ${JSON.stringify(await this.gate.status().catch(String))}`);
+  }
+
+  async stop(): Promise<void> {
+    this.keeper.stop();
+    await this.running;
+    const log = await this.cloud.sh(this.gate.machine, "tail -c 2000 /twincut/out");
+    if (log.out.trim()) console.log(`the gate said: ${log.out}`);
+    await unprotect(this.cloud.client, this.name);
+  }
+}
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+export function save(name: string, evidence: object): void {
+  const dir = new URL("../evidence/live/", import.meta.url);
+  fs.mkdirSync(dir, { recursive: true });
+  const run = process.env.GITHUB_RUN_ID ? { run: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, commit: process.env.GITHUB_SHA } : {};
+  fs.writeFileSync(new URL(`${name}.json`, dir), JSON.stringify({ ...run, ...evidence }, null, 2) + "\n");
+}

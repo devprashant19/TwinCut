@@ -1,0 +1,197 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { connect, type Client, type NetworkId } from "virtax";
+import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
+import { FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
+
+/** Stands in for the gate's program: it keeps the rules a keeper has to follow and complains when one is broken. */
+class FakeGate {
+  state = "live";
+  points: string[] = [];
+  heard: string[] = [];
+  /** Points, or point and pace, that this gate refuses. */
+  refuses = new Set<string>();
+  constructor(private readonly addressTaken: () => Promise<boolean>) {}
+
+  async exec({ command }: FakeExec): Promise<FakeRan> {
+    const words = command.slice(2);
+    if (words[0] === "watch") return { output: `${this.status()}\n` };
+    if (words[0] !== "status") this.heard.push(words.join(" "));
+    const error = await this.obey(words);
+    return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
+  }
+
+  private async obey([what, point = "", paced]: string[]): Promise<string | undefined> {
+    switch (what) {
+      case "mark-begin":
+        return this.state === "live" ? undefined : "the machine is not live";
+      case "mark-end":
+        this.points.push(point);
+        return undefined;
+      case "forget":
+        this.points = this.points.filter((p) => p !== point);
+        return undefined;
+      case "lost":
+        this.state = "lost";
+        return undefined;
+      case "restored":
+        if (this.state !== "lost") return "the machine was not reported lost";
+        if (!(await this.addressTaken())) return "nothing runs at the address";
+        this.state = this.refuses.has(paced ? `${point} paced` : point) ? "refused" : "live";
+        return undefined;
+      default:
+        return undefined;
+    }
+  }
+
+  status(): string {
+    return JSON.stringify({
+      state: this.state,
+      why: this.state === "refused" ? "output byte 7 differs" : null,
+      points: this.points.map((name) => ({ name, low: 0, ready: true })),
+      recovery: {},
+    });
+  }
+}
+
+describe("keeper", () => {
+  let cloud: Control;
+  let client: Client;
+  let gate: FakeGate;
+  let net: NetworkId;
+  let events: KeeperEvent[];
+  const options: KeeperOptions = { every: 60_000, keep: 2, tell: (e) => void events.push(e) };
+  const program = { program: new Uint8Array([1]), ports: [6379] };
+  const named = (what: KeeperEvent["what"]) => events.filter((e) => e.what === what);
+  const kept = async () => (await client.machine.list({ labels: { [FOR]: "redis" } }))[0];
+
+  beforeEach(async () => {
+    events = [];
+    gate = new FakeGate(async () => (await kept()) !== undefined);
+    cloud = await control({ exec: (exec) => gate.exec(exec) });
+    client = await connect({ endpoint: "127.0.0.1", apiKey: "test" });
+    net = (await client.network.create({ name: "n" })).id;
+    const from = await client.image.oci("docker.io/library/redis:7.4-alpine");
+    await client.machine.create({ name: "redis", labels: { team: "a" }, from, devices: [client.machine.device.net({ network: net })] }, { wait: true });
+  });
+  afterEach(async () => {
+    await client.close();
+    await cloud.close();
+  });
+
+  const protect = () => Keeper.protect(client, "redis", program, options);
+  const resume = () => Keeper.resume(client, "redis", options);
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    for (const end = Date.now() + 5000; !(await done()); await new Promise((r) => setTimeout(r, 5))) if (Date.now() > end) throw new Error(`never: ${JSON.stringify(events)}`);
+  };
+  const during = async (keeper: Keeper, what: () => Promise<void>) => {
+    const running = keeper.run();
+    await what();
+    keeper.stop();
+    return running;
+  };
+
+  it("puts a gate in front of the machine and takes a point", async () => {
+    await protect();
+    expect(named("protected")).toHaveLength(1);
+    expect(gate.points).toHaveLength(1);
+    expect((await client.point.list({ labels: { [FOR]: "redis" } })).map((p) => p.name)).toEqual(gate.points);
+    expect((await kept())?.labels).toEqual({ team: "a", [FOR]: "redis" });
+  });
+
+  it.each([
+    ["is stopped", async (id: string) => void (await client.machine.stop(id as never, { force: true, wait: true }))],
+    ["is removed", async (id: string) => {
+      await client.machine.stop(id as never, { force: true, wait: true });
+      await client.machine.remove(id as never);
+    }],
+    ["started again by itself", async () => void (gate.state = "suspect")],
+  ])("brings the machine back at the same address when it %s", async (_, kill) => {
+    const keeper = await protect();
+    const before = await kept();
+    await during(keeper, async () => {
+      await kill(before!.id);
+      await until(() => named("recovered").length === 1);
+    });
+    const after = await kept();
+    expect(after?.id).not.toBe(before?.id);
+    expect(after?.phase).toBe("running");
+    expect(after?.devices.find((d) => d.kind === "net")).toMatchObject({ ip: before?.devices.find((d) => d.kind === "net")?.ip });
+    expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual(["lost", `restored ${gate.points[0]}`]);
+  });
+
+  it("leaves a machine alone that someone paused", async () => {
+    const keeper = await protect();
+    await client.machine.pause((await kept())!, { wait: true });
+    gate.state = "suspect";
+    await during(keeper, () => new Promise((r) => setTimeout(r, 300)));
+    expect(named("lost")).toHaveLength(0);
+  });
+
+  it("tries an older point, then the newest at the original pace, and gives up after that", async () => {
+    const keeper = await protect();
+    await keeper.takePoint();
+    const [old, young] = gate.points as [string, string];
+    gate.refuses = new Set([old, young]);
+    gate.state = "suspect";
+    await during(keeper, () => until(() => named("recovered").length === 1));
+    expect(gate.heard.filter((h) => h.startsWith("restored"))).toEqual([`restored ${young}`, `restored ${old}`, `restored ${young} paced`]);
+
+    gate.refuses = new Set([...gate.points, `${gate.points.at(-1)} paced`]);
+    gate.state = "suspect";
+    expect(await (await resume()).run()).toBe("given-up");
+    expect(named("given-up")).toHaveLength(1);
+  });
+
+  it("keeps the newest points only, in the gate and in the cluster", async () => {
+    const keeper = await protect();
+    for (let i = 0; i < 4; i++) await keeper.takePoint();
+    expect(gate.points).toHaveLength(2);
+    expect((await client.point.list()).map((p) => p.name).sort()).toEqual([...gate.points].sort());
+  });
+
+  it("goes on where a keeper died, at whatever step of a recovery that was", async () => {
+    await protect();
+    for (const state of ["lost", "replaying", "refused"]) {
+      events = [];
+      gate.state = state;
+      if (state === "lost") {
+        const machine = await kept();
+        await client.machine.stop(machine!, { force: true, wait: true });
+        await client.machine.remove(machine!);
+      }
+      await during(await resume(), () => until(() => named("recovered").length === 1));
+      expect((await kept())?.phase).toBe("running");
+    }
+  });
+
+  it("leaves no copy's disk behind, and never touches the first one", async () => {
+    await protect();
+    const first = (await kept())!.devices.find((d) => d.kind === "block")!.disk;
+    for (let i = 1; i <= 3; i++) {
+      gate.state = "suspect";
+      await during(await resume(), () => until(() => named("recovered").length === i));
+    }
+    const keeper = await resume();
+    for (let i = 0; i < 2; i++) await keeper.takePoint();
+    expect(await client.disk.list({ labels: { [FOR]: "redis" } })).toHaveLength(1);
+    expect((await client.disk.get(first)).id).toBe(first);
+  });
+
+  it("starts over from the newest point when it is told to", async () => {
+    await protect();
+    gate.state = "refused";
+    const before = (await kept())!.id;
+    gate.state = "live";
+    await startOver(client, "redis", program, options);
+    expect((await kept())!.id).not.toBe(before);
+    expect(named("protected")).toHaveLength(2);
+  });
+
+  it("takes everything of its own away again", async () => {
+    await protect();
+    await unprotect(client, "redis");
+    expect(await client.point.list()).toHaveLength(0);
+    const machines = await client.machine.list();
+    expect(machines.map((m) => [m.name, m.labels])).toEqual([["redis", { team: "a" }]]);
+  });
+});

@@ -67,7 +67,7 @@ impl Sock {
 }
 
 const SILENT: &str = "the machine does not answer";
-const SILENT_AFTER: Duration = Duration::from_secs(1);
+const SILENT_AFTER: Duration = Duration::from_millis(500);
 
 const NEAR: u64 = 1 << 56;
 const FAR: u64 = 2 << 56;

@@ -13,12 +13,14 @@
   "scripts": {
     "bootstrap": "pnpm install --frozen-lockfile",
     "doctor": "tsx scripts/doctor.ts",
-    "lint": "eslint apps packages scripts tests",
+    "lint": "eslint apps packages scripts tests live",
     "typecheck": "pnpm -r --if-present build && pnpm -r --if-present typecheck",
     "test": "vitest run",
     "test:local": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run test:guest",
     "test:guest": "python -m unittest discover -s tests/guest -p \"test_*.py\"",
     "build": "pnpm -r --if-present build",
+    "gate": "cd gate && RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --locked",
+    "twincut": "tsx apps/cli/src/main.ts",
     "smoke": "tsx apps/cli/src/main.ts smoke",
     "matrix": "tsx apps/cli/src/main.ts matrix",
     "inventory": "tsx apps/cli/src/main.ts inventory",
@@ -42,6 +44,7 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.19.0",
+    "@twincut/keeper": "workspace:*",
     "virtax": "0.1.27",
     "vitest": "^2.1.8"
   }

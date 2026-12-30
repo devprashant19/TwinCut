@@ -11,16 +11,28 @@ permissions:
 jobs:
   live:
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @twincut/keeper build
+      - run: pnpm gate
       - name: Make room for the storage pool
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
           df -h / | tail -1
       - name: Install a one-node cluster on this runner
         run: ./live/install.sh
-      - name: See how each kind of death looks
-        run: ./live/deaths/run.sh
-      - name: Stitch an old copy of Redis into a live connection
-        run: ./live/spike/run.sh
+      - name: Lose Redis again and again under load
+        run: pnpm tsx live/rounds.ts 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: evidence/live
+          if-no-files-found: ignore

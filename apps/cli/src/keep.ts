@@ -1,0 +1,128 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { connect, type Client } from "virtax";
+import { Gate, Keeper, startOver, unprotect, type GateOptions, type KeeperEvent, type Service } from "@twincut/keeper";
+
+const PROGRAM = fileURLToPath(new URL("../../../gate/target/release/twincut-gate", import.meta.url));
+
+export const KEEP_USAGE = `\
+Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
+
+  twincut keep NAME --port PORT [--port PORT ...]   put a gate in front of the machine and keep it
+      --service PORT=ADDRESS:PORT   the machine reaches this service through the gate, at PORT
+      --every SECONDS               between two points (30)
+      --points N                    how many to keep (3)
+      --turns strict|free           one client request at a time (default), or all at once
+      --patience MS                 how long a request may keep its turn without an answer (100)
+      --sync                        wait for the disk before passing anything on
+      --gate FILE                   the gate's program (gate/target/release/twincut-gate)
+      --json                        one JSON object for each event
+  twincut keep NAME                 go on keeping a machine that has a gate
+  twincut status NAME               what the gate sees now
+  twincut start-over NAME --port PORT ...   an ordinary restore of the newest point: connections break
+  twincut unkeep NAME               take the gate and the points away; the machine stays
+`;
+
+export const KEEP_COMMANDS = new Set(["keep", "status", "start-over", "unkeep"]);
+
+export async function keep(command: string, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      port: { type: "string", multiple: true, default: [] },
+      service: { type: "string", multiple: true, default: [] },
+      every: { type: "string", default: "30" },
+      points: { type: "string", default: "3" },
+      turns: { type: "string", default: "strict" },
+      patience: { type: "string", default: "100" },
+      sync: { type: "boolean", default: false },
+      gate: { type: "string", default: PROGRAM },
+      json: { type: "boolean", default: false },
+    },
+  });
+  const [name] = positionals;
+  if (!name) throw new Error(KEEP_USAGE);
+  const gate = (): GateOptions => {
+    if (values.port.length === 0) throw new Error("--port says which port of the machine clients use");
+    if (values.turns !== "strict" && values.turns !== "free") throw new Error("--turns is strict or free");
+    if (!fs.existsSync(values.gate)) throw new Error(`${values.gate} is not there: make gate builds it`);
+    return {
+      program: fs.readFileSync(values.gate),
+      ports: values.port.map((p) => number("--port", p, 65_535)),
+      services: values.service.map(service),
+      turns: values.turns,
+      patience: number("--patience", values.patience),
+      sync: values.sync,
+    };
+  };
+  const options = {
+    every: number("--every", values.every) * 1000,
+    keep: number("--points", values.points),
+    tell: values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(inWords(e)),
+  };
+  const client = await connect();
+  try {
+    switch (command) {
+      case "status":
+        return await status(client, name);
+      case "unkeep":
+        await unprotect(client, name);
+        return 0;
+      case "start-over":
+        (await startOver(client, name, gate(), options)).stop();
+        return 0;
+      default: {
+        const known = await Gate.find(client, name);
+        const keeper = known ? await Keeper.resume(client, name, options) : await Keeper.protect(client, name, gate(), options);
+        for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => keeper.stop());
+        return (await keeper.run()) === "stopped" ? 0 : 1;
+      }
+    }
+  } finally {
+    await client.close();
+  }
+}
+
+async function status(client: Client, name: string): Promise<number> {
+  const gate = await Gate.find(client, name);
+  if (!gate) throw new Error(`${name} has no gate`);
+  const s = await gate.status();
+  console.log(JSON.stringify({ address: gate.address, ...s }, null, 2));
+  return s.state === "live" ? 0 : 1;
+}
+
+function number(flag: string, text: string, most = 1e9): number {
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 1 || n > most) throw new Error(`${flag} ${text}: a whole number from 1 to ${most}`);
+  return n;
+}
+
+function service(text: string): Service {
+  const [port = "", to = ""] = text.split("=");
+  if (!/^\d+(\.\d+){3}:\d+$/.test(to)) throw new Error(`--service ${text}: PORT=ADDRESS:PORT`);
+  return { port: number("--service", port, 65_535), to };
+}
+
+function inWords(e: KeeperEvent): string {
+  const at = new Date(e.at).toISOString().slice(11, 23);
+  switch (e.what) {
+    case "protected":
+      return `${at} kept: clients connect to ${e.address}`;
+    case "point":
+      return `${at} point ${e.point}, ready after ${e.ready} ms`;
+    case "no-point":
+      return `${at} no point this time: ${e.why}`;
+    case "lost":
+      return `${at} LOST: ${e.why}`;
+    case "refused":
+      return `${at} REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
+    case "recovered": {
+      const { point, age, gate } = e.recovery;
+      return `${at} BACK from ${point}, ${(age / 1000).toFixed(1)} s old: ${gate.fed_again} bytes fed again, ${gate.compared} compared, away for ${gate.down_ms} ms`;
+    }
+    case "given-up":
+      return `${at} GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;
+  }
+}

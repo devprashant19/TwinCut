@@ -18,6 +18,7 @@ import {
 } from "@twincut/runner";
 import { MetricsRegistry, StructuredLogger } from "@twincut/telemetry";
 import { createVirtaxProvider } from "@twincut/virtax";
+import { keep, KEEP_COMMANDS, KEEP_USAGE } from "./keep.js";
 
 function argVal(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
@@ -25,8 +26,9 @@ function argVal(args: string[], flag: string): string | undefined {
 }
 
 function printUsage(): void {
+  console.log(KEEP_USAGE);
   console.log(
-    "TwinCut CLI v1 — commands: validate-run <file.json>, smoke, matrix, inventory, reconcile, ingest, verify-data, benchmark, replay, serve-runner",
+    "The mixed-restore experiment: validate-run <file.json>, smoke, matrix, inventory, reconcile, ingest, verify-data, benchmark, replay, serve-runner",
   );
 }
 
@@ -36,6 +38,8 @@ async function main(): Promise<number> {
     printUsage();
     return CliExitCode.OK;
   }
+
+  if (KEEP_COMMANDS.has(command)) return keep(command, rest);
 
   if (command === "ingest") {
     execFileSync("python", ["scripts/ingest-retail.py"], { stdio: "inherit" });

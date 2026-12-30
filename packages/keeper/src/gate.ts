@@ -1,0 +1,179 @@
+import type { Client, Egress, NetState, NetworkId, OciMachine } from "virtax";
+
+/** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
+export const FOR = "twincut";
+export const GATE_FOR = "twincut-gate";
+
+const HOME = "/twincut";
+const IMAGE = "docker.io/library/alpine:3.20";
+
+export type GateState = "live" | "suspect" | "lost" | "probing" | "replaying" | "refused";
+
+export interface GateStatus {
+  readonly state: GateState;
+  readonly why: string | null;
+  readonly connections: number;
+  readonly clients: number;
+  readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number };
+  readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
+  readonly recovery: {
+    readonly fed_again: number;
+    readonly compared: number;
+    readonly probe_ms: number;
+    readonly replay_ms: number;
+    readonly down_ms: number;
+  };
+}
+
+/** What it takes to make the machine again. It is written down before the machine is ever lost. */
+export interface Kept {
+  readonly name: string;
+  readonly network: NetworkId;
+  readonly nic: string;
+  readonly ip: string;
+  readonly egress: Egress;
+  readonly names: readonly string[];
+  readonly mounts: Readonly<Record<string, string>>;
+}
+
+/** The port on which the machine finds the gate, and where the service behind it really is. */
+export interface Service {
+  readonly port: number;
+  readonly to: string;
+}
+
+export interface GateOptions {
+  /** The gate's program, built for Linux without any shared library. */
+  readonly program: Uint8Array;
+  /** Ports of the machine that clients use. The gate listens on the same ones. */
+  readonly ports: readonly number[];
+  readonly services?: readonly Service[];
+  readonly turns?: "strict" | "free";
+  readonly patience?: number;
+  /** Wait for the disk before anything is passed on, so that the log outlives the gate's own worker. */
+  readonly sync?: boolean;
+  readonly image?: string;
+  readonly cpus?: number;
+  readonly memory?: number;
+}
+
+export function netOf(machine: OciMachine): NetState {
+  const nets = machine.devices.filter((d): d is NetState => d.kind === "net");
+  const [net, ...more] = nets;
+  if (!net || more.length > 0) throw new Error(`${machine.name ?? machine.id} has ${nets.length} networks: one is needed`);
+  return net;
+}
+
+/** The gate's own machine, which stands in front of the one that is protected. */
+export class Gate {
+  private constructor(
+    private readonly client: Client,
+    readonly machine: OciMachine,
+    readonly address: string,
+  ) {}
+
+  static async find(client: Client, name: string): Promise<Gate | undefined> {
+    const [machine] = await client.machine.list({ labels: { [GATE_FOR]: name } });
+    return machine?.kind === "oci" ? new Gate(client, machine, netOf(machine).ip) : undefined;
+  }
+
+  static async create(client: Client, kept: Kept, options: GateOptions): Promise<Gate> {
+    const labels = { [GATE_FOR]: kept.name };
+    const image = await client.image.oci(options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
+    const made = await client.machine.create(
+      {
+        name: `${kept.name}-gate`,
+        labels,
+        from: image,
+        cpus: options.cpus ?? 1,
+        memory: options.memory ?? 512 << 20,
+        // It starts the gate again whenever it ends, and then from the log.
+        command: ["sh", "-c"],
+        args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`],
+        devices: [client.machine.device.net({ name: "eth0", network: kept.network })],
+      },
+      { wait: true },
+    );
+    if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the gate's machine did not start");
+    const gate = new Gate(client, made.arrived, netOf(made.arrived).ip);
+    await gate.install(kept, options);
+    return gate;
+  }
+
+  private async install(kept: Kept, options: GateOptions): Promise<void> {
+    const fs = this.client.machine.fs;
+    const words = [
+      `${HOME}/gate run`,
+      `--machine ${kept.ip}`,
+      ...options.ports.map((port) => `--listen ${this.address}:${port}`),
+      ...(options.services ?? []).map((s) => `--service ${this.address}:${s.port}=${s.to}`),
+      `--turns ${options.turns ?? "strict"}`,
+      `--patience ${options.patience ?? 100}`,
+      `--log ${HOME}/log`,
+      ...(options.sync ? ["--sync"] : []),
+    ];
+    if (words.some((word) => !/^[\w./:= -]+$/.test(word))) throw new Error("a port, address or number is not one");
+    await fs.mkdir(this.machine, HOME);
+    await fs.write(this.machine, `${HOME}/kept.json`, JSON.stringify(kept));
+    await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
+    await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${words.join(" ")} $again\n`);
+    await fs.rename(this.machine, `${HOME}/run.new`, `${HOME}/run`);
+    await this.up();
+  }
+
+  async kept(): Promise<Kept> {
+    return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/kept.json`)) as Kept;
+  }
+
+  /** Waits until the gate takes commands, and starts its machine if that had stopped. */
+  async up(patience = 30_000): Promise<GateStatus> {
+    const end = Date.now() + patience;
+    for (;;) {
+      try {
+        return await this.status();
+      } catch (error) {
+        if (Date.now() > end) throw new Error(`the gate takes no commands: ${String(error)}`, { cause: error });
+      }
+      const machine = await this.client.machine.get(this.machine).catch(() => undefined);
+      if (machine?.phase === "stopped") await this.client.machine.start(machine).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  async command(...words: string[]): Promise<GateStatus> {
+    const { output, errors } = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "ctl", ...words], { timeout: 10 });
+    const text = Buffer.from(output).toString();
+    let answer: GateStatus | { error: string };
+    try {
+      answer = JSON.parse(text) as typeof answer;
+    } catch {
+      throw new Error(`gate ${words.join(" ")}: ${text}${Buffer.from(errors).toString()}`.trim());
+    }
+    if ("error" in answer) throw new Error(`gate ${words.join(" ")}: ${answer.error}`);
+    return answer;
+  }
+
+  status(): Promise<GateStatus> {
+    return this.command("status");
+  }
+
+  /** Waits until a replay is over, one way or the other. */
+  async settled(): Promise<GateStatus> {
+    for (;;) {
+      const status = await this.status();
+      if (status.state !== "probing" && status.state !== "replaying") return status;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  /** The state each time it changes, until the gate goes away or `signal` ends it. */
+  async *changes(signal: AbortSignal): AsyncIterable<GateStatus> {
+    const watch = await this.client.machine.spawn(this.machine, [`${HOME}/gate`, "ctl", "watch"], { signal });
+    let rest = "";
+    for await (const bytes of watch.output) {
+      const lines = (rest + Buffer.from(bytes).toString()).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) yield JSON.parse(line) as GateStatus;
+    }
+  }
+}
