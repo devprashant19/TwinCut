@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"; ms(){ echo $((${EPOCHREALTIME/./}/1000)); }
-vx machine create --help | head -80; vx machine capture --help; vx machine rm --help || vx machine remove --help || true
+vx machine --help; vx machine kill --help || vx machine stop --help
 net=$(vx network create --name stitch --json | jq -r .id)
 img(){ local d; d=$(vx disk from-image "$1" --name "$2" --json | jq -r .id); vx disk wait "$d" >/dev/null; echo "$d"; }
 r=$(img docker.io/library/redis:7.4-alpine redis); g=$(img docker.io/library/python:3.12-alpine gate)
@@ -16,7 +16,9 @@ x "$G" "cd /s && setsid python3 -u gate.py $gip $rip >/tmp/log 2>&1 </dev/null &
 at(){ for _ in $(seq 300); do x "$G" "test -e /tmp/at$1" && return; sleep .1; done; x "$G" "cat /tmp/log"; exit 1; }
 at 1; t=$(ms); P=$(vx machine capture "$R" --name old --json | jq -r .id); echo "capture call $(($(ms)-t)) ms"; vx point wait "$P" >/dev/null; echo "point ready $(($(ms)-t)) ms"
 x "$G" "touch /tmp/go1"; at 2
-t=$(ms); vx machine remove "$R" 2>/dev/null || vx machine rm "$R"; echo "removed $(($(ms)-t)) ms"
+ps -eo pid,args | grep -i "$R" | grep -v grep | cut -c1-200 || true
+t=$(ms); vx machine kill "$R" || vx machine stop --force "$R" || vx machine stop "$R"; echo "dead $(($(ms)-t)) ms"
+for _ in $(seq 50); do vx machine remove "$R" && break; sleep .1; done; echo "removed $(($(ms)-t)) ms"
 d=$(vx point get "$P" --json | jq -r '.disks[]|select(.name=="boot").disk'); c=$(vx disk copy "$d" --name again --json | jq -r .id); vx disk wait "$c" >/dev/null
 for _ in $(seq 40); do N=$(vx machine create "$c" --point "$P" --name redis-again --memory 256M --net "eth0=$net:$rip" --wait --json 2>/tmp/err | jq -r .id) && [ -n "$N" ] && break; cat /tmp/err; sleep .5; done
 echo "copy runs $(($(ms)-t)) ms after the removal began"
