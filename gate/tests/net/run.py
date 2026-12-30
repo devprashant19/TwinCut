@@ -99,6 +99,8 @@ def under_load(l):
     "dies under load, comes back from a point that is seconds old"
     l.clients(); time.sleep(1.5); p = l.point(); time.sleep(2); l.die(); time.sleep(.3); s = l.recover(p); assert s["state"] == "live", s
     v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def synced(l): return under_load(l)
+synced.__doc__ = "the same, when nothing leaves before the log is on the disk"
 def crash(l):
     "the process is killed, its kernel ends every connection, and an empty one takes its place: nobody hears either"
     l.clients(); time.sleep(1); p = l.point(); time.sleep(1); l.machine.kill(); l.machine.wait(); time.sleep(.05); l.machine = l.start(); time.sleep(.7)
@@ -175,7 +177,7 @@ def short(l):
 def gate_dies(l):
     "gate and machine die together; the log on disk rebuilds every answer"
     l.clients(seconds=3); time.sleep(.6); p = l.point(); time.sleep(1); l.die(); l.kill_gate(); l.load.wait()
-    told = max(json.loads(x)["answer"] for x in open(l.history) if '"total"' in x); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s
+    told = max(json.loads(x)["answer"] for x in open(l.history) if '"total"' in x and '"answer"' in x); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s
     n = talk("GET", "total"); hear(n); n = int(hear(talk("INCR", "total"))[1:]); assert told < n <= told + 9, (told, n); return f"told {told}, next {n}"
 def tampered(l):
     "a log that was changed on disk is refused, with its checksum wrong or made right"
@@ -187,7 +189,7 @@ def tampered(l):
         n = struct.unpack("<I", bad[at:at + 4])[0]; body = bad[at + 12:at + 12 + n]; out += struct.pack("<III", n, n ^ 0xffffffff, zlib.crc32(body)) + body; at += 12 + n
     open(f, "wb").write(out); l.kill_gate_net(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "refused", r; return r["why"]
 
-TESTS = dict(under_load=[], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
+TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

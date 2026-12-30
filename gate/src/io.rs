@@ -38,11 +38,13 @@ struct Sock {
     /// Our end needs no segment any more: it went out before the point was taken.
     end_known: bool,
     reading: bool,
+    /// Actions for this socket that wait for the disk.
+    held: usize,
 }
 
 impl Sock {
     fn new(fd: OwnedFd, connecting: bool) -> Self {
-        Self { fd, out: VecDeque::new(), connecting, end_after: false, end_known: false, reading: true }
+        Self { fd, out: VecDeque::new(), connecting, end_after: false, end_known: false, reading: true, held: 0 }
     }
 
     /// Writes what the kernel takes. An error is reported by the next read.
@@ -82,6 +84,7 @@ const SERVICE: u64 = 4 << 56;
 const CONTROL: u64 = 5 << 56;
 const PROBE: u64 = 6 << 56;
 const PULSE: u64 = 7 << 56;
+const DISK: u64 = 8 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// A client that reads this slowly stops the machine from writing to it.
@@ -132,6 +135,8 @@ pub struct Gate {
     journal: Option<Journal>,
     probing: Option<Probing>,
     closing: HashSet<Id>,
+    /// What leaves once this much of the log is on the disk.
+    held: VecDeque<(u64, Action)>,
     failed: Option<String>,
     pulse: Pulse,
     claims: Vec<(u64, Id, Claim)>,
@@ -197,6 +202,7 @@ impl Gate {
             journal: None,
             probing: None,
             closing: HashSet::new(),
+            held: VecDeque::new(),
             failed: None,
             pulse,
             claims: Vec::new(),
@@ -211,7 +217,11 @@ impl Gate {
         };
         if let Some(path) = gate.config.log.clone() {
             let entries = gate.snapshot();
-            gate.journal = Some(Journal::create(&path, gate.config.sync, &entries)?);
+            let journal = Journal::create(&path, gate.config.sync, &entries)?;
+            if let Some(bell) = journal.bell() {
+                gate.poll.watch(bell, DISK, libc::EPOLLIN)?;
+            }
+            gate.journal = Some(journal);
         }
         if gate.core.state == State::Live {
             gate.open_services()?;
@@ -285,6 +295,7 @@ impl Gate {
                     SERVICE => self.accept_machine((token & !KIND) as usize)?,
                     PROBE => self.hear(),
                     PULSE => self.feel()?,
+                    DISK => self.let_go()?,
                     _ => {
                         if self.command()? {
                             return Ok(());
@@ -299,9 +310,6 @@ impl Gate {
             self.probe(now)?;
             self.finish_closing();
             self.carry_out()?;
-            if self.core.state == State::Live && self.times.live < self.times.answered {
-                self.times.live = self.now();
-            }
         }
     }
 
@@ -544,7 +552,7 @@ impl Gate {
 
     fn close_far_if_over(&mut self, id: Id) {
         let over = self.core.conns.get(&id).is_none_or(|c| c.in_end.is_some() && c.out_end.is_some());
-        if over && self.far.get(&id).is_some_and(|s| s.out.is_empty() && !s.end_after && !s.reading) {
+        if over && self.far.get(&id).is_some_and(|s| s.out.is_empty() && !s.end_after && !s.reading && s.held == 0) {
             self.far.remove(&id);
         }
     }
@@ -576,10 +584,37 @@ impl Gate {
             if actions.is_empty() {
                 return Ok(());
             }
+            let wait_for = self.journal.as_ref().and_then(Journal::wait_for);
             for a in actions {
-                self.do_one(a);
+                match (&a, wait_for) {
+                    (Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) | Action::ConnectFar(id), Some(until)) => {
+                        if let Some(s) = self.far.get_mut(id) {
+                            s.held += 1;
+                        }
+                        self.held.push_back((until, a));
+                    }
+                    _ => self.do_one(a),
+                }
+            }
+            if self.core.state == State::Live && self.times.live < self.times.answered {
+                self.times.live = self.now();
             }
         }
+    }
+
+    /// The disk has caught up with some of the log, so what waited for that may leave.
+    fn let_go(&mut self) -> std::io::Result<()> {
+        let on_disk = self.journal.as_ref().map_or(Ok(u64::MAX), Journal::on_disk)?;
+        while self.held.front().is_some_and(|(until, _)| *until <= on_disk) {
+            let (_, a) = self.held.pop_front().expect("just seen");
+            if let Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) = &a
+                && let Some(s) = self.far.get_mut(id)
+            {
+                s.held -= 1;
+            }
+            self.do_one(a);
+        }
+        Ok(())
     }
 
     fn do_one(&mut self, action: Action) {
@@ -810,6 +845,8 @@ impl Gate {
         let quit = matches!(command, Ok(Command::Quit));
         let result = command.and_then(|c| self.obey(c));
         self.carry_out()?;
+        // A point may be removed once the gate was told of a newer one, so the disk has to know that one.
+        self.journal.as_ref().map_or(Ok(()), Journal::settle)?;
         control::answer(&stream, result.map(|()| self.status()));
         Ok(quit)
     }
@@ -845,6 +882,7 @@ impl Gate {
                     if let Some(j) = self.journal.as_mut() {
                         j.rewrite(&entries).map_err(|e| format!("the log: {e}"))?;
                     }
+                    self.let_go().map_err(|e| format!("the log: {e}"))?;
                 }
                 Ok(())
             }

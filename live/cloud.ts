@@ -66,7 +66,13 @@ export class Cloud {
         return this.sysrq(machine.id, "c");
       case "reset":
         return this.sysrq(machine.id, "b");
-      case "hypervisor killed": {
+      case "hypervisor killed":
+        return this.killHypervisor(machine);
+    }
+  }
+
+  /** Kills the process that runs the machine, on the worker. It works only when that is this host. */
+  killHypervisor(machine: OciMachine): void {
         // The process carries no name, but a thread of it is named after the boot disk.
         const disk = machine.devices.find((d) => d.kind === "block" && d.boot);
         if (disk?.kind !== "block") throw new Error("no boot disk");
@@ -74,9 +80,6 @@ export class Cloud {
         const pid = execFileSync("sudo", ["sh", "-c", find]).toString().trim();
         if (!/^\d+$/.test(pid)) throw new Error(`which process runs ${disk.disk}? "${pid}"`);
         execFileSync("sudo", ["kill", "-9", pid]);
-        return;
-      }
-    }
   }
 
   private async sysrq(machine: MachineId, key: string): Promise<void> {
@@ -110,11 +113,7 @@ export class Watched {
   static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program">, options: KeeperOptions): Promise<Watched> {
     const watched = new Watched(cloud, name);
     const program = fs.readFileSync(new URL("../gate/target/release/twincut-gate", import.meta.url));
-    const tell = (event: KeeperEvent) => {
-      watched.events.push(event);
-      console.log(JSON.stringify(event));
-    };
-    watched.keeper = await Keeper.protect(cloud.client, name, { program, ...gate }, { ...options, tell });
+    watched.keeper = await Keeper.protect(cloud.client, name, { program, ...gate }, { ...options, tell: watched.tell });
     watched.running = watched.keeper.run();
     return watched;
   }
@@ -127,6 +126,19 @@ export class Watched {
     return this.keeper.gate;
   }
 
+  /** Goes on where another keeper died. */
+  static async takeOver(cloud: Cloud, name: string, options: KeeperOptions): Promise<Watched> {
+    const watched = new Watched(cloud, name);
+    watched.keeper = await Keeper.resume(cloud.client, name, { ...options, tell: watched.tell });
+    watched.running = watched.keeper.run();
+    return watched;
+  }
+
+  private readonly tell = (event: KeeperEvent): void => {
+    this.events.push(event);
+    console.log(JSON.stringify(event));
+  };
+
   /** The next event of this kind that happens after `since`. */
   async next<W extends KeeperEvent["what"]>(what: W, since: number, patience = 60_000): Promise<Extract<KeeperEvent, { what: W }>> {
     for (const end = Date.now() + patience; Date.now() < end; await new Promise((r) => setTimeout(r, 5))) {
@@ -137,9 +149,14 @@ export class Watched {
     throw new Error(`no "${what}" within ${patience} ms: ${JSON.stringify(await this.gate.status().catch(String))}`);
   }
 
-  async stop(): Promise<void> {
+  /** Ends the keeper and leaves everything as it is. */
+  async leave(): Promise<void> {
     this.keeper.stop();
     await this.running;
+  }
+
+  async stop(): Promise<void> {
+    await this.leave();
     const log = await this.cloud.sh(this.gate.machine, "tail -c 2000 /twincut/out");
     if (log.out.trim()) console.log(`the gate said: ${log.out}`);
     await unprotect(this.cloud.client, this.name);

@@ -115,6 +115,7 @@ describe("keeper", () => {
     const after = await kept();
     expect(after?.id).not.toBe(before?.id);
     expect(after?.phase).toBe("running");
+    expect(after?.labels).toEqual({ team: "a", [FOR]: "redis" });
     expect(after?.devices.find((d) => d.kind === "net")).toMatchObject({ ip: before?.devices.find((d) => d.kind === "net")?.ip });
     expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual(["lost", `restored ${gate.points[0]}`]);
   });

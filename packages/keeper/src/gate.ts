@@ -29,6 +29,7 @@ export interface GateStatus {
 /** What it takes to make the machine again. It is written down before the machine is ever lost. */
 export interface Kept {
   readonly name: string;
+  readonly labels: Readonly<Record<string, string>>;
   readonly network: NetworkId;
   readonly nic: string;
   readonly ip: string;

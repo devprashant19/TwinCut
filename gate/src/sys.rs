@@ -302,14 +302,15 @@ impl Prober {
         self.0.as_raw_fd()
     }
 
-    /// Sees only what is sent to one of these two ports, so that it costs nothing beside other traffic.
-    pub fn only(self, ports: [u16; 2]) -> Result<Self> {
+    /// Sees only what is sent to one of these ports, so that it costs nothing beside other traffic.
+    pub fn only(self, ports: [u16; 3]) -> Result<Self> {
         let op = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter { code: code as u16, jt, jf, k };
         let mut program = [
             op(libc::BPF_LDX | libc::BPF_B | libc::BPF_MSH, 0, 0, 0),
             op(libc::BPF_LD | libc::BPF_H | libc::BPF_IND, 0, 0, 2),
-            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, 0, ports[0].into()),
-            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 1, ports[1].into()),
+            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 2, 0, ports[0].into()),
+            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, 0, ports[1].into()),
+            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 1, ports[2].into()),
             op(libc::BPF_RET | libc::BPF_K, 0, 0, 128),
             op(libc::BPF_RET | libc::BPF_K, 0, 0, 0),
         ];
@@ -470,6 +471,12 @@ impl Poll {
         // SAFETY: the slice is live and its length is given.
         unsafe { libc::epoll_wait(self.0.as_raw_fd(), events.as_mut_ptr(), events.len() as i32, ms) }.max(0) as usize
     }
+}
+
+/// Something one thread rings and another can wait for beside its sockets.
+pub fn bell() -> Result<std::fs::File> {
+    // SAFETY: a fresh descriptor that nobody else owns.
+    unsafe { Ok(std::fs::File::from_raw_fd(check(libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC))?)) }
 }
 
 /// The address this host uses towards `to`.

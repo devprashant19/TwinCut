@@ -9,7 +9,9 @@ use crate::core::{Id, Lsn, Point, Side};
 use crate::sys::{Addr, Ends};
 use std::fs::{File, OpenOptions};
 use std::io::{Error, Read, Result, Write};
+use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -166,10 +168,65 @@ impl Entry {
     }
 }
 
+/// Brings the log to the disk on a thread of its own, so that the gate goes on meanwhile. What leaves
+/// for clients and services waits for it.
+struct Syncer {
+    shared: Arc<(Mutex<Due>, Condvar)>,
+    bell: Arc<File>,
+}
+
+struct Due {
+    file: Arc<File>,
+    written: u64,
+    synced: u64,
+    failed: bool,
+    over: bool,
+}
+
+impl Syncer {
+    fn start(file: Arc<File>) -> Result<Self> {
+        let due = Due { file, written: 0, synced: 0, failed: false, over: false };
+        let (shared, bell) = (Arc::new((Mutex::new(due), Condvar::new())), Arc::new(crate::sys::bell()?));
+        let (its, rings) = (shared.clone(), bell.clone());
+        std::thread::spawn(move || {
+            let (due, changed) = &*its;
+            let mut d = due.lock().expect("no thread panics with it");
+            loop {
+                d = changed.wait_while(d, |d| !d.over && (d.failed || d.synced == d.written)).expect("as above");
+                if d.over {
+                    return;
+                }
+                let (file, target) = (d.file.clone(), d.written);
+                drop(d);
+                let result = file.sync_data();
+                d = due.lock().expect("as above");
+                // Another file may have taken its place meanwhile, and that one was complete from the start.
+                d.synced = d.synced.max(target);
+                d.failed |= result.is_err();
+                let _ = (&*rings).write_all(&1u64.to_ne_bytes());
+            }
+        });
+        Ok(Self { shared, bell })
+    }
+
+    fn due(&self) -> std::sync::MutexGuard<'_, Due> {
+        self.shared.0.lock().expect("no thread panics with it")
+    }
+}
+
+impl Drop for Syncer {
+    fn drop(&mut self) {
+        self.due().over = true;
+        self.shared.1.notify_all();
+    }
+}
+
 pub struct Journal {
     path: PathBuf,
-    file: File,
-    sync: bool,
+    file: Arc<File>,
+    syncer: Option<Syncer>,
+    /// Bytes written since the gate started, over all files.
+    written: u64,
     pub size: u64,
     /// The size right after the file was last rewritten.
     clean: u64,
@@ -178,37 +235,61 @@ pub struct Journal {
 impl Journal {
     /// Starts a new log in place of whatever was there.
     pub fn create(path: &Path, sync: bool, entries: &[Entry]) -> Result<Self> {
+        let (file, size) = Self::fresh(path, entries)?;
+        let syncer = sync.then(|| Syncer::start(file.clone())).transpose()?;
+        Ok(Self { path: path.into(), file, syncer, written: 0, size, clean: size })
+    }
+
+    /// A complete file under the log's name, or the one from before.
+    fn fresh(path: &Path, entries: &[Entry]) -> Result<(Arc<File>, u64)> {
         let new = path.with_extension("new");
-        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&new)?;
-        let mut j = Self { path: path.into(), file, sync, size: 0, clean: 0 };
-        j.write(entries)?;
-        j.file.sync_data()?;
+        let mut file = OpenOptions::new().create(true).write(true).truncate(true).open(&new)?;
+        let b = frames(entries);
+        file.write_all(&b)?;
+        file.sync_data()?;
         std::fs::rename(&new, path)?;
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             File::open(dir)?.sync_all()?;
         }
-        j.clean = j.size;
-        Ok(j)
+        Ok((Arc::new(file), b.len() as u64))
     }
 
     pub fn write(&mut self, entries: &[Entry]) -> Result<()> {
         if entries.is_empty() {
             return Ok(());
         }
-        let mut b = Vec::new();
-        for e in entries {
-            let body = e.encode();
-            b.extend((body.len() as u32).to_le_bytes());
-            b.extend((!(body.len() as u32)).to_le_bytes());
-            b.extend(crc(&body).to_le_bytes());
-            b.extend(body);
-        }
-        self.file.write_all(&b)?;
+        let b = frames(entries);
+        (&*self.file).write_all(&b)?;
         self.size += b.len() as u64;
-        if self.sync {
-            self.file.sync_data()?;
+        self.written += b.len() as u64;
+        if let Some(s) = &self.syncer {
+            s.due().written = self.written;
+            s.shared.1.notify_all();
         }
         Ok(())
+    }
+
+    /// Rings when more has reached the disk.
+    pub fn bell(&self) -> Option<RawFd> {
+        self.syncer.as_ref().map(|s| s.bell.as_raw_fd())
+    }
+
+    /// What has to be on the disk before anything that follows from the log may leave. Nothing, if it is there.
+    pub fn wait_for(&self) -> Option<u64> {
+        self.syncer.as_ref().filter(|s| s.due().synced < self.written).map(|_| self.written)
+    }
+
+    /// How much is on the disk, after the bell rang.
+    pub fn on_disk(&self) -> Result<u64> {
+        let Some(s) = &self.syncer else { return Ok(self.written) };
+        let _ = (&*s.bell).read(&mut [0; 8]);
+        let due = s.due();
+        if due.failed { Err(Error::other("the disk did not take the log")) } else { Ok(due.synced) }
+    }
+
+    /// Waits for the disk.
+    pub fn settle(&self) -> Result<()> {
+        if self.wait_for().is_some() { self.file.sync_data() } else { Ok(()) }
     }
 
     /// Whether most of the file is about bytes that no point needs any more.
@@ -217,9 +298,26 @@ impl Journal {
     }
 
     pub fn rewrite(&mut self, entries: &[Entry]) -> Result<()> {
-        *self = Self::create(&self.path, self.sync, entries)?;
+        let (file, size) = Self::fresh(&self.path, entries)?;
+        (self.file, self.size, self.clean) = (file, size, size);
+        if let Some(s) = &self.syncer {
+            let mut due = s.due();
+            (due.file, due.synced) = (self.file.clone(), self.written);
+        }
         Ok(())
     }
+}
+
+fn frames(entries: &[Entry]) -> Vec<u8> {
+    let mut b = Vec::new();
+    for e in entries {
+        let body = e.encode();
+        b.extend((body.len() as u32).to_le_bytes());
+        b.extend((!(body.len() as u32)).to_le_bytes());
+        b.extend(crc(&body).to_le_bytes());
+        b.extend(body);
+    }
+    b
 }
 
 pub fn load(path: &Path) -> Result<Vec<Entry>> {

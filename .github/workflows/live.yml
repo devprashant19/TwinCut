@@ -20,7 +20,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @twincut/keeper build
+      - run: pnpm --filter '@twincut/cli...' build
       - run: pnpm gate
       - name: Make room for the storage pool
         run: |
@@ -33,6 +33,15 @@ jobs:
       - name: The same with requests that may race
         if: always()
         run: pnpm tsx live/rounds.ts 8 free
+      - name: The same without TwinCut
+        if: always()
+        run: pnpm tsx live/plain.ts 4
+      - name: Lose a shop that charges its orders elsewhere
+        if: always()
+        run: pnpm tsx live/orders.ts 6
+      - name: Lose parts of TwinCut itself
+        if: always()
+        run: pnpm tsx live/faults.ts
       - name: What the gate costs
         if: always()
         run: pnpm tsx live/speed.ts

@@ -71,6 +71,7 @@ export class Keeper {
     const mounts = machine.devices.flatMap((d) => (d.kind === "block" && !d.boot && d.mountAt ? [[d.name, d.mountAt] as const] : []));
     const kept: Kept = {
       name,
+      labels: { ...machine.labels, [FOR]: name },
       network: net.network,
       nic: net.name,
       ip: net.ip,
@@ -78,7 +79,7 @@ export class Keeper {
       names: net.names,
       mounts: Object.fromEntries(mounts),
     };
-    await client.machine.update(machine, { labels: { ...machine.labels, [FOR]: name } });
+    await client.machine.update(machine, { labels: kept.labels });
     const made = await Gate.create(client, kept, gate);
     const keeper = new Keeper(client, made, kept, options);
     keeper.tell({ what: "protected", address: made.address, machine: machine.id });
@@ -319,11 +320,11 @@ export class Keeper {
   }
 
   private async start({ image, blocks }: Copies): Promise<void> {
-    const { name, network, nic, ip, egress, names } = this.kept;
+    const { name, labels, network, nic, ip, egress, names } = this.kept;
     const net = this.client.machine.device.net({ name: nic, network, ip, egress, names });
     for (let tries = 0; ; tries++) {
       try {
-        const made = await this.client.machine.create({ name, labels: { [FOR]: name }, from: image, devices: [net, ...blocks] }, WAIT);
+        const made = await this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks] }, WAIT);
         if (!("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
         return;
       } catch (error) {

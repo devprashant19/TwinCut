@@ -3,8 +3,8 @@
 //! A machine that crashed can be back at the same address within a second, empty, and answer as if
 //! nothing had happened. Linux gives it away: the first sequence number of a connection is a hash of
 //! its addresses, keyed with a secret drawn at boot, plus a clock. The gate asks for a connection from
-//! two fixed ports, reads both numbers and calls the attempts off. The clock is the same in both, so
-//! their difference stays the same for as long as that kernel lives, whatever happens to its clock.
+//! three fixed ports, reads the numbers and calls the attempts off. The clock is the same in all, so
+//! their differences stay the same for as long as that kernel lives, whatever happens to its clock.
 //! The software in the machine never hears of it.
 
 use crate::sys::{Addr, Prober, RST, SYN, address_towards};
@@ -12,13 +12,18 @@ use std::io::Result;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
-/// Nothing uses these: 1 is tcpmux, 2 was never given to anything in use.
-const PORTS: [u16; 2] = [1, 2];
+/// Nothing in use connects from these.
+const PORTS: [u16; 3] = [1, 2, 3];
 /// Between two looks while nothing asks for one.
 const EVERY: Duration = Duration::from_millis(100);
 const AGAIN: Duration = Duration::from_millis(20);
-/// The clock in the numbers ticks once in 64 ns. The two are taken this close together: 4 ms.
-const SLACK: i32 = 4 * 15_625;
+/// The clock in the numbers ticks once in 64 ns. A busy machine may answer the three this far apart: 50 ms.
+/// Another kernel looks the same by chance once in seven million times.
+const SLACK: i32 = 50 * 15_625;
+/// This many rounds in a row have to differ. A machine can be held still between two of its answers.
+const ODD: u32 = 3;
+
+type Number = (u32, Instant);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -34,7 +39,7 @@ pub enum Verdict {
 struct Round {
     number: u64,
     sent: Instant,
-    heard: [Option<(u32, Instant)>; 2],
+    heard: [Option<Number>; 3],
 }
 
 pub struct Pulse {
@@ -42,10 +47,10 @@ pub struct Pulse {
     /// Known once there is a way to the machine.
     us: Option<Addr>,
     machine: Addr,
-    /// The difference between the two numbers.
-    known: Option<u32>,
-    /// The last round did not fit. One can be off when the machine is held still between its two answers.
-    odd: bool,
+    /// How far the second and the third number are from the first.
+    known: Option<[u32; 2]>,
+    /// How many rounds in a row did not fit.
+    odd: u32,
     round: Option<Round>,
     rounds: u64,
     wanted: bool,
@@ -61,7 +66,7 @@ impl Pulse {
             us: None,
             machine,
             known: None,
-            odd: false,
+            odd: 0,
             round: None,
             rounds: 0,
             wanted: false,
@@ -77,7 +82,7 @@ impl Pulse {
     /// Another machine takes the address, and it is the right one.
     pub fn forget(&mut self) {
         self.known = None;
-        self.odd = false;
+        self.odd = 0;
         self.round = None;
         self.answered = Instant::now();
     }
@@ -110,7 +115,7 @@ impl Pulse {
             None if self.wanted || now >= self.next => {
                 self.wanted = false;
                 self.rounds += 1;
-                self.round = Some(Round { number: self.rounds, sent: now, heard: [None; 2] });
+                self.round = Some(Round { number: self.rounds, sent: now, heard: [None; 3] });
             }
             _ => return,
         }
@@ -141,12 +146,12 @@ impl Pulse {
             }
             let _ = self.prober.send(said.to, said.from, said.next_in, 0, RST, 0);
             r.heard[i].get_or_insert((said.next_out, now));
-            if let [Some(a), Some(b)] = r.heard {
-                let is = difference(a, b);
-                let same = (is.wrapping_sub(*self.known.get_or_insert(is)) as i32).saturating_abs() < SLACK;
-                let twice = std::mem::replace(&mut self.odd, !same);
+            if let [Some(a), Some(b), Some(c)] = r.heard {
+                let is = [difference(a, b), difference(a, c)];
+                let same = alike(self.known.get_or_insert(is), &is);
+                self.odd = if same { 0 } else { self.odd + 1 };
                 let number = self.over()?;
-                if !same && !twice {
+                if !same && self.odd < ODD {
                     self.wanted = true;
                     continue;
                 }
@@ -162,7 +167,11 @@ impl Pulse {
     }
 }
 
-fn difference(a: (u32, Instant), b: (u32, Instant)) -> u32 {
+fn alike(a: &[u32; 2], b: &[u32; 2]) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a.wrapping_sub(*b) as i32).saturating_abs() < SLACK)
+}
+
+fn difference(a: Number, b: Number) -> u32 {
     let later = |x: Instant, y: Instant| (x.saturating_duration_since(y).as_nanos() / 64) as u32;
     a.0.wrapping_sub(b.0).wrapping_sub(later(a.1, b.1)).wrapping_add(later(b.1, a.1))
 }
@@ -185,6 +194,7 @@ mod tests {
             assert_eq!(difference(number(a, ns + 1_280_000), number(b, ns)), known, "the first came a little later");
         }
         let another = difference(number(a ^ 0x5a5a_0000, 64), number(b ^ 0x0101_1010, 64));
-        assert!((another.wrapping_sub(known) as i32).abs() > SLACK);
+        assert!(alike(&[known, 5], &[known.wrapping_add(500_000), 5]));
+        assert!(!alike(&[known, 5], &[another, 5]) && !alike(&[known, 5], &[known, another]), "both have to fit");
     }
 }
