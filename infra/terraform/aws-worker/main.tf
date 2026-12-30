@@ -90,31 +90,35 @@ resource "aws_security_group" "virtax_worker" {
   description = "Allows SSH from operator and WireGuard UDP from Nebius management host only; blocks public Virtax API"
   vpc_id      = aws_vpc.worker.id
 
-  ingress {
-    description = "Operator SSH bootstrap & preflight"
-    from_port   = 22
-    to_port     = 22
-    protocol    = "tcp"
-    cidr_blocks = [var.operator_ssh_cidr]
-  }
-
-  ingress {
-    description = "Encrypted WireGuard tunnel from Nebius management host only"
-    from_port   = var.wireguard_listen_port
-    to_port     = var.wireguard_listen_port
-    protocol    = "udp"
-    cidr_blocks = [var.management_public_ip_cidr]
-  }
-
-  egress {
-    description = "Outbound updates, OCI image pulls, and WireGuard return traffic"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
   tags = merge(local.common_tags, { Name = "twincut-aws-virtax-worker-sg" })
+}
+
+resource "aws_vpc_security_group_ingress_rule" "ssh_operator" {
+  security_group_id = aws_security_group.virtax_worker.id
+  description       = "Operator SSH bootstrap & preflight"
+  from_port         = 22
+  to_port           = 22
+  ip_protocol       = "tcp"
+  cidr_ipv4         = var.operator_ssh_cidr
+  tags              = local.common_tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "wireguard_mgmt" {
+  security_group_id = aws_security_group.virtax_worker.id
+  description       = "Encrypted WireGuard tunnel from Nebius management host only"
+  from_port         = var.wireguard_listen_port
+  to_port           = var.wireguard_listen_port
+  ip_protocol       = "udp"
+  cidr_ipv4         = var.management_public_ip_cidr
+  tags              = local.common_tags
+}
+
+resource "aws_vpc_security_group_egress_rule" "outbound_all" {
+  security_group_id = aws_security_group.virtax_worker.id
+  description       = "Outbound updates, OCI image pulls, and WireGuard return traffic"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+  tags              = local.common_tags
 }
 
 resource "aws_instance" "virtax_worker" {
