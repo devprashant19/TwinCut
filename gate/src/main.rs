@@ -11,6 +11,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --service ADDRESS:PORT=ADDRESS:PORT  where the machine reaches a service, and the service
       --turns strict|free     one client request at a time (default), or all at once
       --patience MS           how long a request may keep the turn without an answer (100)
+      --excuse WHAT           output that may differ in a replay: http-date, postgres-key, or
+                              TEXT*LENGTH for LENGTH bytes after TEXT; only for what nobody sends back
       --log FILE              keep the log on disk as well
       --sync                  and wait for the disk before passing anything on
       --resume                go on from the log after the gate was lost
@@ -43,6 +45,7 @@ fn run(args: &[String]) -> Result<(), String> {
         listen: Vec::new(),
         services: Vec::new(),
         turns: Turns::Strict { patience: 100 },
+        excuses: Vec::new(),
         control: "/run/twincut-gate.sock".into(),
         log: None,
         sync: false,
@@ -76,6 +79,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             "--patience" => patience = number(value()?)?,
+            "--excuse" => config.excuses.push(value()?.parse()?),
             "--log" => config.log = Some(PathBuf::from(value()?)),
             "--sync" => config.sync = true,
             "--resume" => config.resume = true,

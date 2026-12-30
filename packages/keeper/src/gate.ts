@@ -19,6 +19,7 @@ export interface GateStatus {
   readonly recovery: {
     readonly fed_again: number;
     readonly compared: number;
+    readonly excused: number;
     readonly probe_ms: number;
     readonly replay_ms: number;
     readonly down_ms: number;
@@ -52,6 +53,8 @@ export interface GateOptions {
   readonly patience?: number;
   /** Wait for the disk before anything is passed on, so that the log outlives the gate's own worker. */
   readonly sync?: boolean;
+  /** Output that may differ in a replay, as `twincut-gate --excuse` takes it, such as `http-date`. */
+  readonly excuse?: readonly string[];
   readonly image?: string;
   readonly cpus?: number;
   readonly memory?: number;
@@ -113,6 +116,10 @@ export class Gate {
       ...(options.sync ? ["--sync"] : []),
     ];
     if (words.some((word) => !/^[\w./:= -]+$/.test(word))) throw new Error("a port, address or number is not one");
+    for (const what of options.excuse ?? []) {
+      if (what.includes("'")) throw new Error(`${what}: write the quote as \\x27`);
+      words.push(`--excuse '${what}'`);
+    }
     await fs.mkdir(this.machine, HOME);
     await fs.write(this.machine, `${HOME}/kept.json`, JSON.stringify(kept));
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });

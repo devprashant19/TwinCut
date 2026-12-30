@@ -9,6 +9,9 @@ def opt(s, name, value): s.setsockopt(T, name, value)
 def outq(s):
     import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x5411, b"\0" * 4))[0]
 
+def inq(s):
+    import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x541b, b"\0" * 4))[0]
+
 class Conn:
     def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin = s, b"", b"", b"", False, False, False
     def save(self):
@@ -19,7 +22,13 @@ class Conn:
         except BlockingIOError: pass
         opt(s, 19, 1)
         opt(s, 20, 2); snd = struct.unpack("I", s.getsockopt(T, 21, 4))[0]
-        opt(s, 20, 1); rcv = struct.unpack("I", s.getsockopt(T, 21, 4))[0]
+        opt(s, 20, 1); before = -1
+        while True:
+            # What came in since the loop above is not in the save, so the save says it was not received.
+            rcv, unread = struct.unpack("I", s.getsockopt(T, 21, 4))[0], inq(s)
+            if (rcv, unread) == before: break
+            before = rcv, unread
+        rcv = (rcv - unread) & 0xffffffff
         opt(s, 19, -1); s.setsockopt(1, 2, 1)
         info = s.getsockopt(T, socket.TCP_INFO, 24); left = min(max(outq(s) - self.fin, 0), len(self.sent)); snd = (snd - self.fin) & 0xffffffff
         return dict(me=s.getsockname(), peer=s.getpeername(), snd=snd, rcv=rcv, ws=info[6], opts=info[5], mss=struct.unpack("I", info[16:20])[0],
@@ -64,6 +73,7 @@ def handle(c, w):
     if op == "SET": data[k] = w[2]; return b"+OK\r\n"
     if op == "GET": return bulk(str(data[k])) if k in data else b"$-1\r\n"
     if op == "BIG": return bulk("x" * int(k))
+    if op == "DATE": return bulk("200 OK\r\nDate: " + time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime()) + "\r\nLength: 0")
     if op == "RANDOM": return bulk(os.urandom(8).hex())
     if op == "PAY":
         if service is None or service.ended:

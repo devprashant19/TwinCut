@@ -134,12 +134,12 @@ def payments(l):
     assert not bad, bad[:3]; assert len(l.charges) == len(set(l.charges)), "charged twice"; assert sorted(l.charges) == sorted(orders), (len(l.charges), len(orders)); return f"{len(orders)} orders, {len(l.charges)} charges"
 def crowded(l):
     "a point whose kernel had too many ended connections to remember is refused"
-    stop = time.time() + 2.5
+    stop = time.time() + 3
     def one():
         try:
             while time.time() < stop: s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close()
         except (EOFError, OSError): pass
-    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; time.sleep(1.2); p = l.point(.1); time.sleep(.3); l.die(); s = l.recover(p); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
+    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; time.sleep(1.2); p = l.point(.4); time.sleep(.3); l.die(); s = l.recover(p); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
 def odd(l):
     "a machine that answers differently is refused, and nobody hears it"
     l.clients("--rate", "50", seconds=3); time.sleep(.3); p = l.point(); time.sleep(1); l.die(); s = l.recover(p, "--odd"); assert s["state"] == "refused", s; why = s["why"]
@@ -147,6 +147,11 @@ def odd(l):
 def chance(l):
     "answers made of fresh randomness are refused"
     s = talk("INCR", "a"); hear(s); p = l.point(); talk("RANDOM", s=s); hear(s); l.die(); r = l.recover(p); assert r["state"] == "refused", r; return r["why"]
+def dated(l):
+    "the time of day may differ where the gate was told so, and nothing else may"
+    s = talk("INCR", "a"); hear(s); p = l.point(); was = hear(talk("DATE", s=s), b"Length: 0\r\n"); time.sleep(1.1); l.die(); r = l.recover(p)
+    assert r["state"] == "live" and r["recovery"]["excused"] > 0, r; assert hear(talk("INCR", "a", s=s)) == b":2\r\n" and hear(talk("DATE", s=s), b"Length: 0\r\n") != was
+    p = l.point(); talk("RANDOM", s=s); hear(s); l.die(); r = l.recover(p); assert r["state"] == "refused", r; return r["why"]
 def big(l):
     "a large answer to a slow client, cut in the middle"
     s = talk("INCR", "a"); hear(s); p = l.point(); talk("BIG", 30_000_000, s=s); time.sleep(.3); l.die(); got = len(s.recv(1 << 20)); r = l.recover(p); 
@@ -182,7 +187,7 @@ def tampered(l):
         n = struct.unpack("<I", bad[at:at + 4])[0]; body = bad[at + 12:at + 12 + n]; out += struct.pack("<III", n, n ^ 0xffffffff, zlib.crc32(body)) + body; at += 12 + n
     open(f, "wb").write(out); l.kill_gate_net(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "refused", r; return r["why"]
 
-TESTS = dict(under_load=[], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], big=[], leaves=[], short=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
+TESTS = dict(under_load=[], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

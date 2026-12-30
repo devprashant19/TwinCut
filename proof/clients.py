@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Clients that never reconnect. Each asks one question at a time, over one connection, and writes
-down every answer. What the answers mean is for check.py to say.
+"""Clients that never reconnect, unless --again says so. Each asks one question at a time, over one
+connection, and writes down every answer. What the answers mean is for check.py to say.
 
     clients.py HOST:PORT --clients 8 --seconds 20 --out history.jsonl
 """
@@ -30,18 +30,35 @@ class Book:
         now = time.monotonic()
         self.gap, self.last, self.count = max(self.gap, now - self.last), now, self.count + 1
 
-async def client(i, host, port, book, until, mix, rate):
-    n, big = 0, 0
+async def client(i, host, port, book, until, mix, rate, again):
+    n = life = 0
+    while True:
+        n, whole = await one_life(f"{i}.{life}" if life else i, f"list:{i}" + (f".{life - 1}" if life > 1 else "") if life else None, host, port, book, until, mix, rate, n, again)
+        if whole or not again: return
+        life += 1
+
+async def one_life(i, before, host, port, book, until, mix, rate, n, again):
+    open_question = None
     try:
+        while again:
+            # The gate itself may be away for a moment.
+            try: (await asyncio.wait_for(asyncio.open_connection(host, port), 1))[1].close(); break
+            except (OSError, asyncio.TimeoutError):
+                if time.monotonic() > until + 30: raise
+                await asyncio.sleep(.1)
         r, w = await asyncio.open_connection(host, port, limit=1 << 26)
         async def ask(*q):
+            nonlocal open_question
             asked = time.time()
+            open_question = dict(client=i, n=n, ask=[str(x) for x in q], unknown=True, asked=asked)
             w.write(words(*(str(x).encode() for x in q)))
             await w.drain()
             a = await answer(r)
+            open_question = None
             book.answered()
             book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=time.time())
             return a
+        if before: await ask("LRANGE", before, 0, -1)
         while time.monotonic() < until:
             n += 1
             await ask("INCR", "total")
@@ -56,19 +73,22 @@ async def client(i, host, port, book, until, mix, rate):
         await ask("LRANGE", f"list:{i}", 0, -1)
         w.close()
         book.write(client=i, end="whole", rounds=n)
+        return n, True
     except Exception as e:
+        if open_question: book.write(**open_question)
         book.write(client=i, end="broken", rounds=n, why=repr(e), at=time.time())
+        return n, False
 
 async def main():
     p = argparse.ArgumentParser()
     p.add_argument("at"); p.add_argument("--clients", type=int, default=8); p.add_argument("--seconds", type=float, default=20)
     p.add_argument("--out", default="history.jsonl"); p.add_argument("--plain", action="store_true"); p.add_argument("--rate", type=float, default=0)
-    p.add_argument("--grace", type=float, default=60)
+    p.add_argument("--grace", type=float, default=60); p.add_argument("--again", action="store_true", help="connect again when a connection breaks")
     a = p.parse_args()
     host, port = a.at.rsplit(":", 1)
     book, began = Book(a.out), time.monotonic()
     until = began + a.seconds
-    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate)) for i in range(a.clients)]
+    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate, a.again)) for i in range(a.clients)]
     done, late = await asyncio.wait(tasks, timeout=a.seconds + a.grace)
     for t in late:
         t.cancel()

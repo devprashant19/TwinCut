@@ -7,7 +7,7 @@
 //! their difference stays the same for as long as that kernel lives, whatever happens to its clock.
 //! The software in the machine never hears of it.
 
-use crate::sys::{Addr, Prober, RST, SYN};
+use crate::sys::{Addr, Prober, RST, SYN, address_towards};
 use std::io::Result;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
@@ -39,7 +39,8 @@ struct Round {
 
 pub struct Pulse {
     prober: Prober,
-    us: Addr,
+    /// Known once there is a way to the machine.
+    us: Option<Addr>,
     machine: Addr,
     /// The difference between the two numbers.
     known: Option<u32>,
@@ -53,11 +54,11 @@ pub struct Pulse {
 }
 
 impl Pulse {
-    pub fn new(us: Addr, machine: Addr) -> Result<Self> {
+    pub fn new(machine: Addr) -> Result<Self> {
         let now = Instant::now();
         Ok(Self {
             prober: Prober::new()?.only(PORTS)?,
-            us,
+            us: None,
             machine,
             known: None,
             odd: false,
@@ -100,6 +101,10 @@ impl Pulse {
     /// Sends what is due.
     pub fn beat(&mut self) {
         let now = Instant::now();
+        let Some(us) = self.us.or_else(|| address_towards(self.machine.ip).ok().map(|ip| Addr { ip, port: 0 })) else {
+            return;
+        };
+        self.us = Some(us);
         match &mut self.round {
             Some(r) if now >= r.sent + AGAIN => r.sent = now,
             None if self.wanted || now >= self.next => {
@@ -111,7 +116,7 @@ impl Pulse {
         }
         let round = self.round.as_ref().expect("just set");
         for (port, _) in PORTS.iter().zip(&round.heard).filter(|(_, heard)| heard.is_none()) {
-            let _ = self.prober.send(Addr { port: *port, ..self.us }, self.machine, round.number as u32, 0, SYN, 0);
+            let _ = self.prober.send(Addr { port: *port, ..us }, self.machine, round.number as u32, 0, SYN, 0);
         }
     }
 

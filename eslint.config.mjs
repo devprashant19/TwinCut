@@ -15,6 +15,10 @@ export default tseslint.config(
     ],
   },
   {
+    files: ["live/shop/*.mjs"],
+    languageOptions: { globals: { process: "readonly", Buffer: "readonly", console: "readonly", setTimeout: "readonly" } },
+  },
+  {
     rules: {
       "@typescript-eslint/no-unused-vars": [
         "error",

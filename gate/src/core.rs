@@ -205,6 +205,48 @@ const MOST_REMEMBERED: usize = 500;
 /// The longest that a silent service can keep everyone else waiting.
 const SERVICE_PATIENCE_MS: u64 = 10_000;
 
+/// Output that may differ in a replay: `length` bytes that come right after `after`. What clients were
+/// told stands. It is only for what nobody ever sends back, such as the time of day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Excuse {
+    pub after: Vec<u8>,
+    pub length: u64,
+}
+
+impl std::str::FromStr for Excuse {
+    type Err = String;
+
+    /// A known name, or TEXT*LENGTH with \\r, \\n, \\\\ and \\xHH in TEXT.
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "http-date" => return Ok(Self { after: b"\r\nDate: ".into(), length: 29 }),
+            // The process number and the key with which a query can be cancelled.
+            "postgres-key" => return Ok(Self { after: b"K\0\0\0\x0c".into(), length: 8 }),
+            _ => {}
+        }
+        let wrong = || format!("{s}: http-date, postgres-key or TEXT*LENGTH");
+        let (text, length) = s.rsplit_once('*').ok_or_else(wrong)?;
+        let (mut after, mut rest) = (Vec::new(), text.bytes());
+        while let Some(b) = rest.next() {
+            after.push(match b {
+                b'\\' => match rest.next().ok_or_else(wrong)? {
+                    b'r' => b'\r',
+                    b'n' => b'\n',
+                    b'\\' => b'\\',
+                    b'x' => {
+                        let hex = [rest.next().ok_or_else(wrong)?, rest.next().ok_or_else(wrong)?];
+                        std::str::from_utf8(&hex).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or_else(wrong)?
+                    }
+                    _ => return Err(wrong()),
+                },
+                b => b,
+            });
+        }
+        let length = length.parse().map_err(|_| wrong())?;
+        if after.is_empty() || !(1..=1024).contains(&length) { Err(wrong()) } else { Ok(Self { after, length }) }
+    }
+}
+
 struct Turn {
     id: Id,
     since: u64,
@@ -215,6 +257,7 @@ struct Turn {
 pub struct Counts {
     pub fed_again: u64,
     pub compared: u64,
+    pub excused: u64,
     pub skipped: u64,
 }
 
@@ -224,6 +267,7 @@ pub struct Core {
     pub conns: BTreeMap<Id, Conn>,
     pub points: Vec<Point>,
     pub counts: Counts,
+    pub excuses: Vec<Excuse>,
     log: VecDeque<Record>,
     first: Lsn,
     cursor: Lsn,
@@ -249,6 +293,7 @@ impl Core {
             conns: BTreeMap::new(),
             points: Vec::new(),
             counts: Counts::default(),
+            excuses: Vec::new(),
             log: VecDeque::new(),
             first: 0,
             cursor: 0,
@@ -509,7 +554,18 @@ impl Core {
             return;
         };
         let old = c.output.end().saturating_sub(c.written).min(bytes.len() as u64) as usize;
-        if let Some(at) = (old > 0).then(|| c.output.first_difference(c.written, &bytes[..old])).flatten() {
+        let mut from = 0;
+        while let Some(at) = (from < old).then(|| c.output.first_difference(c.written + from as u64, &bytes[from..old])).flatten() {
+            let excused = self.excuses.iter().any(|e| {
+                let long = e.after.len() as u64;
+                let first = (at + 1).saturating_sub(e.length).max(c.output.base() + long);
+                (first..=at).any(|start| c.output.copy(start - long, start) == e.after)
+            });
+            if excused {
+                self.counts.excused += 1;
+                from = (at - c.written) as usize + 1;
+                continue;
+            }
             let i = (at - c.written) as usize;
             let was = c.output.copy(at, (at + 24).min(c.output.end()));
             let is = &bytes[i..(i + 24).min(bytes.len())];
@@ -1043,6 +1099,21 @@ impl Core {
                 c.far_end_sent = true;
                 self.actions.push(Action::EndFar(*id));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Excuse;
+
+    #[test]
+    fn excuses_are_read_and_wrong_ones_refused() {
+        let read = |s: &str| s.parse::<Excuse>();
+        assert_eq!(read("\\x00a\\r\\n\\\\*3"), Ok(Excuse { after: b"\0a\r\n\\".into(), length: 3 }));
+        assert_eq!(read("a*b*12"), Ok(Excuse { after: b"a*b".into(), length: 12 }));
+        for wrong in ["", "*3", "a*0", "a*2000", "a", "a\\*3", "\\x0*3", "\\q*3", "http"] {
+            assert!(read(wrong).is_err(), "{wrong}");
         }
     }
 }

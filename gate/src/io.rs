@@ -1,7 +1,7 @@
 //! The gate's sockets. It carries out what [`Core`] decides and tells it what happened.
 
 use crate::control::{self, Command};
-use crate::core::{Action, Answer, Core, Id, Near, Side, State, Turns};
+use crate::core::{Action, Answer, Core, Excuse, Id, Near, Side, State, Turns};
 use crate::journal::{Entry, Journal};
 use crate::pulse::{Pulse, Verdict};
 use crate::sys::{self, Addr, Ends, Poll, Prober};
@@ -20,6 +20,7 @@ pub struct Config {
     /// Ports that the machine connects to, and the service behind each.
     pub services: Vec<(Addr, Addr)>,
     pub turns: Turns,
+    pub excuses: Vec<Excuse>,
     pub control: PathBuf,
     pub log: Option<PathBuf>,
     pub sync: bool,
@@ -68,6 +69,11 @@ impl Sock {
 
 const SILENT: &str = "the machine does not answer";
 const SILENT_AFTER: Duration = Duration::from_millis(500);
+
+/// A process that is killed loses its connections one by one, and the port it listens on maybe last.
+/// So nobody hears of an end before there was no other for this long, or before the longer time went by.
+const QUIET: Duration = Duration::from_millis(10);
+const LONG: Duration = Duration::from_millis(100);
 
 const NEAR: u64 = 1 << 56;
 const FAR: u64 = 2 << 56;
@@ -129,6 +135,9 @@ pub struct Gate {
     failed: Option<String>,
     pulse: Pulse,
     claims: Vec<(u64, Id, Claim)>,
+    /// Ends and breaks that wait for quiet, and when the first and the last of them came.
+    leaving: Vec<(Id, Claim)>,
+    left: (Instant, Instant),
     /// The machine was seen to listen.
     up: bool,
     /// Why the machine may be lost. Nothing new that it does counts from here on.
@@ -160,6 +169,7 @@ impl Gate {
             _ => Core::new(config.turns),
         };
         core.stall = config.stall;
+        core.excuses.clone_from(&config.excuses);
         let _ = std::fs::remove_file(&config.control);
         let control = UnixListener::bind(&config.control)?;
         control.set_nonblocking(true)?;
@@ -172,7 +182,7 @@ impl Gate {
             listeners.push(fd);
         }
         let machine = Addr { ip: config.machine, port: config.listen[0].1 };
-        let pulse = Pulse::new(Addr { ip: sys::address_towards(machine.ip)?, port: 0 }, machine)?;
+        let pulse = Pulse::new(machine)?;
         poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
         let mut gate = Self {
             core,
@@ -190,6 +200,8 @@ impl Gate {
             failed: None,
             pulse,
             claims: Vec::new(),
+            leaving: Vec::new(),
+            left: (Instant::now(), Instant::now()),
             up: false,
             suspect: None,
             times: Times::default(),
@@ -246,6 +258,16 @@ impl Gate {
             }
             if !self.closing.is_empty() {
                 wait = wait.min(2);
+            }
+            if let Some(at) = self.quiet_at() {
+                let left = at.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    for (id, how) in std::mem::take(&mut self.leaving) {
+                        self.claim(id, how);
+                    }
+                } else {
+                    wait = wait.min(left.as_millis() as u64 + 1);
+                }
             }
             if self.core.state != State::Lost {
                 self.pulse.beat();
@@ -306,6 +328,21 @@ impl Gate {
             self.claim(0, Claim::Opened(i, fd, ends));
         }
         Ok(())
+    }
+
+    fn leave(&mut self, id: Id, how: Claim) {
+        // The machine only answers the end that it was sent.
+        if self.core.conns.get(&id).is_some_and(|c| c.sent_with_end() > c.fed) {
+            return self.claim(id, how);
+        }
+        let now = Instant::now();
+        self.left = (if self.leaving.is_empty() { now } else { self.left.0 }, now);
+        self.leaving.push((id, how));
+    }
+
+    /// When the ends that wait may be looked into.
+    fn quiet_at(&self) -> Option<Instant> {
+        (!self.leaving.is_empty()).then(|| (self.left.1 + QUIET).min(self.left.0 + LONG))
     }
 
     fn claim(&mut self, id: Id, what: Claim) {
@@ -387,7 +424,7 @@ impl Gate {
                     match e.kind() {
                         // It has not begun to listen yet.
                         ErrorKind::ConnectionRefused if !self.up => self.core.near_unreachable(id),
-                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset => self.claim(id, Claim::Broke),
+                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset => self.leave(id, Claim::Broke),
                         _ => self.core.near_unreachable(id),
                     }
                 }
@@ -411,7 +448,7 @@ impl Gate {
         match sys::read(s.fd.as_raw_fd(), &mut self.buffer) {
             Ok(0) => {
                 s.reading = false;
-                self.claim(id, Claim::Ended);
+                self.leave(id, Claim::Ended);
                 false
             }
             Ok(n) => {
@@ -423,7 +460,7 @@ impl Gate {
                 self.near.remove(&id);
                 self.closing.remove(&id);
                 if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::BrokenPipe) {
-                    self.claim(id, Claim::Broke);
+                    self.leave(id, Claim::Broke);
                 } else {
                     // The way to the machine is gone, not its end of the connection. Whoever watches
                     // the machine has to say whether it is lost.
@@ -652,6 +689,7 @@ impl Gate {
         self.probing = None;
         self.suspect = None;
         self.claims.clear();
+        self.leaving.clear();
         self.up = false;
         self.service_listeners.clear();
         self.core.lost();
@@ -838,7 +876,7 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{}}},\"points\":[{}],\"recovery\":{{\"fed_again\":{},\"compared\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{}}},\"points\":[{}],\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.first(),
             c.cursor(),
@@ -847,6 +885,7 @@ impl Gate {
             points.join(","),
             c.counts.fed_again,
             c.counts.compared,
+            c.counts.excused,
             t.answered.saturating_sub(t.asked),
             t.live.saturating_sub(t.answered),
             t.live.saturating_sub(t.lost),

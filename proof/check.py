@@ -10,7 +10,9 @@ p = argparse.ArgumentParser()
 p.add_argument("history"); p.add_argument("--clients", type=int)
 a = p.parse_args()
 rows = [json.loads(l) for l in open(a.history)]
-asked = [r for r in rows if "ask" in r]
+asked = [r for r in rows if "ask" in r and "unknown" not in r]
+# Asked over a connection that broke before the answer: it may have been done, once, or not at all.
+unknown = [r for r in rows if "unknown" in r]
 wrong = collections.Counter()
 examples = {}
 def bad(kind, r):
@@ -18,13 +20,15 @@ def bad(kind, r):
     examples.setdefault(kind, r)
 
 ends = [r for r in rows if "end" in r and "client" in r]
-broken = sum(r["end"] != "whole" for r in ends) + sum(r["clients"] for r in rows if r.get("end") == "stuck" and "clients" in r)
-clients = a.clients or len({r["client"] for r in asked})
+reconnected = {str(r["client"]).split(".")[0] for r in rows if "." in str(r.get("client", ""))}
+broken = sum(r["end"] != "whole" and str(r["client"]).split(".")[0] not in reconnected for r in ends) + sum(r["clients"] for r in rows if r.get("end") == "stuck" and "clients" in r)
+clients = a.clients or len({str(r["client"]).split(".")[0] for r in asked})
 
 # Every INCR of the shared counter was told a number. Together they are 1..N, each once.
 totals = sorted(((r["answer"], r) for r in asked if r["ask"][:2] == ["INCR", "total"]), key=lambda x: (isinstance(x[0], str), x[0] if not isinstance(x[0], str) else 0))
 numbers = [n for n, _ in totals if isinstance(n, int)]
-lost = len(set(range(1, max(numbers, default=0) + 1)) - set(numbers))
+missing = len(set(range(1, max(numbers, default=0) + 1)) - set(numbers))
+lost = max(0, missing - sum(r["ask"][:2] == ["INCR", "total"] for r in unknown))
 doubled = len(numbers) - len(set(numbers))
 for n, r in totals:
     if not isinstance(n, int): bad("error", r)
@@ -39,13 +43,15 @@ for at, n in begun:
     if n <= high: bad("back in time", dict(asked=at, answer=n, told_before=high))
 
 # Each client's own list and key hold exactly what it was told they hold.
-lists, keys = collections.defaultdict(list), {}
+lists, keys, maybe = collections.defaultdict(list), {}, collections.defaultdict(list)
+for r in unknown:
+    if r["ask"][0] == "RPUSH": maybe[r["ask"][1]] = [r["ask"][2]]
 for r in asked:
     op, key, *rest = r["ask"]
     if op == "RPUSH":
         lists[key].append(rest[0])
         if r["answer"] != len(lists[key]): bad("list length", r)
-    elif op == "LRANGE" and r["answer"] != lists[key]: bad("list", dict(client=r["client"], n=r["n"], has=len(r["answer"]), told=len(lists[key])))
+    elif op == "LRANGE" and r["answer"] not in (lists[key], lists[key] + maybe[key]): bad("list", dict(client=r["client"], n=r["n"], has=len(r["answer"]), told=len(lists[key])))
     elif op == "SET":
         keys[key] = rest[0]
         if r["answer"] != "+OK": bad("set", r)
@@ -53,7 +59,7 @@ for r in asked:
 
 tail = rows[-1]
 result = dict(ok=not (lost or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients, answers=len(asked), acknowledged_writes=sum(r["ask"][0] in ("INCR", "RPUSH", "SET") for r in asked),
-              lost=lost, doubled=doubled, connections=clients, broken=broken, wrong=dict(wrong), longest_silence_s=tail.get("longest_silence"), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
+              lost=lost, unanswered=len(unknown), doubled=doubled, connections=clients, broken=broken, wrong=dict(wrong), longest_silence_s=tail.get("longest_silence"), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
 print(json.dumps(result))
 for kind, r in examples.items(): print(f"  first {kind}: {json.dumps(r)[:300]}", file=sys.stderr)
 sys.exit(not result["ok"])

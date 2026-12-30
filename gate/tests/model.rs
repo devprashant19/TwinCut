@@ -55,9 +55,10 @@ impl Machine {
     fn step(&mut self, id: Id) {
         let Some(byte) = self.sockets.get_mut(&id).and_then(|s| s.unread.pop_front()) else {
             if let Some(s) = self.sockets.get_mut(&id).filter(|s| s.heard_end && !s.ended)
-                && !self.payers.contains(&id) {
-                    s.ended = true;
-                }
+                && !self.payers.contains(&id)
+            {
+                s.ended = true;
+            }
             return;
         };
         let s = self.sockets.get_mut(&id).unwrap();
