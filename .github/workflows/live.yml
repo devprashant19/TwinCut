@@ -14,6 +14,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Make room for the storage pool
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h / | tail -1
       - name: Install a one-node cluster on this runner
         run: ./live/install.sh
       - name: Stitch an old copy of Redis into a live connection
