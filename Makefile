@@ -4,7 +4,7 @@ MODE ?= local
 RUN_ID ?=
 EVIDENCE_DIR ?=
 
-.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence audit cloud-inventory cloud-reap aws-inventory aws-reap
+.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence console-evidence audit cloud-inventory cloud-reap aws-inventory aws-reap
 
 bootstrap:
 	pnpm install --frozen-lockfile
@@ -55,7 +55,10 @@ test-e2e:
 	pnpm run test:e2e
 
 verify-evidence:
-	pnpm exec tsx scripts/verify-evidence.ts $(if $(EVIDENCE_DIR),--dir $(EVIDENCE_DIR),)
+	pnpm exec tsx scripts/verify-evidence.ts $(if $(REPORT),--report $(REPORT),$(if $(EVIDENCE_DIR),--dir $(EVIDENCE_DIR),))
+
+console-evidence:
+	pnpm exec tsx scripts/record-console-evidence.ts
 
 audit:
 	pnpm exec tsx scripts/verify-evidence.ts --audit
