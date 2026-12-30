@@ -1,6 +1,6 @@
 output "virtax_worker_id" {
   description = "Resource ID of the dedicated Virtax worker instance"
-  value       = nebius_compute_v1_instance.virtax_worker.id
+  value       = one(nebius_compute_v1_instance.virtax_worker[*].id)
 }
 
 output "management_host_id" {

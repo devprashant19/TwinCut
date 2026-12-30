@@ -65,6 +65,12 @@ variable "use_service_account_env" {
   default     = false
 }
 
+variable "enable_worker" {
+  type        = bool
+  description = "Provision the Nebius Virtax worker VM (set false when using the hybrid AWS nested-KVM worker)"
+  default     = true
+}
+
 variable "enable_management" {
   type        = bool
   description = "Provision the TwinCut management VM (keep false during initial worker-only KVM verification)"

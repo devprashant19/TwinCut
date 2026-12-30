@@ -19,6 +19,8 @@ locals {
 }
 
 resource "nebius_compute_v1_disk" "virtax_worker_boot" {
+  count = var.enable_worker ? 1 : 0
+
   name           = "twincut-virtax-worker-boot"
   parent_id      = var.project_id
   size_gibibytes = var.virtax_worker_disk_gb
@@ -44,6 +46,8 @@ resource "nebius_compute_v1_disk" "mgmt_boot" {
 
 # Dedicated single-node Virtax KVM worker (private IP in steady state; optional bounded public IP only for initial Phase 02 probe)
 resource "nebius_compute_v1_instance" "virtax_worker" {
+  count = var.enable_worker ? 1 : 0
+
   name      = "twincut-virtax-worker"
   parent_id = var.project_id
   labels    = merge(local.common_labels, { role = "ephemeral-virtax-worker" })
@@ -56,7 +60,7 @@ resource "nebius_compute_v1_instance" "virtax_worker" {
   boot_disk = {
     attach_mode = "READ_WRITE"
     existing_disk = {
-      id = nebius_compute_v1_disk.virtax_worker_boot.id
+      id = nebius_compute_v1_disk.virtax_worker_boot[0].id
     }
   }
 

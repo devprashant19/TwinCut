@@ -5,6 +5,7 @@ import {
   createVirtaxProvider,
   diffInventory,
   FakeVirtaxProvider,
+  normalizeVirtaxSdkEndpoint,
   ProviderError,
   RealVirtaxProvider,
 } from "../../packages/virtax/src/index.js";
@@ -178,5 +179,13 @@ describe("Phase 06 Virtax adapter (real gRPC control mock + fault-injecting fake
     const diff = diffInventory(baseline, after, "run-fault");
     expect(diff.clean).toBe(true);
     expect(after.machines.some((m) => m.id === sentinel.machineId)).toBe(true);
+  });
+
+  it("normalizes http://<ip>:7400 endpoints to bare hostnames for virtax SDK dialer", () => {
+    expect(normalizeVirtaxSdkEndpoint("http://10.99.0.2:7400")).toBe("10.99.0.2");
+    expect(normalizeVirtaxSdkEndpoint("https://api.twincut.example.com")).toBe(
+      "https://api.twincut.example.com",
+    );
+    expect(normalizeVirtaxSdkEndpoint("10.99.0.2")).toBe("10.99.0.2");
   });
 });

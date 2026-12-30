@@ -39,11 +39,11 @@ locals {
     "    ssh_authorized_keys:",
     "      - ${trimspace(var.operator_ssh_public_key)}",
     "runcmd:",
-    "  - [ ufw, allow, \"22/tcp\" ]",
-    "  - [ ufw, allow, \"${var.wireguard_listen_port}/udp\" ]",
-    "  - [ ufw, allow, in, on, wg0, to, any, port, \"7400\", proto, tcp ]",
-    "  - [ ufw, --force, enable ]",
-    "  - [ iptables, -I, OUTPUT, 1, -d, \"169.254.169.254/32\", -m, owner, !, --uid-owner, root, -j, DROP ]",
+    "  - \"ufw allow 22/tcp\"",
+    "  - \"ufw allow ${var.wireguard_listen_port}/udp\"",
+    "  - \"ufw allow in on wg0 to any port 7400 proto tcp\"",
+    "  - \"ufw --force enable\"",
+    "  - \"iptables -I OUTPUT 1 -d 169.254.169.254/32 -m owner ! --uid-owner root -j DROP\"",
     "",
   ])
 }

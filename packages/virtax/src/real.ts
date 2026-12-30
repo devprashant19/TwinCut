@@ -120,10 +120,19 @@ function toPointRecord(point: Point, readinessMs: number): PointRecord {
   };
 }
 
+/** Normalizes http://<host>[:port] URLs for virtax SDK connect(), which passes bare hosts to dns.lookup. */
+export function normalizeVirtaxSdkEndpoint(raw: string): string {
+  if (raw.startsWith("http://")) {
+    return new URL(raw).hostname;
+  }
+  return raw;
+}
+
 export class RealVirtaxProvider implements VirtaxProvider {
   readonly kind = "virtax-real" as const;
   readonly sdkVersion = sdkVersion;
   private readonly endpoint: string;
+  private readonly sdkEndpoint: string;
   private readonly apiKey: string;
   private readonly clusterName: string;
   private clientPromise: Promise<Client> | null = null;
@@ -133,6 +142,7 @@ export class RealVirtaxProvider implements VirtaxProvider {
       throw new ProviderError("CONFIG_ERROR", "VIRTAX_API and VIRTAX_API_KEY are required");
     }
     this.endpoint = config.endpoint;
+    this.sdkEndpoint = normalizeVirtaxSdkEndpoint(config.endpoint);
     this.apiKey = config.apiKey;
     this.clusterName = config.clusterName ?? new URL(config.endpoint).hostname;
   }
@@ -140,7 +150,7 @@ export class RealVirtaxProvider implements VirtaxProvider {
   private async getClient(): Promise<Client> {
     if (!this.clientPromise) {
       this.clientPromise = connect({
-        endpoint: this.endpoint,
+        endpoint: this.sdkEndpoint,
         apiKey: this.apiKey,
       }).catch((err) => {
         this.clientPromise = null;
