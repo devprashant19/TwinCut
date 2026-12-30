@@ -256,6 +256,7 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
     const { id: runId } = req.params as { id: string };
     try {
       const data = await journal.getRunScoped(id.workspaceId, runId);
+      const points = await journal.getRunPointsScoped(id.workspaceId, runId);
       return redactObject({
         run: data.run,
         mode: data.run.mode,
@@ -265,6 +266,7 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
         unsafeCount: data.unsafeCount,
         cleanupDebt: data.run.cleanup_debt,
         trials: data.trials,
+        points,
       });
     } catch (err) {
       if (err instanceof JournalError && err.code === "NOT_FOUND") {
@@ -311,28 +313,36 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
           }
         };
 
-        writeEvents(initial);
-        let ticks = 0;
-        while (!closed) {
-          const scoped = await journal.getRunScoped(id.workspaceId, runId);
-          if (TERMINAL_RUN_STATUSES.has(scoped.run.status)) {
-            const tail = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
-            writeEvents(tail);
-            break;
-          }
-          await new Promise((r) => setTimeout(r, 750));
-          if (closed) break;
-          const nextRows = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
-          if (nextRows.length > 0) {
-            writeEvents(nextRows);
-          } else {
-            ticks += 1;
-            if (ticks % 20 === 0) {
-              reply.raw.write(": keepalive\n\n");
+        // Headers are already sent, so a journal failure can only end the stream; clients then poll.
+        try {
+          writeEvents(initial);
+          let ticks = 0;
+          while (!closed) {
+            const scoped = await journal.getRunScoped(id.workspaceId, runId);
+            if (TERMINAL_RUN_STATUSES.has(scoped.run.status)) {
+              const tail = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
+              writeEvents(tail);
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 750));
+            if (closed) break;
+            const nextRows = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
+            if (nextRows.length > 0) {
+              writeEvents(nextRows);
+            } else {
+              ticks += 1;
+              if (ticks % 20 === 0) {
+                reply.raw.write(": keepalive\n\n");
+              }
             }
           }
-        }
-        if (!closed) {
+        } catch (err) {
+          logger.error("event_stream_failed", {
+            runId,
+            errorCode: "STREAM_ERROR",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        } finally {
           reply.raw.end();
         }
         return;

@@ -33,7 +33,15 @@ export interface CapturedHistoryContext {
   pointsBySymbol: Record<PointSymbol, PointRecord>;
   sourceSenderMarker: string;
   sourceReceiverMarker: string;
-  capturedReceipt: number;
+  /** Commit read back from the source receiver, held outside both guests. */
+  witness: SourceCommitWitness;
+}
+
+export interface SourceCommitWitness {
+  priorCommitted: boolean;
+  originalReceipt: number;
+  intent: string;
+  payload: string;
 }
 
 export async function captureFivePointHistory(
@@ -291,11 +299,22 @@ export async function captureFivePointHistory(
       },
       { ownership: opOwnership("inspect-r1", "receiver") },
     );
-    const rowsR1 = (rAfterIssue.result.effectRows as Array<{ receipt: number }>) ?? [];
+    const rowsR1 =
+      (rAfterIssue.result.effectRows as Array<{ receipt: number; intent: string; payload: string }>) ?? [];
     if (rowsR1.length !== 1 || rAfterIssue.result.cachePresent !== true) {
       throw new Error(`Expected R1 (1 row + cache), got ${JSON.stringify(rAfterIssue.result)}`);
     }
-    const capturedReceipt = rowsR1[0]!.receipt;
+    const sourceCommit = rowsR1[0]!;
+    if (sourceCommit.intent !== params.intent || sourceCommit.payload !== params.payload) {
+      throw new Error("Source receiver committed an effect that does not match the issued intent");
+    }
+    const capturedReceipt = sourceCommit.receipt;
+    const witness: SourceCommitWitness = {
+      priorCommitted: true,
+      originalReceipt: capturedReceipt,
+      intent: sourceCommit.intent,
+      payload: sourceCommit.payload,
+    };
     await captureSymbol("R1", receiver.id, seqReceiver);
 
     // 3. Deliver receipt -> sender becomes A -> capture A
@@ -344,9 +363,9 @@ export async function captureFivePointHistory(
       await deps.journal.sealHistory(historyId, "SEALED");
       await deps.journal.insertWitness({
         historyId,
-        intent: params.intent,
-        payload: params.payload,
-        originalReceipt: capturedReceipt,
+        intent: witness.intent,
+        payload: witness.payload,
+        originalReceipt: witness.originalReceipt,
         coverageStatus: "COMMITTED",
         provenance: "external-source-commit",
       });
@@ -379,7 +398,7 @@ export async function captureFivePointHistory(
       pointsBySymbol: capturedPoints as Record<PointSymbol, PointRecord>,
       sourceSenderMarker: srcSenderMarker,
       sourceReceiverMarker: srcReceiverMarker,
-      capturedReceipt,
+      witness,
     };
   } finally {
     // Always dispose source VMs & source network immediately while retaining the 5 captured points

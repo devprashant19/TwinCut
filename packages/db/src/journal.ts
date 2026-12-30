@@ -52,6 +52,17 @@ export interface RunRow {
   updated_at: string;
 }
 
+export interface RunPointRow {
+  history_id: string;
+  line_alias: string | null;
+  symbol: "P" | "A" | "R0" | "R1" | "R2";
+  external_id: string;
+  readiness_ms: number;
+  captured_sequence: number;
+  simulated: boolean;
+  created_at: string | Date;
+}
+
 export interface TrialRow {
   id: string;
   run_id: string;
@@ -631,27 +642,24 @@ export class TwinCutJournal {
   }
 
   async claimPendingReconcile(): Promise<{ runId: string; requestEventId: number } | null> {
-    const reqs = await this.db.query<{ run_id: string; event_id: number; status: RunStatus }>(
-      `SELECT e.run_id, e.event_id, r.status
+    const pending = await this.db.query<{ run_id: string; event_id: number }>(
+      `SELECT e.run_id, e.event_id
        FROM events e
        JOIN runs r ON r.id = e.run_id
+       LEFT JOIN (
+         SELECT run_id, MAX(event_id) AS last_done
+         FROM events
+         WHERE stage = 'RECONCILED'
+         GROUP BY run_id
+       ) d ON d.run_id = e.run_id
        WHERE e.stage = 'RECONCILE_REQUESTED'
          AND r.status NOT IN ('PREPARING', 'CAPTURING', 'RUNNING', 'CLEANING')
+         AND (d.last_done IS NULL OR d.last_done < e.event_id)
        ORDER BY e.event_id ASC
-       LIMIT 25`,
+       LIMIT 1`,
     );
-    for (const row of reqs.rows) {
-      const done = await this.db.query<{ event_id: number }>(
-        `SELECT event_id FROM events
-         WHERE run_id = $1 AND stage = 'RECONCILED' AND event_id > $2
-         LIMIT 1`,
-        [row.run_id, row.event_id],
-      );
-      if (done.rows.length === 0) {
-        return { runId: row.run_id, requestEventId: Number(row.event_id) };
-      }
-    }
-    return null;
+    const row = pending.rows[0];
+    return row ? { runId: row.run_id, requestEventId: Number(row.event_id) } : null;
   }
 
   async completeReconcile(
@@ -762,6 +770,21 @@ export class TwinCutJournal {
       matchedCount: trials.filter((t) => t.matched === true).length,
       unsafeCount: trials.filter((t) => t.unsafe === true).length,
     };
+  }
+
+  /** Source points captured for a run, grouped by the retail line (null for booking). */
+  async getRunPointsScoped(workspaceId: string, runId: string): Promise<RunPointRow[]> {
+    const res = await this.db.query<RunPointRow>(
+      `SELECT h.id AS history_id, h.line_alias, p.symbol, p.external_id, p.readiness_ms,
+              p.captured_sequence, p.simulated, p.created_at
+       FROM points p
+       JOIN histories h ON h.id = p.history_id
+       JOIN runs r ON r.id = h.run_id
+       WHERE h.run_id = $1 AND r.workspace_id = $2
+       ORDER BY p.created_at ASC`,
+      [runId, workspaceId],
+    );
+    return res.rows;
   }
 
   async getTrialScoped(

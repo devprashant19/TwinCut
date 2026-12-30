@@ -12,6 +12,7 @@ import {
 } from "@twincut/domain";
 import type { MetricsRegistry, StructuredLogger } from "@twincut/telemetry";
 import type { VirtaxProvider } from "@twincut/virtax";
+import type { SourceHistoryManifest } from "@twincut/contracts";
 import { captureFivePointHistory } from "./capture.js";
 import { CleanupCoordinator } from "./cleanup.js";
 import type { PythonGuestHarness } from "./guest-bridge.js";
@@ -42,6 +43,9 @@ export interface SuiteRunResult {
   mode: TwinCutMode;
   scenario: ScenarioId;
   historyId: string;
+  history: SourceHistoryManifest;
+  /** Slots fixed before the first trial ran; verification fails if any has no artifact. */
+  plannedSlotIds: string[];
   providerKind: "virtax-real" | "virtax-fake";
   trials: TrialExecutionRecord[];
   summary: ReturnType<typeof summarizeOutcomes>;
@@ -150,6 +154,10 @@ export async function runTwinCutSuite(
     cells = shuffleMatrixCells(cells, cfg.shuffleSeed);
   }
 
+  const plannedSlotIds = cells.map(
+    (cell, i) => `${cfg.scenario}:${lineAlias}:${cell.pair}:${cell.policy}:${i}`,
+  );
+
   const trials: TrialExecutionRecord[] = [];
   let cancelled = false;
   try {
@@ -168,7 +176,7 @@ export async function runTwinCutSuite(
         {
           runId: cfg.runId,
           attempt: 1,
-          slotId: `${cfg.scenario}:${lineAlias}:${cell.pair}:${cell.policy}:${i}`,
+          slotId: plannedSlotIds[i]!,
           pair: cell.pair,
           policy: cell.policy,
           history,
@@ -200,7 +208,7 @@ export async function runTwinCutSuite(
   const summary = summarizeOutcomes(evaluated);
   const artifacts: RecordedTrialArtifact[] = trials.map((t) => t.artifact);
   const offlineVerification = verifyRecordedArtifacts(
-    artifacts.map((a) => a.slotId),
+    plannedSlotIds,
     artifacts,
     { requireLive: cfg.mode === "live" },
   );
@@ -225,6 +233,8 @@ export async function runTwinCutSuite(
     mode: cfg.mode,
     scenario: cfg.scenario,
     historyId: history.manifest.historyId,
+    history: history.manifest,
+    plannedSlotIds,
     providerKind: deps.provider.kind,
     trials,
     summary,

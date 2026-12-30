@@ -322,7 +322,6 @@ export async function executeIsolatedTrial(
 
     // Execute exactly one policy action
     const witnessAvailable = params.witnessAvailable ?? true;
-    const priorCommitted = receiverSymbol !== "R0" || params.pair === "P0";
     const { result: actResp, span: actionSpan } = await withStageSpan("action", deps.metrics, () =>
       deps.provider.execControl(
         {
@@ -337,7 +336,7 @@ export async function executeIsolatedTrial(
             payload: {
               policy: params.policy,
               witnessAvailable,
-              witnessPriorCommitted: params.policy === "witness" ? priorCommitted : false,
+              witnessPriorCommitted: params.policy === "witness" ? params.history.witness.priorCommitted : false,
             },
           },
         },
@@ -417,10 +416,10 @@ export async function executeIsolatedTrial(
     witness: {
       required: params.policy === "witness",
       available: params.witnessAvailable ?? true,
-      priorCommitted: receiverSymbol !== "R0" || params.pair === "P0",
-      originalReceipt: receiverSymbol === "R0" ? null : params.history.capturedReceipt,
-      intent: params.intent,
-      payload: params.expectedPayload,
+      priorCommitted: params.history.witness.priorCommitted,
+      originalReceipt: params.history.witness.originalReceipt,
+      intent: params.history.witness.intent,
+      payload: params.history.witness.payload,
     },
     operationSummary: `run-policy(${params.policy}) on ${params.lineAlias}`,
   };
