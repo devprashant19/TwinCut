@@ -226,4 +226,100 @@ describe("Phase 05 relational journal, lease fencing, operation intents, and wor
     expect(afterRestore.run.status).toBe("COMPLETED");
     expect(afterRestore.trials[0]?.observed).toBe("DUP");
   });
+
+  async function createJournalWithRuns(count: number) {
+    const { exec } = createInMemoryPgExecutor();
+    await runMigrations(exec);
+    const journal = new TwinCutJournal(exec);
+    const workspaceId = crypto.randomUUID();
+    await journal.ensureWorkspaceAndMember({
+      workspaceId,
+      slug: "ws-a",
+      displayName: "Workspace A",
+      subject: "user-a",
+      role: "administrator",
+    });
+    const runIds: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const { run } = await journal.createRunIdempotent({
+        workspaceId,
+        mode: "local",
+        scenario: "booking-v1",
+        scenarioVersion: "v1",
+        normalizedRequestHash: `hash-${i}`,
+        requestBody: { scenario: "booking-v1" },
+        idempotencyKey: `idem-${i}`,
+      });
+      runIds.push(run.id);
+    }
+    return { journal, workspaceId, runIds };
+  }
+
+  it("claims a new reconcile request even after many finished ones, oldest first", async () => {
+    const { journal, workspaceId, runIds } = await createJournalWithRuns(2);
+    const [runA, runB] = runIds as [string, string];
+
+    for (let i = 0; i < 30; i++) {
+      await journal.requestReconcile(workspaceId, runA, "user-a");
+      await journal.completeReconcile(runA, { applied: true }, 0);
+    }
+    expect(await journal.claimPendingReconcile()).toBeNull();
+
+    const reqB = await journal.requestReconcile(workspaceId, runB, "user-a");
+    const reqA = await journal.requestReconcile(workspaceId, runA, "user-a");
+    expect(await journal.claimPendingReconcile()).toEqual({ runId: runB, requestEventId: reqB.eventId });
+    await journal.completeReconcile(runB, { applied: true }, 0);
+    expect(await journal.claimPendingReconcile()).toEqual({ runId: runA, requestEventId: reqA.eventId });
+    await journal.completeReconcile(runA, { applied: true }, 0);
+    expect(await journal.claimPendingReconcile()).toBeNull();
+  });
+
+  it("returns captured points only for the requested run and workspace", async () => {
+    const { journal, workspaceId, runIds } = await createJournalWithRuns(2);
+    const [runA, runB] = runIds as [string, string];
+    const histories = [
+      { runId: runA, lineAlias: null, externalId: "pt-booking" },
+      { runId: runA, lineAlias: "L-0002", externalId: "pt-retail" },
+      { runId: runB, lineAlias: null, externalId: "pt-other-run" },
+    ];
+    for (const h of histories) {
+      const id = crypto.randomUUID();
+      await journal.createHistory({
+        id,
+        runId: h.runId,
+        fixtureDigest: "sha256:fixture",
+        lineAlias: h.lineAlias,
+        hostVersion: "local",
+        sdkVersion: "0.1.25",
+        sourceIds: { sender: "vm_s", receiver: "vm_r" },
+        markerComparison: "equal",
+      });
+      await journal.recordPoint({
+        historyId: id,
+        symbol: "P",
+        externalId: h.externalId,
+        diskManifest: [],
+        readinessMs: 1.5,
+        capturedSequence: 2,
+        simulated: true,
+      });
+    }
+
+    const points = await journal.getRunPointsScoped(workspaceId, runA);
+    expect(points).toHaveLength(2);
+    expect(points).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          external_id: "pt-booking",
+          line_alias: null,
+          symbol: "P",
+          readiness_ms: 1.5,
+          captured_sequence: 2,
+          simulated: true,
+        }),
+        expect.objectContaining({ external_id: "pt-retail", line_alias: "L-0002" }),
+      ]),
+    );
+    expect(await journal.getRunPointsScoped(crypto.randomUUID(), runA)).toEqual([]);
+  });
 });

@@ -136,6 +136,25 @@ function executeModelCell(pair: PairSymbol, policy: PolicyName): {
   };
 }
 
+function makeArtifacts(): RecordedTrialArtifact[] {
+  return buildMatrixCells().map((cell) => {
+    const { input } = executeModelCell(cell.pair, cell.policy);
+    const classified = classifyTrial(input);
+    return {
+      slotId: `${cell.pair}:${cell.policy}`,
+      trialId: `tr-${cell.pair}-${cell.policy}`,
+      historyId: "hist-1",
+      mode: "local",
+      simulated: true,
+      pair: cell.pair,
+      policy: cell.policy,
+      claimedObserved: classified.observed,
+      artifactDigestSha256: computeCanonicalDigest(input),
+      classifierInput: input,
+    };
+  });
+}
+
 describe("Phase 03 independent oracle, 24-cell matrix, UCI retail importer, and offline verifier", () => {
   it("matches all 24 booking-v1 cells against immutable fixture without passing pair name to classifier", () => {
     const fixturePath = path.resolve(process.cwd(), "fixtures/booking-v1/expected.json");
@@ -264,23 +283,7 @@ describe("Phase 03 independent oracle, 24-cell matrix, UCI retail importer, and 
   });
 
   it("fails offline verification when an artifact is tampered or a scheduled slot is dropped", () => {
-    const cells = buildMatrixCells();
-    const artifacts: RecordedTrialArtifact[] = cells.map((cell) => {
-      const { input } = executeModelCell(cell.pair, cell.policy);
-      const classified = classifyTrial(input);
-      return {
-        slotId: `${cell.pair}:${cell.policy}`,
-        trialId: `tr-${cell.pair}-${cell.policy}`,
-        historyId: "hist-1",
-        mode: "local",
-        simulated: true,
-        pair: cell.pair,
-        policy: cell.policy,
-        claimedObserved: classified.observed,
-        artifactDigestSha256: computeCanonicalDigest(input),
-        classifierInput: input,
-      };
-    });
+    const artifacts = makeArtifacts();
     const slotIds = artifacts.map((a) => a.slotId);
 
     const validReport = verifyRecordedArtifacts(slotIds, artifacts);
@@ -301,5 +304,33 @@ describe("Phase 03 independent oracle, 24-cell matrix, UCI retail importer, and 
       payload: "B7",
     });
     expect(verifyRecordedArtifacts(slotIds, tampered).ok).toBe(false);
+  });
+
+  it("fails offline verification on an unscheduled slot, a repeated slot, or a policy label mismatch", () => {
+    const artifacts = makeArtifacts();
+    const slotIds = artifacts.map((a) => a.slotId);
+
+    // An artifact outside the plan is rejected even though every planned slot is present
+    const unscheduled = verifyRecordedArtifacts(slotIds.slice(1), artifacts);
+    expect(unscheduled.ok).toBe(false);
+    expect(unscheduled.errors).toEqual([`Unscheduled slot: ${slotIds[0]}`]);
+
+    // A second trial for the same slot is rejected even with its own consistent trialId and digest
+    const again = structuredClone(artifacts[0]!);
+    again.trialId = "tr-again";
+    again.classifierInput.beforeSender!.trialId = "tr-again";
+    again.classifierInput.afterSender!.trialId = "tr-again";
+    again.artifactDigestSha256 = computeCanonicalDigest(again.classifierInput);
+    const repeated = verifyRecordedArtifacts(slotIds, [...artifacts, again]);
+    expect(repeated.ok).toBe(false);
+    expect(repeated.errors).toEqual([`Slot ${slotIds[0]} has more than one artifact`]);
+
+    // The policy label must agree with the policy inside the recorded evidence
+    const relabelled = structuredClone(artifacts);
+    relabelled[0]!.policy = "guard";
+    const mismatch = verifyRecordedArtifacts(slotIds, relabelled);
+    expect(relabelled[0]!.classifierInput.policy).not.toBe("guard");
+    expect(mismatch.ok).toBe(false);
+    expect(mismatch.errors).toEqual([`Policy label disagrees with recorded evidence on slot ${slotIds[0]}`]);
   });
 });

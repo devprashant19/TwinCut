@@ -326,6 +326,37 @@ describe("Phase 11 authenticated Control API, RBAC, idempotency, SSE replay & Op
         expect(recBody.queued).toBe(true);
         expect(recBody.runId).toBe(runId);
 
+        // Run evidence carries the captured source points
+        const historyId = crypto.randomUUID();
+        await journal.createHistory({
+          id: historyId,
+          runId,
+          fixtureDigest: "sha256:fixture",
+          lineAlias: null,
+          hostVersion: "local",
+          sdkVersion: "0.1.25",
+          sourceIds: { sender: "vm_s", receiver: "vm_r" },
+          markerComparison: "equal",
+        });
+        await journal.recordPoint({
+          historyId,
+          symbol: "R1",
+          externalId: "pt-r1",
+          diskManifest: [],
+          readinessMs: 1.5,
+          capturedSequence: 1,
+          simulated: true,
+        });
+        const detail = await appDefault.inject({
+          method: "GET",
+          url: `/api/v1/runs/${runId}`,
+          headers: { authorization: `Bearer ${tokViewerA}` },
+        });
+        expect(detail.statusCode).toBe(200);
+        expect(JSON.parse(detail.body).points).toEqual([
+          expect.objectContaining({ symbol: "R1", external_id: "pt-r1", line_alias: null, simulated: true }),
+        ]);
+
         await journal.claimNextRun("test-worker", 60_000);
         await journal.updateRunStatus(runId, 1, "COMPLETED", 0);
 
@@ -342,6 +373,26 @@ describe("Phase 11 authenticated Control API, RBAC, idempotency, SSE replay & Op
         expect(sseFollowBody).toContain("event: RUN_STATUS");
       } finally {
         await appDefault.close();
+      }
+
+      // A journal failure after the stream has started ends the stream instead of leaving it open
+      const failingDb: SqlExecutor = {
+        withTransaction: (fn) => db.withTransaction(fn),
+        query: (text, params) =>
+          text.startsWith("SELECT * FROM runs WHERE id")
+            ? Promise.reject(new Error("journal unavailable"))
+            : db.query(text, params),
+      };
+      const appFailing = await createApiServer({ config: cfg, db: failingDb, logger });
+      try {
+        const addr = await appFailing.listen({ port: 0, host: "127.0.0.1" });
+        const res = await fetch(`${addr}/api/v1/runs/${runId}/events?follow=1`, {
+          headers: { authorization: `Bearer ${tokViewerA}`, accept: "text/event-stream" },
+        });
+        expect(res.status).toBe(200);
+        expect(await res.text()).toContain("event: RUN_QUEUED");
+      } finally {
+        await appFailing.close();
       }
     } finally {
       await app.close();

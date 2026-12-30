@@ -49,6 +49,7 @@ export function verifyRecordedArtifacts(
 
   const seenTrialIds = new Set<string>();
   const seenSlots = new Set<string>();
+  const plannedSlots = new Set(scheduledSlotIds);
   let verifiedCount = 0;
   let unsafeCount = 0;
 
@@ -57,7 +58,16 @@ export function verifyRecordedArtifacts(
       errors.push(`Duplicate trialId detected: ${art.trialId}`);
     }
     seenTrialIds.add(art.trialId);
+    if (!plannedSlots.has(art.slotId)) {
+      errors.push(`Unscheduled slot: ${art.slotId}`);
+    } else if (seenSlots.has(art.slotId)) {
+      errors.push(`Slot ${art.slotId} has more than one artifact`);
+    }
     seenSlots.add(art.slotId);
+
+    if (art.policy !== art.classifierInput.policy) {
+      errors.push(`Policy label disagrees with recorded evidence on slot ${art.slotId}`);
+    }
 
     if (options.requireLive && (art.mode !== "live" || art.simulated)) {
       errors.push(`Slot ${art.slotId} is simulated or non-live when live mode is required`);
