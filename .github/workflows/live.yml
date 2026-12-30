@@ -1,0 +1,20 @@
+name: Live Virtax
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [stitch]
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install a one-node cluster on this runner
+        run: ./live/install.sh
+      - name: Stitch an old copy of Redis into a live connection
+        run: ./live/spike/run.sh
