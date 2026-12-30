@@ -836,6 +836,50 @@ impl Core {
         begins
     }
 
+    /// Where the last request came in that holds `text`.
+    fn find(&self, text: &[u8]) -> Option<Lsn> {
+        let holds = |c: &Conn| {
+            let bytes = c.input.copy(c.input.base(), c.input.end());
+            bytes.windows(text.len()).rposition(|w| w == text).map(|i| c.input.base() + i as u64)
+        };
+        let clients = self.conns.iter().filter(|(_, c)| c.side == Side::Client);
+        let found: BTreeMap<Id, u64> = clients.filter_map(|(id, c)| Some((*id, holds(c)?))).collect();
+        let it = |r: &Record| matches!((r.kind, found.get(&r.id)), (Kind::In { from, to }, Some(at)) if (from..to).contains(at));
+        self.log.iter().rposition(it).map(|i| self.first + i as u64)
+    }
+
+    /// Ends the log right before the last request that holds `text`, as if nothing had happened since.
+    /// The machine is lost, and a copy of it will stop there. Everyone was told of a future that is
+    /// gone now, so all connections break.
+    pub fn rewind(&mut self, text: &[u8]) -> Result<(), String> {
+        let lsn = Some(text).filter(|t| !t.is_empty()).and_then(|t| self.find(t)).ok_or("no request in the log holds that")?;
+        if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
+            return Err("every point is newer than that request".into());
+        }
+        self.lost();
+        self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
+        for r in self.log.drain((lsn - self.first) as usize..).rev() {
+            let Some(c) = self.conns.get_mut(&r.id) else { continue };
+            match r.kind {
+                Kind::In { from, .. } => c.input.cut(from),
+                Kind::Out { from, .. } => c.output.cut(from),
+                _ => {}
+            }
+        }
+        self.actions.extend(self.conns.keys().map(|id| Action::ResetFar(*id)));
+        self.conns.retain(|_, c| c.opened < lsn);
+        for c in self.conns.values_mut() {
+            for end in [&mut c.in_end, &mut c.out_end, &mut c.reset, &mut c.closed] {
+                end.take_if(|at| *at >= lsn);
+            }
+            (c.near, c.end_held, c.asking) = (Near::None, false, false);
+            (c.far_up, c.far_gone, c.far_wanted) = (false, true, true);
+        }
+        self.cursor = self.cursor.min(lsn);
+        (self.turn, self.fell_at, self.cut) = (None, None, None);
+        Ok(())
+    }
+
     /// Lets go of a machine that is lost or refused, and of all it said that was not yet believed.
     fn put_down(&mut self) {
         self.pace = None;

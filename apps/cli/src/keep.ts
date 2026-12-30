@@ -21,11 +21,12 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
   twincut status NAME               what the gate sees now
+  twincut rewind NAME --before TEXT go back to right before the last request that holds TEXT: connections break
   twincut start-over NAME --port PORT ...   an ordinary restore of the newest point: connections break
   twincut unkeep NAME               take the gate and the points away; the machine stays
 `;
 
-export const KEEP_COMMANDS = new Set(["keep", "status", "start-over", "unkeep"]);
+export const KEEP_COMMANDS = new Set(["keep", "status", "rewind", "start-over", "unkeep"]);
 
 export async function keep(command: string, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -42,6 +43,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
       sync: { type: "boolean", default: false },
       gate: { type: "string", default: PROGRAM },
       json: { type: "boolean", default: false },
+      before: { type: "string" },
     },
   });
   const [name] = positionals;
@@ -70,6 +72,9 @@ export async function keep(command: string, args: string[]): Promise<number> {
     switch (command) {
       case "status":
         return await status(client, name);
+      case "rewind":
+        if (!values.before) throw new Error("--before says which request: a piece of it that no later one holds");
+        return (await (await Keeper.resume(client, name, options)).rewind(values.before)) ? 0 : 1;
       case "unkeep":
         await unprotect(client, name);
         return 0;

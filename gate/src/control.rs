@@ -12,6 +12,7 @@ pub enum Command {
     MarkEnd(String),
     Forget(String),
     Lost,
+    Rewind(Vec<u8>),
     Restored { point: String, paced: bool },
     Quit,
 }
@@ -24,11 +25,17 @@ pub fn parse(line: &str) -> Result<Command, String> {
         ["mark-end", p] => Command::MarkEnd(p.into()),
         ["forget", p] => Command::Forget(p.into()),
         ["lost"] => Command::Lost,
+        ["rewind", hex] => Command::Rewind(bytes(hex).ok_or(format!("{hex} is not hexadecimal"))?),
         ["restored", p] => Command::Restored { point: p.into(), paced: false },
         ["restored", p, "paced"] => Command::Restored { point: p.into(), paced: true },
         ["quit"] => Command::Quit,
         _ => return Err(format!("not a command: {}", line.trim())),
     })
+}
+
+fn bytes(hex: &str) -> Option<Vec<u8>> {
+    let pairs = hex.as_bytes().chunks(2);
+    pairs.map(|p| std::str::from_utf8(p).ok().filter(|p| p.len() == 2).and_then(|p| u8::from_str_radix(p, 16).ok())).collect()
 }
 
 pub fn read(stream: &UnixStream) -> Result<Command, String> {

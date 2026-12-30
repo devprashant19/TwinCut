@@ -20,7 +20,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --probe-timeout MS      how long a restored machine may take to answer (15000)
       --stall MS              how long a replay may stand still (10000)
   twincut-gate ctl [--control SOCKET] COMMAND
-      status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost | restored POINT [paced] | quit
+      status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost | restored POINT [paced]
+      rewind HEX (to right before the last request that holds these bytes) | quit
 ";
 
 fn main() -> ExitCode {

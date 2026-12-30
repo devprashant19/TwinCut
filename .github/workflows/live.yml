@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [rounds 12, rounds 8 free, plain 4, orders 6, postgres 4, faults, speed]
+        test: [rounds 12, rounds 8 free, plain 12, orders 6, postgres 4, faults, rewind, speed]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

@@ -192,6 +192,22 @@ export class Keeper {
     return machine?.kind === "oci" ? machine : undefined;
   }
 
+  /**
+   * Goes back to right before the last request that holds `text`, as if nothing had happened since. All
+   * connections break. What services were asked since stays done. A keeper that is at work, here or
+   * elsewhere, brings the machine back; if none does within `patience` ms, this one does.
+   */
+  async rewind(text: string, patience = 3000): Promise<boolean> {
+    await this.gate.command("rewind", Buffer.from(text).toString("hex"));
+    this.raise();
+    for (const end = Date.now() + patience; Date.now() < end; await this.pause(20)) {
+      if ((await this.gate.status()).state === "lost") continue;
+      for (const late = Date.now() + 60_000; Date.now() < late; await this.pause(50)) if ((await this.gate.settled()).state === "live") return true;
+      return false;
+    }
+    return this.recover(`it goes back to before "${text}"`);
+  }
+
   // --- Points ---
 
   private points(): Promise<OciPoint[]> {

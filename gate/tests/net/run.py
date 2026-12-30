@@ -185,6 +185,18 @@ def deadly(l):
     try: assert False, s.recv(10)
     except ConnectionResetError: pass
     v = good(l.verdict(), l); assert hear(talk("INCR", "own")) == b":2\r\n"; return f"{v['acknowledged_writes']} writes; {cuts[1]}"
+def rewound(l):
+    "back to right before a request, between two points; and the log on disk says so too"
+    s = talk("SET", "early", "1"); hear(s); [hear(talk("INCR", "a", s=s)) for _ in range(5)]; p = l.point(); [hear(talk("INCR", "a", s=s)) for _ in range(3)]
+    t = talk("SET", "k", "mistake"); hear(t); [hear(talk("INCR", "a", s=s)) for _ in range(2)]; l.point(); hear(talk("INCR", "a", s=s))
+    assert "newer" in l.ctl("rewind", b"early".hex())["error"] and "no request" in l.ctl("rewind", b"never".hex())["error"] and l.ctl("status")["state"] == "live"
+    r = l.ctl("rewind", b"mistake".hex()); assert r["state"] == "lost" and [q["name"] for q in r["points"]] == [p], r
+    try: assert False, s.recv(10)
+    except ConnectionResetError: pass
+    l.die(); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    s = talk("GET", "a"); a = hear(s, b"8\r\n"); assert hear(talk("GET", "k", s=s)) == b"$-1\r\n" and hear(talk("INCR", "a", s=s)) == b":9\r\n"
+    l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    assert hear(talk("INCR", "a")) == b":10\r\n"; return "a counter is 8 again, a key is gone"
 def gate_dies(l):
     "gate and machine die together; the log on disk rebuilds every answer"
     l.clients(seconds=3); time.sleep(.6); p = l.point(); time.sleep(1); l.die(); l.kill_gate(); l.load.wait()
@@ -200,7 +212,7 @@ def tampered(l):
         n = struct.unpack("<I", bad[at:at + 4])[0]; body = bad[at + 12:at + 12 + n]; out += struct.pack("<III", n, n ^ 0xffffffff, zlib.crc32(body)) + body; at += 12 + n
     open(f, "wb").write(out); l.kill_gate_net(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "refused", r; return r["why"]
 
-TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
+TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

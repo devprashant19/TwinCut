@@ -33,6 +33,7 @@ class FakeGate {
         this.points = this.points.filter((p) => p !== point);
         return undefined;
       case "lost":
+      case "rewind":
         this.state = "lost";
         return undefined;
       case "restored":
@@ -132,6 +133,15 @@ describe("keeper", () => {
     });
     expect(events.map((e) => e.what)).toEqual(expect.arrayContaining(["lost", "cut", "recovered"]));
     expect(named("cut")).toMatchObject([{ why: gate.cut }]);
+  });
+
+  it.each(["at work", "alone"])("goes back to before a request when the keeper is %s", async (way) => {
+    const keeper = await protect();
+    const before = await kept();
+    if (way === "alone") expect(await keeper.rewind("FLUSHALL", 50)).toBe(true);
+    else await during(keeper, async () => expect(await keeper.rewind("FLUSHALL")).toBe(true));
+    expect(gate.heard.filter((h) => h.startsWith("re"))).toEqual([`rewind ${Buffer.from("FLUSHALL").toString("hex")}`, `restored ${gate.points[0]}`]);
+    expect((await kept())?.id).not.toBe(before?.id);
   });
 
   it("leaves a machine alone that someone paused", async () => {

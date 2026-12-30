@@ -54,7 +54,7 @@ export interface GateOptions {
   readonly services?: readonly Service[];
   readonly turns?: "strict" | "free";
   readonly patience?: number;
-  /** Wait for the disk before anything is passed on, so that the log outlives the gate's own worker. */
+  /** Wait for the disk before anything is passed on, so that the log outlives the gate's own machine. */
   readonly sync?: boolean;
   /** Output that may differ in a replay, as `twincut-gate --excuse` takes it, such as `http-date`. */
   readonly excuse?: readonly string[];

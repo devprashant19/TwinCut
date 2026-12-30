@@ -882,22 +882,29 @@ impl Gate {
                 }
                 let held = self.core.held_bytes();
                 let stale = self.journal.as_ref().is_some_and(|j| j.is_stale(held));
-                if stale {
-                    self.core.take_entries();
-                    let entries = self.snapshot();
-                    if let Some(j) = self.journal.as_mut() {
-                        j.rewrite(&entries).map_err(|e| format!("the log: {e}"))?;
-                    }
-                    self.let_go().map_err(|e| format!("the log: {e}"))?;
-                }
-                Ok(())
+                if stale { self.write_anew() } else { Ok(()) }
             }
             Command::Lost => {
                 self.lose();
                 Ok(())
             }
+            Command::Rewind(text) => {
+                self.core.rewind(&text)?;
+                self.lose();
+                self.write_anew()
+            }
             Command::Restored { point, paced } => self.begin_probe(point, paced),
         }
+    }
+
+    /// Puts a log in place of the old one that holds only what is still needed.
+    fn write_anew(&mut self) -> Result<(), String> {
+        self.core.take_entries();
+        let entries = self.snapshot();
+        if let Some(j) = self.journal.as_mut() {
+            j.rewrite(&entries).map_err(|e| format!("the log: {e}"))?;
+        }
+        self.let_go().map_err(|e| format!("the log: {e}"))
     }
 
     fn status(&self) -> String {

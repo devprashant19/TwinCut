@@ -126,6 +126,10 @@ export class Watched {
     return this.keeper.gate;
   }
 
+  rewind(text: string): Promise<boolean> {
+    return this.keeper.rewind(text);
+  }
+
   /** Goes on where another keeper died. */
   static async takeOver(cloud: Cloud, name: string, options: KeeperOptions): Promise<Watched> {
     const watched = new Watched(cloud, name);
