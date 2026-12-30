@@ -91,6 +91,8 @@ def handle(c, w):
     return b"-ERR\r\n"
 def save(*_):
     name = open("save-as").read().strip()
+    # A machine's memory holds those as well that its kernel let in and the program has not seen yet.
+    while select.select([l], [], [], 0)[0]: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
     saved = [c.save() for c in conns]
     pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
@@ -99,7 +101,13 @@ signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 if "--from" in sys.argv:
     data, saved, p, i = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
     conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None
-l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(100); l.setblocking(False)
+l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
+while "--one-by-one" in sys.argv:
+    s, _ = l.accept(); b, q = b"", None
+    while q is None and (d := s.recv(65536)): q, b = parse(b + d)
+    if q: time.sleep(.005); s.sendall(handle(None, q))
+    s.close()
+l.setblocking(False)
 while True:
     if want: want.clear(); save()
     r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .05)

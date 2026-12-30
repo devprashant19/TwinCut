@@ -173,3 +173,146 @@ fn nothing_leaves_before_the_copy_was_looked_at() {
     c.vouch();
     assert!(drain(&mut c).contains(&Action::SendFar(a, b"r\n".to_vec())) && c.state == State::Live);
 }
+
+#[test]
+fn a_request_that_kills_each_copy_before_it_caught_up_is_taken_out_of_an_old_log_too() {
+    let mut c = core();
+    let start = 100_000;
+    c.tick(start);
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r\n");
+    ask(&mut c, a, b"BOOM\n");
+    // Someone comes after it, so no copy that dies of it has caught up by then.
+    client(&mut c);
+    c.lost();
+    assert_eq!(c.cut, None, "once is not enough");
+    c.tick(start + 1_000);
+    c.restored("p", false, &[(a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
+    c.doubt();
+    c.go_on();
+    c.near_bytes(a, b"r\n");
+    c.fall("the machine started again".into());
+    c.lost();
+    assert_eq!(c.cut, Some((a, b"BOOM\n".to_vec())));
+}
+
+#[test]
+fn a_copy_that_never_ran_is_no_death() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"q\n");
+    for _ in 0..4 {
+        c.lost();
+        assert_eq!(c.cut, None);
+    }
+}
+
+#[test]
+fn a_point_does_not_have_to_know_a_client_that_was_still_at_the_door() {
+    let mut c = core();
+    let a = client(&mut c);
+    ask(&mut c, a, b"sleep\n");
+    let x = c.far_opened(1);
+    c.far_ready(x);
+    assert!(!drain(&mut c).contains(&Action::ReadFar(x)), "it has to wait until the machine lets it in");
+    point(&mut c, "p");
+    c.near_bytes(a, b"ok\n");
+    c.near_connected(x);
+    assert!(drain(&mut c).contains(&Action::ReadFar(x)));
+    c.far_bytes(x, b"q\n");
+    c.near_bytes(x, b"r\n");
+    c.lost();
+    c.restored("p", false, &[(a, Answer::Holds { read: 6, written: 0 }), (x, Answer::Unknown)].into()).unwrap();
+    c.go_on();
+    c.near_bytes(a, b"ok\n");
+    c.near_connected(x);
+    c.near_bytes(x, b"r\n");
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_client_that_leaves_from_the_door_holds_nobody_up() {
+    let mut c = core();
+    let a = client(&mut c);
+    let x = c.far_opened(1);
+    c.far_broke(x);
+    ask(&mut c, a, b"q\n");
+    assert_eq!(c.cursor(), c.end(), "the machine got the question");
+    c.near_connected(x);
+    assert!(drain(&mut c).contains(&Action::EndNear(x)));
+}
+
+#[test]
+fn a_log_on_disk_begins_where_the_one_in_memory_did() {
+    let mut c = core();
+    let mut disk = Vec::new();
+    let a = c.far_opened(1);
+    c.near_connected(a);
+    c.mark_begin("old", |_| 0).unwrap();
+    c.mark_end("old").unwrap();
+    ask_and_keep(&mut c, a, &mut disk);
+    // Nothing of what is on its way at the next point may be missing.
+    c.lost();
+    c.restored("old", false, &[(a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
+    c.go_on();
+    c.near_bytes(a, b"r\n");
+    c.far_ready(a);
+    c.far_bytes(a, b"q\n");
+    c.mark_begin("p", |_| 2).unwrap();
+    c.mark_end("p").unwrap();
+    c.forget("old").unwrap();
+    c.near_bytes(a, b"r\n");
+    disk.extend(c.take_entries());
+    let mut again = Core::resume(Turns::Free, disk);
+    assert_eq!((again.first(), again.end(), &again.points), (c.first(), c.end(), &c.points));
+    // It heard less than was certain when its point was taken.
+    let older = again.restored("p", false, &[(a, Answer::Holds { read: 0, written: 0 })].into());
+    assert!(older.is_err(), "{older:?}");
+    again.restored("p", false, &[(a, Answer::Holds { read: 2, written: 2 })].into()).unwrap();
+}
+
+fn ask_and_keep(c: &mut Core, id: Id, disk: &mut Vec<twincut_gate::journal::Entry>) {
+    c.far_ready(id);
+    c.far_bytes(id, b"q\n");
+    c.near_bytes(id, b"r\n");
+    disk.extend(c.take_entries());
+}
+
+#[test]
+fn a_replay_at_the_original_pace_begins_at_the_point_also_when_its_first_record_is_void() {
+    let mut c = core();
+    c.tick(50_000);
+    let a = client(&mut c);
+    point(&mut c, "p");
+    c.lost();
+    c.restored("p", false, &[(a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
+    c.doubt();
+    c.go_on();
+    c.near_opened(9);
+    c.lost();
+    ask(&mut c, a, b"q\n");
+    let mut disk = Vec::new();
+    let _: Result<(), ()> = c.snapshot(|e| {
+        disk.push(e);
+        Ok(())
+    });
+    let mut again = Core::resume(Turns::Strict { patience: 100 }, disk);
+    again.tick(60_000);
+    back(&mut again, "p", true, &[(a, 0, 0)]);
+    again.tick(60_001);
+    assert_eq!(again.state, State::Live, "nothing in the log was later than the point");
+}
+
+#[test]
+fn nobody_is_read_while_the_machine_may_be_gone() {
+    let mut c = core();
+    let a = client(&mut c);
+    c.pause(true);
+    c.far_ready(a);
+    assert_eq!(drain(&mut c), []);
+    c.pause(false);
+    assert_eq!(drain(&mut c), [Action::ReadFar(a)]);
+}

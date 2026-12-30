@@ -61,10 +61,14 @@ pub enum Entry {
     Void {
         id: Id,
     },
-    Gap,
+    Gap {
+        at: u64,
+    },
     Point(Point),
+    /// Nothing before `first` is needed after that.
     Forget {
         name: String,
+        first: Lsn,
     },
     Ends {
         id: Id,
@@ -134,6 +138,9 @@ impl In<'_> {
         self.0 = rest;
         Some(b.to_vec())
     }
+    fn name(&mut self) -> Option<String> {
+        String::from_utf8(self.bytes()?).ok()
+    }
     fn side(&mut self) -> Option<Side> {
         Some(if self.n()? == 1 { Side::Service } else { Side::Client })
     }
@@ -159,9 +166,12 @@ impl Entry {
             Entry::Reset { id, at } => o.n(7).n(*id).n(*at),
             Entry::Closed { id } => o.n(8).n(*id),
             Entry::Void { id } => o.n(9).n(*id),
-            Entry::Gap => o.n(10),
-            Entry::Point(p) => o.n(11).bytes(p.name.as_bytes()).n(p.low).n(p.begin).maybe(p.end),
-            Entry::Forget { name } => o.n(12).bytes(name.as_bytes()),
+            Entry::Gap { at } => o.n(10).n(*at),
+            Entry::Point(p) => {
+                o.n(11).bytes(p.name.as_bytes()).n(p.low).n(p.begin).maybe(p.end).n(p.outside.len() as u64);
+                p.outside.iter().fold(&mut o, |o, id| o.n(*id))
+            }
+            Entry::Forget { name, first } => o.n(12).bytes(name.as_bytes()).n(*first),
             Entry::Ends { id, ends: e } => {
                 o.n(13).n(*id);
                 for a in [e.us, e.them] {
@@ -196,9 +206,15 @@ impl Entry {
             7 => Entry::Reset { id: i.n()?, at: i.n()? },
             8 => Entry::Closed { id: i.n()? },
             9 => Entry::Void { id: i.n()? },
-            10 => Entry::Gap,
-            11 => Entry::Point(Point { name: String::from_utf8(i.bytes()?).ok()?, low: i.n()?, begin: i.n()?, end: i.maybe()? }),
-            12 => Entry::Forget { name: String::from_utf8(i.bytes()?).ok()? },
+            10 => Entry::Gap { at: i.n()? },
+            11 => Entry::Point(Point {
+                name: i.name()?,
+                low: i.n()?,
+                begin: i.n()?,
+                end: i.maybe()?,
+                outside: (0..i.n()?).map(|_| i.n()).collect::<Option<_>>()?,
+            }),
+            12 => Entry::Forget { name: i.name()?, first: i.n()? },
             13 => Entry::Ends {
                 id: i.n()?,
                 ends: Ends {
@@ -446,9 +462,9 @@ mod tests {
             Entry::Ends { id: 2, ends },
             Entry::In { id: 2, at: 13, bytes: b"PING\r\n".to_vec() },
             Entry::Out { id: 2, at: 14, bytes: b"+PONG\r\n".to_vec() },
-            Entry::Point(Point { name: "p".into(), low: 5, begin: 6, end: None }),
-            Entry::Forget { name: "p".into() },
-            Entry::Gap,
+            Entry::Point(Point { name: "p".into(), low: 5, begin: 6, end: None, outside: vec![2, 9] }),
+            Entry::Forget { name: "p".into(), first: 5 },
+            Entry::Gap { at: 14 },
             Entry::Cut { id: 2, lsn: 13 },
             Entry::Kernel([7, u32::MAX]),
         ]

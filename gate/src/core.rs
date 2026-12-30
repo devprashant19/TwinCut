@@ -104,7 +104,7 @@ pub struct Conn {
     far_wanted: bool,
     far_sent: u64,
     far_end_sent: bool,
-    /// The far side ended inside a point window. The machine hears of it when the window closes.
+    /// The far side ended, and that is not in the log yet: see [`Core::log_ends`].
     end_held: bool,
     /// The far side is not there any more, so nobody waits for the output.
     far_gone: bool,
@@ -146,6 +146,11 @@ impl Conn {
         }
     }
 
+    /// The machine has let this connection in, or is done with it.
+    fn is_through(&self) -> bool {
+        matches!(self.near, Near::Up | Near::Gone)
+    }
+
     fn over(&self) -> bool {
         self.reset.is_some() || (self.in_end.is_some() && self.out_end.is_some())
     }
@@ -169,6 +174,8 @@ pub struct Point {
     /// The capture happened between these two places.
     pub begin: Lsn,
     pub end: Option<Lsn>,
+    /// Clients that the machine had not let in yet at `begin`, so it may not know them.
+    pub outside: Vec<Id>,
 }
 
 /// What the restored kernel said about one connection.
@@ -314,6 +321,8 @@ pub struct Core {
     fell_at: Option<(Lsn, u32)>,
     /// The request that was taken out of the log at the last loss: whose, and how it begins.
     pub cut: Option<(Id, Vec<u8>)>,
+    /// Whether the machine may be gone. What clients ask then stays with them.
+    paused: bool,
     actions: Vec<Action>,
     entries: Vec<Entry>,
 }
@@ -347,6 +356,7 @@ impl Core {
             caught_up: 0,
             fell_at: None,
             cut: None,
+            paused: false,
             actions: Vec::new(),
             entries: Vec::new(),
         }
@@ -387,7 +397,7 @@ impl Core {
     /// better than a gate that runs out of memory. Says whether anything was dropped.
     pub fn relieve(&mut self) -> bool {
         // Adding it all up takes a while, so only after enough has come in to matter.
-        if self.state != State::Live || self.grown < self.limit / 16 {
+        if self.state != State::Live || self.paused || self.grown < self.limit / 16 {
             return false;
         }
         self.grown = 0;
@@ -433,7 +443,7 @@ impl Core {
                 Kind::InEnd => Entry::InEnd { id, at },
                 Kind::OutEnd => Entry::OutEnd { id, at },
                 Kind::Reset => Entry::Reset { id, at },
-                Kind::Void => Entry::Gap,
+                Kind::Void => Entry::Gap { at },
             })?;
         }
         self.points.iter().try_for_each(|p| each(Entry::Point(p.clone())))
@@ -504,14 +514,14 @@ impl Core {
                 self.log.iter_mut().filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
                 self.conns.remove(&id);
             }
-            Entry::Gap => record(0, Kind::Void, 0),
+            Entry::Gap { at } => record(0, Kind::Void, at),
             Entry::Point(p) => {
                 self.points.retain(|known| known.name != p.name);
                 self.points.push(p);
             }
-            Entry::Forget { name } => {
+            Entry::Forget { name, first } => {
                 self.points.retain(|p| p.name != name);
-                self.drop_before(self.points.iter().map(|p| p.low).min().unwrap_or(lsn));
+                self.drop_before(first);
             }
             Entry::Cut { id, lsn } => _ = self.cut_from(id, lsn),
             Entry::Ends { .. } | Entry::Kernel(_) => {}
@@ -545,12 +555,22 @@ impl Core {
         self.cursor = self.cursor.max(self.first);
     }
 
-    /// Connections whose far side did not live to see the machine return end now.
-    fn end_orphans(&mut self) {
-        let orphans: Vec<Id> =
-            self.conns.iter().filter(|(_, c)| c.far_gone && c.in_end.is_none() && c.reset.is_none()).map(|(id, _)| *id).collect();
-        for id in orphans {
-            self.log_in_end(id);
+    /// Writes down the ends of the far sides that can be delivered now. An end waits while a point is
+    /// taken, since the kernel in that point could not say whether it heard it. And it waits until the
+    /// machine has let its connection in: nothing else could be delivered before that.
+    fn log_ends(&mut self) {
+        if self.state != State::Live || self.window_open() {
+            return;
+        }
+        let ended = |c: &Conn| (c.end_held || c.far_gone) && c.is_through() && c.in_end.is_none() && c.reset.is_none();
+        let ids: Vec<Id> = self.conns.iter().filter(|(_, c)| ended(c)).map(|(id, _)| *id).collect();
+        for id in ids {
+            let lsn = self.append(id, Kind::InEnd);
+            let c = self.conn(id);
+            (c.in_end, c.end_held) = (Some(lsn), false);
+            if c.out_end.is_some() {
+                self.end_turn(id);
+            }
         }
     }
 
@@ -585,18 +605,13 @@ impl Core {
     }
 
     pub fn far_ended(&mut self, id: Id) {
-        let in_window = self.window_open();
         let Some(c) = self.conns.get_mut(&id).filter(|c| c.in_end.is_none() && c.reset.is_none()) else {
             return;
         };
-        if in_window {
-            c.end_held = true;
+        c.end_held = true;
+        self.log_ends();
+        if self.conns.get(&id).is_some_and(|c| c.end_held) {
             self.end_turn(id);
-        } else {
-            self.log_in_end(id);
-            if self.conn(id).out_end.is_some() {
-                self.end_turn(id);
-            }
         }
         self.advance();
     }
@@ -628,15 +643,8 @@ impl Core {
         if c.near == Near::Connecting {
             c.near = Near::Up;
         }
+        self.log_ends();
         self.advance();
-    }
-
-    /// The connection attempt got no answer. It is made again on the next tick.
-    pub fn near_unreachable(&mut self, id: Id) {
-        let c = self.conn(id);
-        if c.near == Near::Connecting {
-            c.near = Near::None;
-        }
     }
 
     /// The machine opened a connection to a service. In a replay it is one that it opened before.
@@ -802,7 +810,9 @@ impl Core {
             }
         };
         let low = self.records().find(|(_, r)| !certain(r)).map_or(self.end(), |(lsn, _)| lsn).min(self.cursor);
-        let p = Point { name: name.into(), low, begin: self.end(), end: None };
+        let waits = |c: &Conn| c.side == Side::Client && matches!(c.near, Near::None | Near::Connecting);
+        let outside = self.conns.iter().filter(|(_, c)| waits(c)).map(|(id, _)| *id).collect();
+        let p = Point { name: name.into(), low, begin: self.end(), end: None, outside };
         self.entries.push(Entry::Point(p.clone()));
         self.points.push(p);
         // Without a point before this one, the log may still hold what this one does not need.
@@ -825,23 +835,14 @@ impl Core {
     pub fn forget(&mut self, name: &str) -> Result<(), String> {
         let i = self.points.iter().position(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
         self.points.remove(i);
-        self.entries.push(Entry::Forget { name: name.into() });
         self.release_ends();
         self.trim();
+        self.entries.push(Entry::Forget { name: name.into(), first: self.first });
         Ok(())
     }
 
     fn release_ends(&mut self) {
-        if self.window_open() {
-            return;
-        }
-        let held: Vec<Id> = self.conns.iter().filter(|(_, c)| c.end_held).map(|(id, _)| *id).collect();
-        for id in held {
-            self.conn(id).end_held = false;
-            if self.conn(id).reset.is_none() {
-                self.log_in_end(id);
-            }
-        }
+        self.log_ends();
         self.advance();
     }
 
@@ -879,20 +880,24 @@ impl Core {
 
     /// The machine is gone for good.
     pub fn lost(&mut self) {
-        let reached = match self.state {
-            State::Live => self.end(),
-            State::Replaying => self.cursor,
-            State::Refused(_) if self.fell => self.cursor,
-            State::Refused(_) | State::Lost => 0,
+        // How far it had got, and whether it died soon after it was fed. What was refused for its words
+        // did not die, and neither did what never ran.
+        let died = match self.state {
+            State::Live => Some((self.end(), self.now < self.caught_up + SOON_MS)),
+            State::Replaying => Some((self.cursor, true)),
+            State::Refused(_) if self.fell => Some((self.cursor, true)),
+            State::Refused(_) | State::Lost => None,
         };
         self.state = State::Lost;
         self.cut = None;
         for p in self.points.extract_if(.., |p| p.end.is_none()) {
-            self.entries.push(Entry::Forget { name: p.name });
+            self.entries.push(Entry::Forget { name: p.name, first: self.first });
         }
         self.release_ends();
         self.put_down();
-        self.look_for_poison(reached, self.now < self.caught_up + SOON_MS);
+        if let Some((reached, soon)) = died {
+            self.look_for_poison(reached, soon);
+        }
     }
 
     /// Takes a request out of the log if the machine died of it twice, as far as can be told: it had the
@@ -1088,6 +1093,19 @@ impl Core {
         let ended_at = self.log.get((end - self.first).saturating_sub(1) as usize).map_or(0, |r| r.at);
         let ended = self.records().filter(|(lsn, r)| *lsn < end && r.kind == Kind::OutEnd && r.at + REMEMBERED_MS > ended_at).count();
         let crowded = ended > MOST_REMEMBERED;
+        if p.low < self.first {
+            return Err(format!("the log begins after {name}"));
+        }
+        // What each connection had certainly heard and said by then.
+        let mut had: BTreeMap<Id, (Option<u64>, Option<u64>)> = BTreeMap::new();
+        for (_, r) in self.records().filter(|(lsn, _)| *lsn < p.low) {
+            let (input, output) = had.entry(r.id).or_default();
+            match r.kind {
+                Kind::In { to, .. } => *input = Some(to),
+                Kind::Out { to, .. } => *output = Some(to),
+                _ => {}
+            }
+        }
         let mut next = BTreeMap::new();
         for (id, c) in &self.conns {
             let fresh = (Near::None, 0, 0, false, false);
@@ -1108,11 +1126,15 @@ impl Core {
                                 c.output.base()
                             ));
                         }
+                        let (heard, said) = had.get(id).copied().unwrap_or_default();
+                        if heard.is_some_and(|n| *read < n) || said.is_some_and(|n| *written < n) {
+                            return Err(format!("connection {id}: read {read} and written {written}, so the copy is older than {name}"));
+                        }
                         (Near::Up, (*read).min(input), (*written).min(output), *read > input, c.out_end.is_some() && *written > output)
                     }
                     // It opened around the moment of the point. Had the machine known it and ended it by
                     // then, its kernel would still remember it, unless it had too many such to remember.
-                    Answer::Unknown if c.opened >= p.begin => {
+                    Answer::Unknown if c.opened >= p.begin || p.outside.contains(id) => {
                         let forgotten = c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && crowded);
                         if forgotten {
                             return Err(format!("connection {id} came and went while the point was taken"));
@@ -1161,6 +1183,14 @@ impl Core {
         }
     }
 
+    /// While the machine may be gone, clients keep what they have to say. They could otherwise fill the
+    /// log before anyone says that it is lost, and no point would be left.
+    pub fn pause(&mut self, yes: bool) {
+        if std::mem::replace(&mut self.paused, yes) && !yes {
+            self.admit();
+        }
+    }
+
     // --- Time ---
 
     pub fn tick(&mut self, now: u64) {
@@ -1176,18 +1206,6 @@ impl Core {
         if self.state == State::Replaying && now > self.progress.max(due) + self.stall {
             let at = self.at_cursor().map_or("the end".into(), |r| format!("connection {}, {:?}", r.id, r.kind));
             return self.fall(format!("the machine said nothing for {} ms at {at}", self.stall));
-        }
-        if matches!(self.state, State::Live | State::Replaying) {
-            let again: Vec<Id> = self
-                .conns
-                .iter()
-                .filter(|(_, c)| c.side == Side::Client && c.near == Near::None && c.opened < self.cursor)
-                .map(|(id, _)| *id)
-                .collect();
-            for id in again {
-                self.conn(id).near = Near::Connecting;
-                self.actions.push(Action::ConnectNear(id));
-            }
         }
         self.advance();
     }
@@ -1235,11 +1253,6 @@ impl Core {
         lsn
     }
 
-    fn log_in_end(&mut self, id: Id) {
-        let lsn = self.append(id, Kind::InEnd);
-        self.conn(id).in_end = Some(lsn);
-    }
-
     fn at_cursor(&self) -> Option<Record> {
         self.log.get((self.cursor - self.first) as usize).copied()
     }
@@ -1262,33 +1275,30 @@ impl Core {
         }
     }
 
+    /// Reads from whoever may speak now. A client may once the machine has let it in. Its request would
+    /// otherwise stand in the log before those of others, and the machine may wait for just those.
     fn admit(&mut self) {
-        while let Some(&id) = self.waiting.front() {
-            let client = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client);
-            let next = match (self.turns, &mut self.turn) {
-                (Turns::Strict { patience }, Some(t)) if client(&id) => {
-                    // A service's answer never waits: the request that has the turn may need it. And
-                    // the rest of that request does not wait for its own turn.
-                    let live = self.state == State::Live;
-                    let Some(i) = self.waiting.iter().position(|id| !client(id) || (live && *id == t.id)) else {
-                        return;
-                    };
-                    if self.waiting[i] == t.id {
-                        t.until = t.until.max((self.now + patience).min(t.since + LONG_REQUEST * patience));
-                    }
-                    self.waiting.remove(i).expect("just found")
-                }
-                (turns, turn) => {
-                    if let Turns::Strict { patience } = turns
-                        && client(&id)
-                    {
-                        *turn = Some(Turn { id, since: self.now, until: self.now + patience });
-                    }
-                    self.waiting.pop_front().expect("just seen")
-                }
+        let live = self.state == State::Live && !self.paused;
+        loop {
+            let turn = self.turn.as_ref().map(|t| t.id);
+            let strict = matches!(self.turns, Turns::Strict { .. });
+            // A service's answer never waits: the request that has the turn may need it. And the rest of
+            // that request does not wait for its own turn.
+            let may_speak = |id: &Id| match self.conns.get(id) {
+                Some(c) if c.side == Side::Client => live && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
+                _ => true,
             };
-            self.waiting_set.remove(&next);
-            self.actions.push(Action::ReadFar(next));
+            let Some(i) = self.waiting.iter().position(may_speak) else { return };
+            let id = self.waiting.remove(i).expect("just found");
+            self.waiting_set.remove(&id);
+            if let Turns::Strict { patience } = self.turns
+                && self.conns.get(&id).is_some_and(|c| c.side == Side::Client)
+            {
+                let now = self.now;
+                let t = self.turn.get_or_insert(Turn { id, since: now, until: now + patience });
+                t.until = t.until.max((now + patience).min(t.since + LONG_REQUEST * patience));
+            }
+            self.actions.push(Action::ReadFar(id));
         }
     }
 
@@ -1307,7 +1317,7 @@ impl Core {
                 }
                 self.pace = None;
                 self.believe();
-                self.end_orphans();
+                self.log_ends();
                 continue;
             };
             if r.kind == Kind::Void {

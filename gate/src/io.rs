@@ -42,13 +42,25 @@ struct Sock {
     reading: bool,
     /// Whoever gets what this one says does not keep up.
     paused: bool,
+    /// The other side has ended, and that was reported.
+    ended: bool,
     /// Actions for this socket that wait for the disk.
     held: usize,
 }
 
 impl Sock {
     fn new(fd: OwnedFd, connecting: bool) -> Self {
-        Self { fd, out: VecDeque::new(), connecting, end_after: false, end_known: false, reading: true, paused: false, held: 0 }
+        Self {
+            fd,
+            out: VecDeque::new(),
+            connecting,
+            end_after: false,
+            end_known: false,
+            reading: true,
+            paused: false,
+            ended: false,
+            held: 0,
+        }
     }
 
     /// Writes what the kernel takes. An error is reported by the next read.
@@ -90,7 +102,7 @@ const PULSE: u64 = 7 << 56;
 const DISK: u64 = 8 << 56;
 const KIND: u64 = 0xff << 56;
 
-/// A client that reads this slowly stops the machine from writing to it.
+/// Whoever is this far behind stops the other side from writing to it.
 const MOST_UNREAD: usize = 1 << 20;
 
 /// How long a keeper is taken to be at work after it last said so.
@@ -101,6 +113,24 @@ const SPARE: usize = 40;
 
 /// How long nobody new is let in when there is no room.
 const NO_ROOM: Duration = Duration::from_millis(50);
+
+/// How long a connection to the machine may take before the gate looks whether it was turned away.
+const KNOCK: Duration = Duration::from_millis(20);
+
+/// The connection that is about to be let in at one port. The next one waits until this one is up and
+/// the machine was seen to be the same one after that. A machine whose backlog is full drops attempts to
+/// connect, and with them the gate's looks. If several connections were not yet believed by then, the
+/// machine could wait for a request on one of them, and the gate for the machine. It also means that a
+/// copy accepts its connections in the same order as the machine did.
+struct Knock {
+    id: Id,
+    since: Instant,
+    /// A look that began after this attempt. If it is answered first, the attempt was dropped.
+    look: Option<u64>,
+    dropped: bool,
+    /// It was refused or broke, and that only waits to be believed.
+    broke: bool,
+}
 
 struct Probing {
     point: String,
@@ -155,6 +185,9 @@ pub struct Gate {
     cut: Option<String>,
     pulse: Pulse,
     claims: Vec<(u64, Id, Claim)>,
+    /// Clients that the machine has yet to let in, and the one at the door of each port.
+    queue: VecDeque<Id>,
+    knocks: HashMap<u16, Knock>,
     /// Ends and breaks that wait for quiet, and when the first and the last of them came.
     leaving: Vec<(Id, Claim)>,
     left: (Instant, Instant),
@@ -187,7 +220,7 @@ impl Gate {
                 match &e {
                     Entry::Ends { id, ends: e } => _ = ends.insert(*id, *e),
                     Entry::Point(p) if p.end.is_some() => _ = ends_at.insert(p.name.clone(), ends.clone()),
-                    Entry::Forget { name } => _ = ends_at.remove(name),
+                    Entry::Forget { name, .. } => _ = ends_at.remove(name),
                     Entry::Kernel(by) => kernel = Some(*by),
                     _ => {}
                 }
@@ -235,6 +268,8 @@ impl Gate {
             cut: None,
             pulse,
             claims: Vec::new(),
+            queue: VecDeque::new(),
+            knocks: HashMap::new(),
             leaving: Vec::new(),
             left: (Instant::now(), Instant::now()),
             up: false,
@@ -317,6 +352,9 @@ impl Gate {
                 self.pulse.beat();
                 wait = wait.min(self.pulse.wait().as_millis() as u64 + 1);
             }
+            if let Some(left) = self.knock_again() {
+                wait = wait.min(left.as_millis() as u64 + 1);
+            }
             if let Some(at) = self.no_room {
                 if at.elapsed() > NO_ROOM {
                     self.no_room = None;
@@ -346,9 +384,11 @@ impl Gate {
                 }
                 self.carry_out()?;
             }
-            if self.up && self.suspect.is_none() && self.core.state == State::Live && self.pulse.is_silent() {
-                self.suspect = Some(SILENT.into());
+            let at_work = self.core.state == State::Replaying || (self.up && self.core.state == State::Live);
+            if at_work && self.suspect.is_none() && self.pulse.is_silent() {
+                self.doubt(SILENT.into());
             }
+            self.core.pause(self.suspect.is_some() || self.pulse.is_late());
             self.probe(now)?;
             self.finish_closing();
             self.carry_out()?;
@@ -408,6 +448,9 @@ impl Gate {
     }
 
     fn leave(&mut self, id: Id, how: Claim) {
+        if matches!(how, Claim::Broke) {
+            self.knocks.values_mut().filter(|k| k.id == id).for_each(|k| k.broke = true);
+        }
         // The machine only answers the end that it was sent.
         if self.core.conns.get(&id).is_some_and(|c| c.sent_with_end() > c.fed) {
             return self.claim(id, how);
@@ -439,6 +482,7 @@ impl Gate {
                     self.up = true;
                     self.know_kernel()?;
                     self.core.vouch();
+                    self.knocks.values_mut().for_each(|k| k.dropped |= k.look.is_some_and(|look| look <= round));
                     let (sure, open) = std::mem::take(&mut self.claims).into_iter().partition(|(from, ..)| *from <= round);
                     self.claims = open;
                     self.accept(sure)?;
@@ -509,9 +553,13 @@ impl Gate {
                         self.core.near_connected(id);
                         self.watch_near(id);
                     }
+                    self.let_next_in(id);
                 }
                 Claim::Ended => self.core.near_ended(id),
-                Claim::Broke => self.core.near_broke(id),
+                Claim::Broke => {
+                    self.core.near_broke(id);
+                    self.let_next_in(id);
+                }
             }
             self.carry_out()?;
         }
@@ -522,6 +570,63 @@ impl Gate {
         self.ends.insert(id, ends);
         self.write_down()?;
         self.journal.as_mut().map_or(Ok(()), |j| j.write(&[Entry::Ends { id, ends }]))
+    }
+
+    // --- The machine's door ---
+
+    /// Lets the first one in the queue of this port knock, if nobody does.
+    fn knock(&mut self, port: u16) {
+        let waits = |id: &Id| self.core.conns.get(id).is_some_and(|c| c.near == Near::Connecting && c.port == port);
+        if !self.knocks.contains_key(&port)
+            && let Some(id) = self.queue.iter().position(waits).and_then(|i| self.queue.remove(i))
+        {
+            self.connect_near(id, port);
+        }
+    }
+
+    fn connect_near(&mut self, id: Id, port: u16) {
+        self.claims.retain(|(_, of, _)| *of != id);
+        self.knocks.insert(port, Knock { id, since: Instant::now(), look: None, dropped: false, broke: false });
+        // Without a socket it is tried again soon.
+        if let Ok(fd) = sys::connect(Addr { ip: self.config.machine, port }, true) {
+            self.near.insert(id, Sock::new(fd, true));
+            self.watch_near(id);
+        }
+    }
+
+    /// This one is in, or will never be.
+    fn let_next_in(&mut self, id: Id) {
+        if let Some(port) = self.knocks.iter().find(|(_, k)| k.id == id).map(|(port, _)| *port) {
+            self.knocks.remove(&port);
+            self.knock(port);
+        }
+    }
+
+    /// Tries those again that were turned away. The kernel would do so only after a second, and then
+    /// after two. Says when to look again.
+    fn knock_again(&mut self) -> Option<Duration> {
+        let (mut wait, mut again) = (None::<Duration>, Vec::new());
+        for (port, k) in self.knocks.iter_mut().filter(|(_, k)| !k.broke) {
+            let failed = match self.near.get(&k.id) {
+                None => true,
+                Some(s) if s.connecting => k.dropped,
+                Some(_) => continue,
+            };
+            let left = KNOCK.saturating_sub(k.since.elapsed());
+            if !left.is_zero() {
+                wait = Some(wait.map_or(left, |w| w.min(left)));
+            } else if failed {
+                again.push((k.id, *port));
+            } else {
+                k.look.get_or_insert_with(|| self.pulse.look());
+            }
+        }
+        for (id, port) in again {
+            self.near.remove(&id);
+            self.connect_near(id, port);
+            wait = Some(KNOCK);
+        }
+        wait
     }
 
     fn near_event(&mut self, id: Id, what: i32) {
@@ -544,12 +649,11 @@ impl Gate {
                     self.claim(id, Claim::Connected(ends));
                 }
                 Err(e) => {
+                    let broke = matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::NotConnected);
                     self.near.remove(&id);
-                    match e.kind() {
-                        // It has not begun to listen yet.
-                        ErrorKind::ConnectionRefused if !self.up => self.core.near_unreachable(id),
-                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::NotConnected => self.leave(id, Claim::Broke),
-                        _ => self.core.near_unreachable(id),
+                    // Unless it has not begun to listen yet, or the way to it is gone. Then it is tried again.
+                    if broke && (self.up || e.kind() != ErrorKind::ConnectionRefused) {
+                        self.leave(id, Claim::Broke);
                     }
                 }
             }
@@ -557,9 +661,16 @@ impl Gate {
         }
         if what & libc::EPOLLOUT != 0 {
             s.flush();
+            if s.out.len() < MOST_UNREAD / 2 {
+                self.go_on_far(id);
+            }
         }
-        if what & (libc::EPOLLIN | libc::EPOLLERR | libc::EPOLLHUP) != 0 {
-            self.read_near(id);
+        let over = libc::EPOLLERR | libc::EPOLLHUP;
+        match self.near.get(&id) {
+            // Both directions have ended. The kernel would go on saying so, whether asked or not.
+            Some(s) if s.ended && what & over == libc::EPOLLHUP => return self.poll.forget(fd),
+            _ if what & (libc::EPOLLIN | over) != 0 => _ = self.read_near(id),
+            _ => {}
         }
         self.watch_near(id);
     }
@@ -572,7 +683,9 @@ impl Gate {
         match sys::read(s.fd.as_raw_fd(), &mut self.buffer) {
             Ok(0) => {
                 s.reading = false;
-                self.leave(id, Claim::Ended);
+                if !std::mem::replace(&mut s.ended, true) {
+                    self.leave(id, Claim::Ended);
+                }
                 false
             }
             Ok(n) => {
@@ -581,7 +694,7 @@ impl Gate {
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => false,
             Err(e) => {
-                self.near.remove(&id);
+                self.drop_near(id);
                 self.closing.remove(&id);
                 if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::BrokenPipe) {
                     self.leave(id, Claim::Broke);
@@ -670,6 +783,18 @@ impl Gate {
         }
     }
 
+    fn go_on_far(&mut self, id: Id) {
+        if let Some(f) = self.far.get_mut(&id).filter(|f| f.paused) {
+            f.paused = false;
+            self.watch_far(id);
+        }
+    }
+
+    fn drop_near(&mut self, id: Id) -> Option<Sock> {
+        self.go_on_far(id);
+        self.near.remove(&id)
+    }
+
     /// Nobody reads what the machine still says here, so it does not have to wait for that.
     fn drop_far(&mut self, id: Id) -> Option<Sock> {
         self.go_on_near(id);
@@ -706,6 +831,9 @@ impl Gate {
     fn carry_out(&mut self) -> std::io::Result<()> {
         loop {
             self.write_down()?;
+            if self.core.state == State::Live && self.times.live < self.times.answered {
+                self.times.live = self.now();
+            }
             let actions = self.core.take_actions();
             if actions.is_empty() {
                 return Ok(());
@@ -722,9 +850,6 @@ impl Gate {
                     }
                     _ => self.do_one(a),
                 }
-            }
-            if self.core.state == State::Live && self.times.live < self.times.answered {
-                self.times.live = self.now();
             }
         }
     }
@@ -747,20 +872,21 @@ impl Gate {
     fn do_one(&mut self, action: Action) {
         match action {
             Action::ConnectNear(id) => {
-                let port = self.core.conns.get(&id).map_or(0, |c| c.port);
-                match sys::connect(Addr { ip: self.config.machine, port }, true) {
-                    Ok(fd) => {
-                        self.near.insert(id, Sock::new(fd, true));
-                        self.watch_near(id);
-                    }
-                    Err(_) => self.core.near_unreachable(id),
+                self.queue.push_back(id);
+                if let Some(port) = self.core.conns.get(&id).map(|c| c.port) {
+                    self.knock(port);
                 }
             }
             Action::SendNear(id, bytes) => {
                 if let Some(s) = self.near.get_mut(&id) {
                     s.out.extend(bytes);
                     s.flush();
+                    let full = s.out.len() > MOST_UNREAD;
                     self.watch_near(id);
+                    if let Some(f) = self.far.get_mut(&id).filter(|_| full) {
+                        f.paused = true;
+                        self.watch_far(id);
+                    }
                 }
             }
             Action::EndNear(id) => {
@@ -771,13 +897,15 @@ impl Gate {
             }
             Action::CloseNear(id) => _ = self.closing.insert(id),
             Action::ResetNear(id) => {
-                if let Some(s) = self.near.remove(&id) {
+                if let Some(s) = self.drop_near(id) {
                     sys::reset_on_close(s.fd.as_raw_fd());
                 }
+                self.queue.retain(|waits| *waits != id);
+                self.let_next_in(id);
             }
             Action::DropNear(id) => {
                 self.closing.remove(&id);
-                if let Some(s) = self.near.remove(&id) {
+                if let Some(s) = self.drop_near(id) {
                     sys::vanish(s.fd);
                 }
             }
@@ -832,7 +960,7 @@ impl Gate {
             .collect();
         for id in done {
             self.closing.remove(&id);
-            if let Some(s) = self.near.remove(&id) {
+            if let Some(s) = self.drop_near(id) {
                 sys::vanish(s.fd);
             }
             self.core.near_closed(id);
@@ -852,6 +980,8 @@ impl Gate {
         self.suspect = None;
         self.claims.clear();
         self.leaving.clear();
+        self.queue.clear();
+        self.knocks.clear();
         self.up = false;
         self.service_listeners.clear();
         self.core.lost();
@@ -1011,6 +1141,11 @@ impl Gate {
         free
     }
 
+    /// Nobody but the keeper that is at work decides over the machine. Without a name it is a person.
+    fn let_work(&mut self, keeper: Option<String>) -> Result<(), String> {
+        if keeper.is_none_or(|id| self.hold(id)) { Ok(()) } else { Err(format!("keeper {} is at work", self.keeper().unwrap_or_default())) }
+    }
+
     fn obey(&mut self, command: Command) -> Result<(), String> {
         match command {
             Command::Status | Command::Quit => Ok(()),
@@ -1028,6 +1163,9 @@ impl Gate {
             }
             Command::MarkEnd(_) => unreachable!("it is answered later"),
             Command::Forget(name) => {
+                if self.probing.as_ref().is_some_and(|p| p.point == name) {
+                    return Err(format!("a copy of {name} is being asked"));
+                }
                 self.core.forget(&name)?;
                 self.tidy().map_err(|e| format!("the log: {e}"))
             }
@@ -1040,9 +1178,7 @@ impl Gate {
                 Ok(())
             }
             Command::Lost(keeper) => {
-                if keeper.is_some_and(|id| !self.hold(id)) {
-                    return Err(format!("keeper {} is at work", self.keeper().unwrap_or_default()));
-                }
+                self.let_work(keeper)?;
                 self.lose();
                 Ok(())
             }
@@ -1051,7 +1187,10 @@ impl Gate {
                 self.lose();
                 self.write_anew().map_err(|e| format!("the log: {e}"))
             }
-            Command::Restored { point, paced } => self.begin_probe(point, paced),
+            Command::Restored { point, paced, keeper } => {
+                self.let_work(keeper)?;
+                self.begin_probe(point, paced)
+            }
         }
     }
 

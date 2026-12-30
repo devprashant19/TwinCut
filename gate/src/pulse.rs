@@ -29,6 +29,8 @@ const ODD_FOR: Duration = Duration::from_millis(100);
 /// many tries it is also sent an acknowledgement of nothing, which no kernel leaves unanswered.
 const DEAF: u32 = 4;
 const NOTHING: u32 = 0x7c1d_7c1d;
+/// No answer for this long is more than a busy machine needs, and may be the beginning of silence.
+const LATE: Duration = Duration::from_millis(200);
 
 type Number = (u32, Instant);
 
@@ -66,6 +68,11 @@ pub struct Pulse {
     wanted: bool,
     next: Instant,
     answered: Instant,
+    /// The machine, or the copy that took its place, has answered at all.
+    met: bool,
+    /// Asks from one port after the other. With a very short backlog, Linux answers a second attempt
+    /// that comes beside the first with numbers of another kind.
+    careful: bool,
 }
 
 impl Pulse {
@@ -83,6 +90,8 @@ impl Pulse {
             wanted: false,
             next: now,
             answered: now,
+            met: false,
+            careful: true,
         })
     }
 
@@ -105,6 +114,7 @@ impl Pulse {
         self.odd = 0;
         self.round = None;
         self.answered = Instant::now();
+        self.met = false;
     }
 
     /// Asks for a look that begins from now on, and says which one that will be.
@@ -113,9 +123,18 @@ impl Pulse {
         self.rounds + 1
     }
 
-    /// The machine has not answered for half a second, and was asked all the while.
+    /// The machine has not answered for half a second, and was asked all the while. One that never
+    /// answered may still be on its way up.
     pub fn is_silent(&self) -> bool {
-        self.round.as_ref().is_some_and(|r| r.tries >= 20) && self.answered.elapsed() > SILENT
+        self.met && self.unanswered(20, SILENT)
+    }
+
+    pub fn is_late(&self) -> bool {
+        self.met && self.unanswered(8, LATE)
+    }
+
+    fn unanswered(&self, tries: u32, time: Duration) -> bool {
+        self.round.as_ref().is_some_and(|r| r.tries >= tries) && self.answered.elapsed() > time
     }
 
     pub fn wait(&self) -> Duration {
@@ -139,12 +158,18 @@ impl Pulse {
             }
             _ => return,
         }
+        self.ask(us);
         let round = self.round.as_ref().expect("just set");
-        for (port, _) in PORTS.iter().zip(&round.heard).filter(|(_, heard)| heard.is_none()) {
-            let _ = self.prober.send(Addr { port: *port, ..us }, self.machine, round.number as u32, 0, SYN, 0);
-        }
         if round.tries >= DEAF {
             let _ = self.prober.send(Addr { port: PORTS[0], ..us }, self.machine, round.number as u32, NOTHING, ACK, 0);
+        }
+    }
+
+    fn ask(&self, us: Addr) {
+        let Some(round) = &self.round else { return };
+        let missing = PORTS.iter().zip(&round.heard).filter(|(_, heard)| heard.is_none());
+        for (port, _) in missing.take(if self.careful { 1 } else { 3 }) {
+            let _ = self.prober.send(Addr { port: *port, ..us }, self.machine, round.number as u32, 0, SYN, 0);
         }
     }
 
@@ -155,7 +180,7 @@ impl Pulse {
                 continue;
             };
             let now = Instant::now();
-            self.answered = now;
+            (self.answered, self.met) = (now, true);
             if said.reset && said.next_out == NOTHING {
                 continue;
             }
@@ -174,10 +199,12 @@ impl Pulse {
             r.heard[i].get_or_insert((said.next_out, now));
             if let [Some(a), Some(b), Some(c)] = r.heard {
                 let is = [difference(a, b), difference(a, c)];
+                self.careful &= self.known.is_some();
                 let same = alike(self.known.get_or_insert(is), &is);
                 if same {
                     self.odd = 0;
                 } else {
+                    self.careful = true;
                     self.odd_since = if self.odd == 0 { now } else { self.odd_since };
                     self.odd += 1;
                 }
@@ -187,6 +214,8 @@ impl Pulse {
                     continue;
                 }
                 return Some((number, if same { Verdict::Same } else { Verdict::Another }));
+            } else if self.careful {
+                self.ask(Addr { port: 0, ..said.to });
             }
         }
         None

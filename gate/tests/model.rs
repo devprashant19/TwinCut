@@ -122,6 +122,8 @@ struct World {
     /// On the wire to the machine: bytes it has not yet acknowledged.
     wire: BTreeMap<Id, VecDeque<u8>>,
     wire_end: BTreeMap<Id, bool>,
+    /// Clients that the machine has yet to let in.
+    door: VecDeque<Id>,
     clients: BTreeMap<Id, Client>,
     service_in: Vec<u8>,
     service_out: VecDeque<u8>,
@@ -149,6 +151,7 @@ impl World {
             machine: Some(Machine::default()),
             wire: BTreeMap::new(),
             wire_end: BTreeMap::new(),
+            door: VecDeque::new(),
             clients: BTreeMap::new(),
             service_in: Vec::new(),
             service_out: VecDeque::new(),
@@ -176,8 +179,8 @@ impl World {
             for a in actions {
                 match a {
                     Action::ConnectNear(id) => {
-                        self.machine.as_mut().expect("connect to a dead machine").sockets.insert(id, Socket::default());
-                        self.core.near_connected(id);
+                        assert!(self.machine.is_some(), "connect to a dead machine");
+                        self.door.push_back(id);
                     }
                     Action::SendNear(id, bytes) => self.wire.entry(id).or_default().extend(bytes),
                     Action::EndNear(id) => _ = self.wire_end.insert(id, true),
@@ -192,6 +195,7 @@ impl World {
                         }
                     }
                     Action::ResetNear(id) | Action::DropNear(id) => {
+                        self.door.retain(|waits| *waits != id);
                         self.wire.remove(&id);
                         self.wire_end.remove(&id);
                     }
@@ -275,6 +279,13 @@ impl World {
         self.now += self.rng.below(3);
         self.core.tick(self.now);
         self.act();
+        if self.rng.chance(20)
+            && let Some(id) = self.door.pop_front()
+        {
+            self.machine.as_mut().expect("nobody waits at the door of a dead machine").sockets.insert(id, Socket::default());
+            self.core.near_connected(id);
+            self.act();
+        }
         match self.rng.below(if self.calm { 86 } else { 100 }) {
             0..15 => {
                 // A client asks, or leaves.

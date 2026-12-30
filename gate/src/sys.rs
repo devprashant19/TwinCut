@@ -495,6 +495,11 @@ impl Poll {
         }
     }
 
+    pub fn forget(&self, fd: RawFd) {
+        // SAFETY: a plain call. It fails only if the descriptor is not there.
+        unsafe { libc::epoll_ctl(self.0.as_raw_fd(), libc::EPOLL_CTL_DEL, fd, std::ptr::null_mut()) };
+    }
+
     pub fn wait(&self, events: &mut [libc::epoll_event], ms: i32) -> usize {
         // SAFETY: the slice is live and its length is given.
         unsafe { libc::epoll_wait(self.0.as_raw_fd(), events.as_mut_ptr(), events.len() as i32, ms) }.max(0) as usize

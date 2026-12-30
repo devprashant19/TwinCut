@@ -22,7 +22,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --stall MS              how long a replay may stand still (10000)
   twincut-gate ctl [--control SOCKET] COMMAND
       status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
-      restored POINT [paced] | rewind HEX (to right before the last request that holds these bytes)
+      restored POINT [paced] [by KEEPER]
+      rewind HEX (to right before the last request that holds these bytes)
       hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
 ";
 

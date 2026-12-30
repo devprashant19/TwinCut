@@ -24,6 +24,8 @@ class Lab:
     def kill_gate_net(self):
         if os.path.exists(self.dir + "/ctl"): os.remove(self.dir + "/ctl")
         sh("ip netns del gate; ip link del c0", ok=True); time.sleep(.05); self.house()
+    def new_gate(self):
+        self.gate.kill(); self.gate.wait(); os.remove(self.dir + "/ctl"); self.gate = self.start_gate()
     def wire(self):
         sh("ip netns add box; ip -n gate link add g1 type veth peer name m0; ip -n gate link set m0 netns box; ip -n gate addr add 10.77.1.1/24 dev g1; ip -n gate link set g1 up; ip netns exec gate sh -c 'echo 0 >/proc/sys/net/ipv4/conf/g1/rp_filter'")
         sh("ip -n box addr add 10.77.1.2/24 dev m0; ip -n box link set m0 up; ip -n box link set lo up")
@@ -122,6 +124,11 @@ def twice(l):
     "dies again while it is being brought up to date"
     l.clients(); time.sleep(.5); p = l.point(); time.sleep(3); l.die(); l.back(p); l.ctl("restored", p); time.sleep(.12); at = l.ctl("status")["state"]; l.die(); s = l.recover(p); assert s["state"] == "live", s
     good(l.verdict(), l); return f"second death while {at}"
+def silenced(l):
+    "the copy goes away without a word while it is being brought up to date: that is noticed at once"
+    l.clients(); time.sleep(.5); p = l.point(); time.sleep(3); l.die(); l.back(p); l.ctl("restored", p); time.sleep(.3); assert l.ctl("status")["state"] == "replaying"
+    sh("ip -n gate link set g1 down"); t = time.time(); s = l.settle(); t = time.time() - t; assert s["state"] == "refused" and "does not answer" in s["why"] and t < 2, (t, s)
+    l.die(); s = l.recover(p); assert s["state"] == "live" and s["recovery"]["down_ms"] > 0, s; good(l.verdict(), l); return f"after {t:.1f} s"
 def payments(l):
     "calls to a service are made once"
     p, orders, n = l.point(), [], [0]; stop = time.time() + 5; bad = []
@@ -281,11 +288,54 @@ def keepers(l):
     "only one keeper at a time brings the machine back"
     assert l.ctl("hold", "a")["keeper"] == "a" and l.ctl("hold", "b")["keeper"] == "a"; r = l.ctl("lost", "b"); assert "keeper a is at work" in r["error"] and l.ctl("status")["state"] == "live", r
     l.ctl("release", "b"); assert l.ctl("status")["keeper"] == "a"; time.sleep(3.1); assert l.ctl("status")["keeper"] is None and l.ctl("hold", "b")["keeper"] == "b"
-    l.ctl("release", "b"); assert l.ctl("lost", "a")["state"] == "lost"; return "a, then b"
+    assert "keeper b is at work" in l.ctl("restored", "p", "by", "a")["error"]; l.ctl("release", "b"); assert l.ctl("lost", "a")["state"] == "lost"; return "a, then b"
 
-TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
+def rss(l): return int(next(x for x in open(f"/proc/{l.gate.pid}/status") if x.startswith("VmRSS")).split()[1]) >> 10
+def cpu(l): f = open(f"/proc/{l.gate.pid}/stat").read().split(); return (int(f[13]) + int(f[14])) / 100
+def one_by_one(l):
+    "a server that takes one connection at a time, with more clients than it lets wait at its door, twice"
+    l.machine.kill(); l.machine.wait(); l.machine = l.start("--one-by-one"); l.new_gate(); seen = []
+    def one(i): time.sleep(i * .001); seen.append(int(ask("INCR", "a")[1:]))
+    for n in (40, 150):
+        seen.clear(); t = time.time(); ts = [threading.Thread(target=one, args=(i,)) for i in range(n)]; [x.start() for x in ts]; [x.join() for x in ts]; t = time.time() - t
+        assert len(seen) == n and len(set(seen)) == n, (n, sorted(seen)); assert t < 6, (n, t)
+    return f"150 clients in {t:.1f} s"
+def goodbyes(l):
+    "the process dies, its kernel says goodbye and the clients leave: the gate waits without a sweat"
+    cs = [talk("INCR", "a") for _ in range(20)]; [hear(c) for c in cs]; p = l.point(); l.machine.kill(); l.machine.wait(); time.sleep(.7); assert l.ctl("status")["state"] == "suspect"
+    [c.close() for c in cs]; time.sleep(.2); a = rss(l), cpu(l); time.sleep(3); b = rss(l), cpu(l); assert b[0] - a[0] < 5 and b[1] - a[1] < .5, (a, b); l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":21\r\n"; return f"{b[1] - a[1]:.2f} s of work in 3 s"
+def set_big(n, s=None):
+    got = []
+    def send():
+        u = s or socket.create_connection(("10.77.0.2", 6379)); u.settimeout(60); u.sendall(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$%d\r\n" % n + b"x" * n + b"\r\n"); got.append(hear(u))
+    t = threading.Thread(target=send, daemon=True); t.start(); return lambda: (t.join(30), got)[1]
+def dead_upload(l):
+    "clients send more than the log holds to a machine that is dead, before anyone has said so: its point stays"
+    s = talk("INCR", "a"); hear(s); p = l.point(); l.die(); a, b = set_big(20_000_000, s), set_big(20_000_000); time.sleep(1.5); r = l.ctl("status"); assert [q["name"] for q in r["points"]] == [p], r; m = rss(l)
+    r = l.recover(p); assert r["state"] == "live", r; got = a() + b(); assert got == [b"+OK\r\n"] * 2, (got, l.ctl("status")); assert m < 30, m; return f"{m} MB in memory"
+def slow_reader(l):
+    "a client sends faster than the machine reads: the rest stays with the client"
+    s = talk("INCR", "a"); hear(s); talk("SLEEP", 2000, s=s); time.sleep(.1); a = set_big(40_000_000); time.sleep(1.5); m = rss(l); got = a(); assert got == [b"+OK\r\n"] and m < 30, (got, m, l.ctl("status")); return f"{m} MB in memory"
+def shortest_door(l):
+    "a healthy server that lets only one wait is not taken for another one"
+    l.machine.kill(); l.machine.wait(); l.machine = l.start("--backlog", "1"); l.new_gate(); seen = set(); end = time.time() + 3
+    while time.time() < end: seen.add(l.ctl("status")["state"]); time.sleep(.01)
+    assert seen == {"live"}, seen; assert ask("INCR", "a") == b":1\r\n"; return "live for 3 s"
+def at_the_door(l):
+    "a point of a machine that keeps clients waiting at its door brings it back"
+    s = talk("INCR", "a"); hear(s); time.sleep(.2); talk("SLEEP", 1500, s=s); time.sleep(.05); cs = [talk("INCR", "b") for _ in range(130)]; time.sleep(.3)
+    p = l.point(); [hear(c) for c in (s, *cs)]; l.die(); r = l.recover(p); assert r["state"] == "live", r; assert hear(talk("INCR", "b", s=cs[-1])) == b":131\r\n"; return "130 clients"
+def asked_and_forgotten(l):
+    "the point of a copy that is being asked cannot be forgotten"
+    s = talk("INCR", "a"); hear(s); p = l.point(); l.die(); l.ctl("lost"); l.ctl("restored", p); assert "being asked" in l.ctl("forget", p)["error"]; assert "error" not in l.ctl("lost"); l.wire(); l.machine = l.start("--from", p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; return "2"
+def late_network(l):
+    "a copy whose network takes a second longer is waited for, also when no connection is open"
+    p = l.point(); assert ask("INCR", "a") == b":1\r\n"; l.die(); l.back(p); sh("ip -n box link set m0 down"); l.ctl("restored", p); time.sleep(1.2); assert (r := l.ctl("status"))["state"] == "replaying", r; sh("ip -n box link set m0 up"); r = l.settle(); assert r["state"] == "live", r; assert ask("INCR", "a") == b":2\r\n"; return "after 1.2 s"
+
+TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
-             long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[])
+             long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

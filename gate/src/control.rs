@@ -19,6 +19,7 @@ pub enum Command {
     Restored {
         point: String,
         paced: bool,
+        keeper: Option<String>,
     },
     Quit,
 }
@@ -35,8 +36,15 @@ pub fn parse(line: &str) -> Result<Command, String> {
         ["lost"] => Command::Lost(None),
         ["lost", keeper] => Command::Lost(Some(keeper.into())),
         ["rewind", hex] => Command::Rewind(bytes(hex).ok_or(format!("{hex} is not hexadecimal"))?),
-        ["restored", p] => Command::Restored { point: p.into(), paced: false },
-        ["restored", p, "paced"] => Command::Restored { point: p.into(), paced: true },
+        ["restored", p, ref rest @ ..] => {
+            let (paced, rest) = rest.split_first().filter(|(w, _)| **w == "paced").map_or((false, rest), |(_, rest)| (true, rest));
+            let keeper = match rest {
+                [] => None,
+                ["by", keeper] => Some((*keeper).into()),
+                _ => return Err(format!("not a command: {}", line.trim())),
+            };
+            Command::Restored { point: p.into(), paced, keeper }
+        }
         ["quit"] => Command::Quit,
         _ => return Err(format!("not a command: {}", line.trim())),
     })
