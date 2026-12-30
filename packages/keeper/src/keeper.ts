@@ -319,13 +319,38 @@ export class Keeper {
 
   private recover(why: string): Promise<boolean> {
     if (this.recovering) return this.recovering;
-    // The gate has to hear from this keeper all the while, or another one would begin as well.
-    const beat = setInterval(() => void this.gate.command("hold", this.id).catch(() => undefined), 1000);
-    this.recovering = this.bringBack(why).finally(() => {
-      clearInterval(beat);
+    this.recovering = this.atWork(() => this.bringBack(why)).finally(() => {
       this.recovering = undefined;
     });
     return this.recovering;
+  }
+
+  /** The gate has to hear from this keeper all the while, or another one would begin as well. */
+  private async atWork<T>(work: () => Promise<T>): Promise<T> {
+    const beat = setInterval(() => void this.gate.command("hold", this.id).catch(() => undefined), 1000);
+    try {
+      return await work();
+    } finally {
+      clearInterval(beat);
+    }
+  }
+
+  /** Puts the machine as it was at `point` in its place, and takes the gate away with all it knew. */
+  async replace(point: OciPoint): Promise<void> {
+    await this.stillAtWork();
+    await this.atWork(async () => {
+      const disks = await this.copies(point);
+      await this.stillAtWork();
+      await this.clear();
+      await this.stillAtWork();
+      await this.start(disks);
+      await this.stillAtWork();
+      await removeMachine(this.client, this.gate.machine.id, "all");
+      for (const p of await this.points()) await this.client.point.remove(p);
+    }).catch(async (error: unknown) => {
+      await this.release();
+      throw error;
+    });
   }
 
   /** Before each step that would undo what another keeper did. */
@@ -359,8 +384,12 @@ export class Keeper {
         await this.stillAtWork();
         await this.start(image);
         clock.lap("started");
-        await this.gate.command("restored", name, ...(paced ? ["paced"] : []));
-        const status = await this.gate.settled();
+        await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "by", this.id);
+        // The gate may wait long for a copy to answer, since it cannot know that there is none.
+        const status = await this.gate.settled(async () => {
+          const phase = (await this.current())?.phase;
+          if (phase === undefined || phase === "stopped") throw new Error("the copy was lost before it caught up");
+        });
         clock.lap("caught_up");
         if (status.state === "live" || status.state === "suspect") {
           const age = lostAt - takenAt(name);
@@ -460,12 +489,7 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
     .sort((a, b) => takenAt(b.name ?? "") - takenAt(a.name ?? ""));
   if (!point) throw new Error(`${name} has no point`);
   const keeper = await Keeper.resume(client, name, options);
-  const { keeper: other } = await keeper["hold"]();
-  if (other !== keeper["id"]) throw new Error(`keeper ${other} is at work: stop it first`);
-  await keeper["clear"]();
-  await keeper["start"](await keeper["copies"](point));
-  await removeMachine(client, old.machine.id, "all");
-  for (const p of await client.point.list({ labels: { [FOR]: name } })) await client.point.remove(p);
+  await keeper.replace(point);
   return Keeper.protect(client, kept.name, gate, options);
 }
 

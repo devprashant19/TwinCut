@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, type Client, type NetworkId } from "virtax";
 import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
 import { FOR, GATE_FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
@@ -12,19 +12,31 @@ class FakeGate {
   refuses = new Set<string>();
   /** A request that this gate takes out at the next loss. */
   cut: string | null = null;
-  keeper: string | null = null;
+  /** How long it takes a copy to answer, in milliseconds. */
+  slow = 0;
+  private holder: string | null = null;
+  private since = 0;
+  /** How long a keeper is taken to be at work after it last said so. */
+  lease = Infinity;
+  get keeper(): string | null {
+    return Date.now() - this.since < this.lease ? this.holder : null;
+  }
+  set keeper(id: string | null) {
+    this.holder = id;
+    this.since = Date.now();
+  }
   bytes = 0;
   constructor(private readonly addressTaken: () => Promise<boolean>) {}
 
   async exec({ command }: FakeExec): Promise<FakeRan> {
     const words = command.slice(2);
     if (words[0] === "watch") return { output: `${this.status()}\n` };
-    if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" "));
+    if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" ").replace(/ by \w{8}$/, ""));
     const error = await this.obey(words);
     return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
   }
 
-  private async obey([what, point = "", paced]: string[]): Promise<string | undefined> {
+  private async obey([what, point = "", ...more]: string[]): Promise<string | undefined> {
     switch (what) {
       case "mark-begin":
         return this.state === "live" ? undefined : "the machine is not live";
@@ -35,7 +47,7 @@ class FakeGate {
         this.points = this.points.filter((p) => p !== point);
         return undefined;
       case "hold":
-        this.keeper ??= point;
+        if ((this.keeper ?? point) === point) this.keeper = point;
         return undefined;
       case "release":
         if (this.keeper === point) this.keeper = null;
@@ -48,9 +60,15 @@ class FakeGate {
         this.state = "lost";
         return undefined;
       case "restored":
+        if (more.at(-2) !== "by" || (this.keeper ??= more.at(-1)!) !== more.at(-1)) return `keeper ${this.keeper} is at work`;
         if (this.state !== "lost") return "the machine was not reported lost";
         if (!(await this.addressTaken())) return "nothing runs at the address";
-        this.state = this.refuses.has(paced ? `${point} paced` : point) ? "refused" : "live";
+        this.state = this.refuses.has(more[0] === "paced" ? `${point} paced` : point) ? "refused" : "live";
+        if (this.slow > 0) {
+          const after = this.state;
+          this.state = "probing";
+          setTimeout(() => this.state === "probing" && (this.state = after), this.slow);
+        }
         return undefined;
       default:
         return undefined;
@@ -155,6 +173,19 @@ describe("keeper", () => {
     else await during(keeper, async () => expect(await keeper.rewind("FLUSHALL")).toBe(true));
     expect(gate.heard.filter((h) => h.startsWith("re"))).toEqual([`rewind ${Buffer.from("FLUSHALL").toString("hex")}`, `restored ${gate.points[0]}`]);
     expect((await kept())?.id).not.toBe(before?.id);
+  });
+
+  it("does not wait for a copy that is lost before it caught up", async () => {
+    const keeper = await protect();
+    gate.slow = 60_000;
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => gate.state === "probing");
+      gate.slow = 0;
+      await client.machine.stop((await kept())!, { force: true, wait: true });
+      await until(() => named("recovered").length === 1);
+    });
+    expect(named("refused")).toMatchObject([{ why: "the copy was lost before it caught up" }]);
   });
 
   it("lets one keeper work at a time, and another one take over", async () => {
@@ -284,6 +315,27 @@ describe("keeper", () => {
     expect((await kept())!.id).not.toBe(before);
     expect(named("protected")).toHaveLength(2);
   });
+
+  it("starts over undisturbed when a keeper is started meanwhile", async () => {
+    await protect();
+    gate.state = "refused";
+    gate.lease = 1500;
+    const copy = client.disk.copy.bind(client.disk);
+    const slow = vi.spyOn(client.disk, "copy").mockImplementationOnce(async (...args) => {
+      await new Promise((r) => setTimeout(r, 3000));
+      return copy(...args);
+    });
+    const over = startOver(client, "redis", program, options);
+    await until(() => slow.mock.calls.length > 0);
+    const other = await resume();
+    const running = other.run().catch(() => "its gate is gone");
+    await over;
+    other.stop();
+    await running;
+    expect(named("lost")).toHaveLength(0);
+    expect(named("protected")).toHaveLength(2);
+    expect((await client.machine.list()).map((m) => [m.name, m.phase]).sort()).toEqual([["redis", "running"], ["redis-gate", "running"]]);
+  }, 45_000);
 
   it("takes everything of its own away again", async () => {
     await protect();

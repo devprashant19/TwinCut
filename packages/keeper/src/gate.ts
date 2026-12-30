@@ -177,11 +177,12 @@ export class Gate {
     return this.command("status");
   }
 
-  /** Waits until a replay is over, one way or the other. */
-  async settled(): Promise<GateStatus> {
+  /** Waits until a replay is over, one way or the other. `look` throws when there is nothing left to wait for. */
+  async settled(look: () => Promise<void>): Promise<GateStatus> {
     for (;;) {
       const status = await this.status();
       if (status.state !== "probing" && status.state !== "replaying") return status;
+      await look();
       await new Promise((r) => setTimeout(r, 20));
     }
   }
