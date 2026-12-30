@@ -137,6 +137,8 @@ pub struct Gate {
     /// What leaves once this much of the log is on the disk.
     held: VecDeque<(u64, Action)>,
     failed: Option<String>,
+    /// The request that was taken out of the log at the last loss, in words.
+    cut: Option<String>,
     pulse: Pulse,
     claims: Vec<(u64, Id, Claim)>,
     /// Ends and breaks that wait for quiet, and when the first and the last of them came.
@@ -203,6 +205,7 @@ impl Gate {
             closing: HashSet::new(),
             held: VecDeque::new(),
             failed: None,
+            cut: None,
             pulse,
             claims: Vec::new(),
             leaving: Vec::new(),
@@ -727,6 +730,10 @@ impl Gate {
         self.up = false;
         self.service_listeners.clear();
         self.core.lost();
+        self.cut = self.core.cut.as_ref().map(|(id, begins)| {
+            let from = self.far.get(id).and_then(|s| sys::name(s.fd.as_raw_fd(), true).ok()).map_or("a client".into(), |a| a.to_string());
+            format!("the machine died twice at the request from {from} that begins \"{}\"", begins.escape_ascii())
+        });
         self.closing.clear();
         self.times = Times { lost: self.now(), ..Times::default() };
     }
@@ -910,10 +917,11 @@ impl Gate {
             .iter()
             .map(|p| format!("{{\"name\":{},\"low\":{},\"ready\":{}}}", control::quote(&p.name), p.low, p.end.is_some()))
             .collect();
+        let cut = self.cut.as_ref().map_or("null".into(), |w| control::quote(w));
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{}}},\"points\":[{}],\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{}}},\"points\":[{}],\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.first(),
             c.cursor(),

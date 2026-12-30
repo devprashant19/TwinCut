@@ -15,20 +15,66 @@ use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
-    First { lsn: Lsn, next_id: Id },
-    Conn { id: Id, side: Side, port: u16, opened: Lsn, bases: (u64, u64), ends: [Option<Lsn>; 4] },
-    Open { id: Id, side: Side, port: u16, at: u64 },
-    In { id: Id, at: u64, bytes: Vec<u8> },
-    Out { id: Id, at: u64, bytes: Vec<u8> },
-    InEnd { id: Id, at: u64 },
-    OutEnd { id: Id, at: u64 },
-    Reset { id: Id, at: u64 },
-    Closed { id: Id },
-    Void { id: Id },
+    First {
+        lsn: Lsn,
+        next_id: Id,
+    },
+    Conn {
+        id: Id,
+        side: Side,
+        port: u16,
+        opened: Lsn,
+        bases: (u64, u64),
+        ends: [Option<Lsn>; 4],
+    },
+    Open {
+        id: Id,
+        side: Side,
+        port: u16,
+        at: u64,
+    },
+    In {
+        id: Id,
+        at: u64,
+        bytes: Vec<u8>,
+    },
+    Out {
+        id: Id,
+        at: u64,
+        bytes: Vec<u8>,
+    },
+    InEnd {
+        id: Id,
+        at: u64,
+    },
+    OutEnd {
+        id: Id,
+        at: u64,
+    },
+    Reset {
+        id: Id,
+        at: u64,
+    },
+    Closed {
+        id: Id,
+    },
+    Void {
+        id: Id,
+    },
     Gap,
     Point(Point),
-    Forget { name: String },
-    Ends { id: Id, ends: Ends },
+    Forget {
+        name: String,
+    },
+    Ends {
+        id: Id,
+        ends: Ends,
+    },
+    /// What this connection asked from here on never happened.
+    Cut {
+        id: Id,
+        lsn: Lsn,
+    },
 }
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -122,6 +168,7 @@ impl Entry {
                 o.n(u64::from(e.first_out)).n(u64::from(e.first_in)).n(u64::from(e.mss));
                 o.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
             }
+            Entry::Cut { id, lsn } => o.n(14).n(*id).n(*lsn),
         };
         o.0
     }
@@ -162,6 +209,7 @@ impl Entry {
                     options: i.n()? as u8,
                 },
             },
+            14 => Entry::Cut { id: i.n()?, lsn: i.n()? },
             _ => return None,
         };
         i.0.is_empty().then_some(e)
@@ -364,6 +412,7 @@ mod tests {
             Entry::Point(Point { name: "p".into(), low: 5, begin: 6, end: None }),
             Entry::Forget { name: "p".into() },
             Entry::Gap,
+            Entry::Cut { id: 2, lsn: 13 },
         ]
     }
 

@@ -40,6 +40,11 @@ impl Tape {
         held.zip(bytes).position(|(a, b)| a != b).map(|i| at + i as u64)
     }
 
+    /// Forgets everything from `offset` on.
+    pub fn cut(&mut self, offset: u64) {
+        self.data.truncate(offset.saturating_sub(self.base) as usize);
+    }
+
     /// Forgets everything before `offset`.
     pub fn trim(&mut self, offset: u64) {
         let n = offset.clamp(self.base, self.end()) - self.base;

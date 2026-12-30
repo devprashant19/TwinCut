@@ -79,6 +79,7 @@ def handle(c, w):
         if service is None or service.ended:
             s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         payers.append(c); service.outb += f"charge {k}\n".encode(); return b""
+    if op == "BOOM": os._exit(1)
     if op == "QUIT": c.outb += b"+OK\r\n"; return None
     return b"-ERR\r\n"
 def save(*_):
@@ -117,4 +118,4 @@ while True:
             if c.ended and not c.outb and c not in payers:
                 c.s.close(); conns.remove(c)
         except BlockingIOError: pass
-        except OSError: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); payers[:] = [p for p in payers if p is not c]
+        except OSError as e: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); payers[:] = [p for p in payers if p is not c]

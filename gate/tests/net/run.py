@@ -174,6 +174,17 @@ def short(l):
     ts = [threading.Thread(target=one) for _ in range(6)]; [t.start() for t in ts]; time.sleep(.8); p = l.point(.1); time.sleep(.7); l.die(); s = l.recover(p); assert s["state"] == "live", s
     time.sleep(.3); p = l.point(.05); l.die(); s = l.recover(p); assert s["state"] == "live", s; [t.join() for t in ts]
     assert sorted(seen) == list(range(1, len(seen) + 1)), "a number is missing or doubled"; return f"{len(seen)} connections"
+def deadly(l):
+    "a request that kills the machine kills its copy too, and is then taken out: only its own connection breaks"
+    l.clients(seconds=5); time.sleep(.6); p = l.point(); time.sleep(.5); s = talk("INCR", "own"); hear(s); talk("BOOM", s=s); cuts = []
+    for _ in range(2):
+        end = time.time() + 10
+        while l.ctl("status")["state"] != "suspect": assert time.time() < end, l.ctl("status"); time.sleep(.02)
+        l.die(); cuts.append(l.ctl("lost")["cut"]); l.back(p, tell=False); l.ctl("restored", p)
+    assert cuts[0] is None and "BOOM" in cuts[1], cuts; r = l.settle(); assert r["state"] == "live", r
+    try: assert False, s.recv(10)
+    except ConnectionResetError: pass
+    v = good(l.verdict(), l); assert hear(talk("INCR", "own")) == b":2\r\n"; return f"{v['acknowledged_writes']} writes; {cuts[1]}"
 def gate_dies(l):
     "gate and machine die together; the log on disk rebuilds every answer"
     l.clients(seconds=3); time.sleep(.6); p = l.point(); time.sleep(1); l.die(); l.kill_gate(); l.load.wait()
@@ -189,7 +200,7 @@ def tampered(l):
         n = struct.unpack("<I", bad[at:at + 4])[0]; body = bad[at + 12:at + 12 + n]; out += struct.pack("<III", n, n ^ 0xffffffff, zlib.crc32(body)) + body; at += 12 + n
     open(f, "wb").write(out); l.kill_gate_net(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "refused", r; return r["why"]
 
-TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
+TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

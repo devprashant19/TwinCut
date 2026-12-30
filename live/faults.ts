@@ -17,10 +17,17 @@ interface Fault {
   /** Whether the clients' own connections are to survive it. */
   readonly held: boolean;
   readonly sync?: boolean;
-  readonly strike: (cloud: Cloud, name: string, kept: Watched) => Promise<Watched>;
+  readonly strike: (cloud: Cloud, name: string, kept: Watched, people: OciMachine) => Promise<Watched>;
 }
 
-/** The kernel of the machine goes, and with it all that was not on the disk. */
+/** Redis crashes at this when it is told to allow it. It says what its connection said last. */
+const CRASH = `python3 -c '
+import socket, sys
+s = socket.create_connection((sys.argv[1], 6379)); s.sendall(b"DEBUG SEGFAULT\\r\\n")
+try: print("told", s.recv(100))
+except OSError as e: print(type(e).__name__)
+'`;
+
 const lateCopies = async (cloud: Cloud, name: string, since: number) => {
   for (const end = Date.now() + 20_000; Date.now() < end; await sleep(2)) {
     const [machine] = await cloud.client.machine.list({ name });
@@ -43,6 +50,18 @@ const FAULTS: readonly Fault[] = [
       await cloud.client.machine.stop(copy, { force: true }).catch(() => undefined);
       await kept.next("refused", at).catch(() => undefined);
       await kept.next("recovered", at);
+      return kept;
+    },
+  },
+  {
+    name: "a request crashes the software, and its copy too",
+    held: true,
+    strike: async (cloud, _, kept, people) => {
+      const at = Date.now();
+      const { out } = await cloud.sh(people, `${CRASH} ${kept.address}`);
+      const cut = await kept.next("cut", at);
+      await kept.next("recovered", cut.at);
+      if (out.trim() !== "ConnectionResetError") throw new Error(`its own client was told ${out}`);
       return kept;
     },
   },
@@ -109,14 +128,14 @@ for (const [i, fault] of FAULTS.entries()) {
   const cloud = await Cloud.open(name);
   try {
     console.log(`=== ${fault.name}`);
-    await cloud.machine(name, REDIS, ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"]);
+    await cloud.machine(name, REDIS, ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no", "--enable-debug-command", "yes"]);
     const people = await cloud.machine(`${name}-clients`, "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 512 * MIB });
     await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
     let kept = await Watched.keep(cloud, name, { ports: [6379], ...(fault.sync ? { sync: true } : {}) }, POINTS);
     const again = fault.held ? "" : "--again";
     const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 25 --rate 100 --grace 90 ${again} --out /history.jsonl`);
     await sleep(5000 + Math.random() * 2000);
-    kept = await fault.strike(cloud, name, kept);
+    kept = await fault.strike(cloud, name, kept, people);
     const { out } = await load;
     const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
     console.log(out, checked.out, checked.err);

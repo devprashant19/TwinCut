@@ -25,6 +25,7 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "point"; readonly point: string; readonly answered: number; readonly ready: number }
   | { readonly what: "no-point"; readonly why: string }
   | { readonly what: "lost"; readonly why: string }
+  | { readonly what: "cut"; readonly why: string }
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
   | { readonly what: "recovered"; readonly recovery: Recovery }
   | { readonly what: "given-up"; readonly why: string }
@@ -261,7 +262,8 @@ export class Keeper {
     const lostAt = Date.now();
     const clock = stopwatch();
     // The gate lets go of the old machine before anything else can answer at its address.
-    const { points } = await this.gate.command("lost");
+    const { points, cut } = await this.gate.command("lost");
+    if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
     const stored = new Map((await this.points()).map((p) => [p.name, p]));
     const usable = points.flatMap(({ name, ready }) => (ready && stored.get(name) ? [stored.get(name)!] : [])).reverse();

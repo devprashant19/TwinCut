@@ -10,6 +10,8 @@ class FakeGate {
   heard: string[] = [];
   /** Points, or point and pace, that this gate refuses. */
   refuses = new Set<string>();
+  /** A request that this gate takes out at the next loss. */
+  cut: string | null = null;
   constructor(private readonly addressTaken: () => Promise<boolean>) {}
 
   async exec({ command }: FakeExec): Promise<FakeRan> {
@@ -48,6 +50,7 @@ class FakeGate {
       state: this.state,
       why: this.state === "refused" ? "output byte 7 differs" : null,
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
+      cut: this.cut,
       recovery: {},
     });
   }
@@ -118,6 +121,17 @@ describe("keeper", () => {
     expect(after?.labels).toEqual({ team: "a", [FOR]: "redis" });
     expect(after?.devices.find((d) => d.kind === "net")).toMatchObject({ ip: before?.devices.find((d) => d.kind === "net")?.ip });
     expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual(["lost", `restored ${gate.points[0]}`]);
+  });
+
+  it("says which request was taken out, before it brings the machine back", async () => {
+    const keeper = await protect();
+    gate.cut = "the machine died twice at the request from 10.0.0.9:4000";
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+    });
+    expect(events.map((e) => e.what)).toEqual(expect.arrayContaining(["lost", "cut", "recovered"]));
+    expect(named("cut")).toMatchObject([{ why: gate.cut }]);
   });
 
   it("leaves a machine alone that someone paused", async () => {

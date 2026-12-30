@@ -119,6 +119,8 @@ function inWords(e: KeeperEvent): string {
       return `${at} no point this time: ${e.why}`;
     case "lost":
       return `${at} LOST: ${e.why}`;
+    case "cut":
+      return `${at} TAKEN OUT: ${e.why}`;
     case "refused":
       return `${at} REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
     case "recovered": {

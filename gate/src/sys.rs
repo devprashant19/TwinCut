@@ -196,7 +196,7 @@ pub struct Ends {
     pub options: u8,
 }
 
-fn name(fd: RawFd, peer: bool) -> Result<Addr> {
+pub fn name(fd: RawFd, peer: bool) -> Result<Addr> {
     // SAFETY: the kernel fills `a` up to `len`.
     unsafe {
         let mut a: libc::sockaddr_in = zeroed();

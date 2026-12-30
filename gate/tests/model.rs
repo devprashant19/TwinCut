@@ -48,6 +48,8 @@ struct Machine {
     payers: VecDeque<Id>,
     /// Makes this copy answer differently from now on.
     odd: bool,
+    /// It handled a request that kills it.
+    dead: bool,
 }
 
 impl Machine {
@@ -76,6 +78,8 @@ impl Machine {
             self.payers.push_back(id);
             self.to_service.extend(format!("charge {order}\n").bytes());
             self.wants_service = self.service.is_none();
+        } else if line.starts_with("boom") {
+            self.dead = true;
         } else if line == "quit" {
             s.unsent.extend(b"bye\n");
             s.ended = true;
@@ -105,6 +109,9 @@ struct Client {
     leaves: bool,
     left: bool,
     said_bye: bool,
+    /// Its connection broke while it waited for an answer, because the machine died of the question, or
+    /// was killed twice before it answered.
+    reset: bool,
 }
 
 struct World {
@@ -123,8 +130,10 @@ struct World {
     copies: BTreeMap<String, Machine>,
     now: u64,
     deaths: u64,
+    cuts: u64,
     /// Clients ask before they were answered, and requests arrive in pieces.
     hasty: bool,
+    calm: bool,
 }
 
 impl World {
@@ -144,7 +153,9 @@ impl World {
             copies: BTreeMap::new(),
             now: 0,
             deaths: 0,
+            cuts: 0,
             hasty: turns == Turns::Free,
+            calm: false,
         }
     }
 
@@ -217,10 +228,17 @@ impl World {
                     }
                     Action::EndFar(id) => {
                         if let Some(c) = self.clients.get_mut(&id) {
-                            assert!(c.left || c.said_bye || c.inbox.ends_with(b"bye\n"), "client {id} was cut off");
+                            assert!(c.left || c.said_bye || String::from_utf8_lossy(&c.inbox).contains("bye\n"), "client {id} was cut off");
                         }
                     }
-                    Action::ResetFar(id) => panic!("client {id} was reset"),
+                    Action::ResetFar(id) => {
+                        let c = self.clients.get_mut(&id).unwrap();
+                        assert!(!c.asked.is_empty(), "client {id} was reset, and waited for nothing");
+                        c.reset = true;
+                        c.asked.clear();
+                        c.to_ask.clear();
+                        self.cuts += 1;
+                    }
                 }
             }
         }
@@ -245,11 +263,11 @@ impl World {
         (!ids.is_empty()).then(|| ids[self.rng.below(ids.len() as u64) as usize])
     }
 
-    fn step(&mut self, calm: bool) {
+    fn step(&mut self) {
         self.now += self.rng.below(3);
         self.core.tick(self.now);
         self.act();
-        match self.rng.below(if calm { 80 } else { 100 }) {
+        match self.rng.below(if self.calm { 86 } else { 100 }) {
             0..15 => {
                 // A client asks, or leaves.
                 let ids = self
@@ -269,7 +287,7 @@ impl World {
                 let ids = self
                     .clients
                     .iter()
-                    .filter(|(_, c)| c.leaves && !c.left && c.to_ask.is_empty() && c.asked.is_empty())
+                    .filter(|(_, c)| c.leaves && !c.left && !c.reset && c.to_ask.is_empty() && c.asked.is_empty())
                     .map(|(id, _)| *id);
                 let ids = ids.collect();
                 if let Some(id) = self.pick(ids) {
@@ -302,6 +320,9 @@ impl World {
                     let ids = self.machine.iter().flat_map(|m| m.sockets.iter().filter(|(_, s)| busy(s)).map(|(id, _)| *id)).collect();
                     if let (Some(id), Some(m)) = (self.pick(ids), self.machine.as_mut()) {
                         m.step(id);
+                    }
+                    if self.machine.as_ref().is_some_and(|m| m.dead) {
+                        self.die();
                     }
                 }
                 if self.machine.as_ref().is_some_and(|m| m.wants_service) && matches!(self.core.state, State::Live | State::Replaying) {
@@ -367,7 +388,7 @@ impl World {
                         if self.core.mark_begin(&name, |id| on_wire[&id]).is_ok() {
                             self.points.push((name, None));
                         }
-                        if self.copies.len() > 3 {
+                        if self.copies.len() > 3 && !self.doomed() {
                             let old = self.copies.keys().next().unwrap().clone();
                             self.copies.remove(&old);
                             self.core.forget(&old).unwrap();
@@ -381,19 +402,25 @@ impl World {
                 self.connect(3, !quits, quits);
             }
             90..92 if self.machine.is_some() && !self.copies.is_empty() => {
-                // It dies, with everything on the wire.
-                self.machine = None;
-                self.wire.clear();
-                self.wire_end.clear();
-                self.points.clear();
-                self.core.lost();
-                self.deaths += 1;
+                self.die();
             }
             92..100 if self.machine.is_none() => self.recover(false),
             _ => {}
         }
         self.act();
         self.collect();
+    }
+
+    /// With everything on the wire.
+    fn die(&mut self) {
+        self.machine = None;
+        self.wire.clear();
+        self.wire_end.clear();
+        self.points.clear();
+        self.core.lost();
+        // A cut takes the points along that may hold the request.
+        self.copies.retain(|name, _| self.core.points.iter().any(|p| p.name == *name));
+        self.deaths += 1;
     }
 
     fn connect(&mut self, asks: u64, leaves: bool, quits: bool) {
@@ -403,15 +430,24 @@ impl World {
             let kind = if self.rng.chance(25) { "pay" } else { "add" };
             c.to_ask.push_back(format!("{kind} c{id}n{i}"));
         }
-        if quits {
+        if !self.hasty && !self.copies.is_empty() && self.rng.chance(10) {
+            c.to_ask.push_back(format!("boom c{id}"));
+        } else if quits {
             c.to_ask.push_back("quit".into());
         }
         self.clients.insert(id, c);
     }
 
+    /// A request that kills the machine is on its way.
+    fn doomed(&self) -> bool {
+        self.clients.values().any(|c| c.asked.front().is_some_and(|a| a.starts_with("boom")))
+    }
+
     fn recover(&mut self, odd: bool) {
-        let names: Vec<String> = self.copies.keys().cloned().collect();
-        let name = names[self.rng.below(names.len() as u64) as usize].clone();
+        // From any point while the world is wild, and from the newest one once it is calm, as a keeper does.
+        let names: Vec<String> = self.core.points.iter().map(|p| p.name.clone()).filter(|name| self.copies.contains_key(name)).collect();
+        let i = if self.calm { names.len() - 1 } else { self.rng.below(names.len() as u64) as usize };
+        let name = names[i].clone();
         let mut copy = self.copies[&name].clone();
         copy.odd = odd;
         let answers = self
@@ -460,11 +496,12 @@ impl World {
     }
 
     fn finish(&mut self) {
+        self.calm = true;
         for _ in 0..200_000 {
             if self.machine.is_none() {
                 self.recover(false);
             }
-            self.step(true);
+            self.step();
             if self.clients.values().all(|c| c.to_ask.is_empty() && c.asked.is_empty()) {
                 break;
             }
@@ -505,7 +542,7 @@ fn run(seed: u64, turns: Turns) -> World {
         w.connect(12, false, false);
     }
     for _ in 0..if w.hasty { 600 } else { 3_000 } {
-        w.step(false);
+        w.step();
         if matches!(w.core.state, State::Refused(_)) {
             break;
         }
@@ -516,18 +553,19 @@ fn run(seed: u64, turns: Turns) -> World {
 #[test]
 fn no_answer_is_lost_or_given_twice() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
-    let mut deaths = 0;
+    let (mut deaths, mut cuts) = (0, 0);
     for seed in 1..=seeds {
         let r = std::panic::catch_unwind(|| {
             let mut w = run(seed, Turns::Strict { patience: 1_000_000 });
             assert!(!matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
             w.finish();
-            w.deaths
+            (w.deaths, w.cuts)
         });
-        deaths += r.unwrap_or_else(|_| panic!("seed {seed}"));
+        let (d, c) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        (deaths, cuts) = (deaths + d, cuts + c);
     }
-    println!("{seeds} runs, {deaths} deaths");
-    assert!(deaths > seeds);
+    println!("{seeds} runs, {deaths} deaths, {cuts} requests taken out");
+    assert!(deaths > seeds && cuts > 0);
 }
 
 #[test]

@@ -26,7 +26,7 @@ try {
     if (tries > 120) throw new Error("postgres did not come up");
     await sleep(500);
   }
-  console.log((await cloud.sh(people, `pgbench -h ${kept.address} -U postgres -i -s 5 -q 2>&1 | tail -2`)).out);
+  console.log((await cloud.sh(people, `pgbench -h ${kept.address} -U postgres -i -s 5 -q postgres 2>&1 | tail -2`)).out);
   // A session with state that lives only in memory: a temporary table inside an open transaction.
   await cloud.sh(people, "mkfifo /ask; sh -c 'sleep 100000 >/ask' >/dev/null 2>&1 &");
   await cloud.sh(people, `sh -c 'psql -h ${kept.address} -U postgres -Atq </ask >/told 2>&1' >/dev/null 2>&1 &`);

@@ -16,6 +16,8 @@ export interface GateStatus {
   readonly clients: number;
   readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
+  /** The request that was taken out at the last loss, because the machine died of it twice. */
+  readonly cut?: string | null;
   readonly recovery: {
     readonly fed_again: number;
     readonly compared: number;

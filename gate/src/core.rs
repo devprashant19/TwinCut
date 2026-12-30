@@ -7,6 +7,10 @@
 //! 1. An input is delivered only after every output logged before it was produced again.
 //! 2. Nothing new leaves for a client or a service before the whole log was reproduced.
 //! 3. The first output byte that differs from the log stops the gate.
+//!
+//! A request can be what kills the machine, and then it kills every copy as well. A machine that dies
+//! twice without a new answer in between gets a third try without the request it had last.
+//! Its client was told nothing yet, and rule 3 still holds for what everyone else was told.
 
 use crate::journal::Entry;
 use crate::tape::Tape;
@@ -202,6 +206,9 @@ pub enum Turns {
 const REMEMBERED_MS: u64 = 60_000;
 const MOST_REMEMBERED: usize = 500;
 
+/// A copy that lived longer than this did not die of what it was fed.
+const SOON_MS: u64 = 30_000;
+
 /// The longest that a silent service can keep everyone else waiting.
 const SERVICE_PATIENCE_MS: u64 = 10_000;
 
@@ -281,6 +288,14 @@ pub struct Core {
     /// A replay that makes no progress for `patience_ms` is refused.
     pub stall: u64,
     progress: u64,
+    /// The machine was refused because it said nothing any more.
+    stalled: bool,
+    /// When the last replay was over.
+    caught_up: u64,
+    /// Where the machine last began an answer before it died.
+    fell_at: Option<Lsn>,
+    /// The request that was taken out of the log at the last loss: whose, and how it begins.
+    pub cut: Option<(Id, Vec<u8>)>,
     actions: Vec<Action>,
     entries: Vec<Entry>,
 }
@@ -305,6 +320,10 @@ impl Core {
             now: 0,
             stall: 10_000,
             progress: 0,
+            stalled: false,
+            caught_up: 0,
+            fell_at: None,
+            cut: None,
             actions: Vec::new(),
             entries: Vec::new(),
         }
@@ -430,6 +449,7 @@ impl Core {
                 }
                 Entry::Forget { name } => core.points.retain(|p| p.name != name),
                 Entry::Ends { .. } => {}
+                Entry::Cut { id, lsn } => _ = core.cut_from(id, lsn),
             }
         }
         core.points.retain(|p| p.end.is_some());
@@ -746,12 +766,74 @@ impl Core {
 
     /// The machine is gone for good.
     pub fn lost(&mut self) {
+        let reached = match self.state {
+            State::Live => self.end(),
+            State::Replaying => self.cursor,
+            State::Refused(_) if self.stalled => self.cursor,
+            State::Refused(_) | State::Lost => 0,
+        };
         self.state = State::Lost;
+        self.cut = None;
         for p in self.points.extract_if(.., |p| p.end.is_none()) {
             self.entries.push(Entry::Forget { name: p.name });
         }
         self.release_ends();
         self.put_down();
+        self.look_for_poison(reached, self.now < self.caught_up + SOON_MS);
+    }
+
+    /// Takes a request out of the log if the machine died of it twice, as far as can be told: it had the
+    /// request both times, answered nothing new in between, and did not live long the second time. The
+    /// client is told that its connection broke, which is all that can be said about a request without
+    /// an answer.
+    fn look_for_poison(&mut self, reached: Lsn, soon: bool) {
+        // Where the machine last began an answer, and since when each client waits for one.
+        let mut last_word = self.first;
+        let mut open: BTreeMap<Id, Option<Lsn>> = BTreeMap::new();
+        for (lsn, r) in self.records() {
+            let since = open.entry(r.id).or_default();
+            match r.kind {
+                Kind::In { .. } => _ = since.get_or_insert(lsn),
+                Kind::Open if self.conns[&r.id].side == Side::Service => last_word = lsn + 1,
+                Kind::Out { .. } if since.take().is_some() || self.conns[&r.id].side == Side::Service => last_word = lsn + 1,
+                _ => {}
+            }
+        }
+        let asks = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.reset.is_none());
+        let waiting = open.into_iter().filter(|(id, _)| asks(id)).filter_map(|(id, since)| Some((since?, id)));
+        // What it began to say after an earlier request may be due to that one, so an earlier one stays.
+        let Some((lsn, id)) = waiting.filter(|(at, _)| (last_word..reached).contains(at)).min() else {
+            return;
+        };
+        if self.fell_at.replace(last_word) != Some(last_word) || !soon {
+            return;
+        }
+        // A point that may hold the request would bring it back.
+        if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
+            return;
+        }
+        self.fell_at = None;
+        self.cut = Some((id, self.cut_from(id, lsn)));
+        self.entries.push(Entry::Cut { id, lsn });
+        self.actions.push(Action::ResetFar(id));
+        self.end_turn(id);
+    }
+
+    /// Puts a break in the place of an input, and nothing in the place of what followed it.
+    fn cut_from(&mut self, id: Id, lsn: Lsn) -> Vec<u8> {
+        self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
+        let i = (lsn - self.first) as usize;
+        let c = self.conns.get_mut(&id).expect("a connection in the log");
+        let Kind::In { from, to } = self.log[i].kind else { return Vec::new() };
+        let begins = c.input.copy(from, to.min(from + 64));
+        c.input.cut(from);
+        for end in [&mut c.in_end, &mut c.out_end, &mut c.closed] {
+            end.take_if(|at| *at >= lsn);
+        }
+        (c.end_held, c.reset) = (false, Some(lsn));
+        self.log.iter_mut().skip(i).filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
+        self.log[i].kind = Kind::Reset;
+        begins
     }
 
     /// Lets go of a machine that is lost or refused, and of all it said that was not yet believed.
@@ -898,7 +980,9 @@ impl Core {
         }
         if self.state == State::Replaying && self.pace.is_none() && now > self.progress + self.stall {
             let at = self.at_cursor().map_or("the end".into(), |r| format!("connection {}, {:?}", r.id, r.kind));
-            return self.refuse(format!("the machine said nothing for {} ms at {at}", self.stall));
+            self.refuse(format!("the machine said nothing for {} ms at {at}", self.stall));
+            self.stalled = true;
+            return;
         }
         if matches!(self.state, State::Live | State::Replaying) {
             let again: Vec<Id> = self
@@ -964,6 +1048,7 @@ impl Core {
 
     fn refuse(&mut self, why: String) {
         self.state = State::Refused(why);
+        self.stalled = false;
         self.put_down();
     }
 
@@ -1005,6 +1090,11 @@ impl Core {
                     break;
                 }
                 self.state = State::Live;
+                self.caught_up = self.now;
+                // The time that a request may take did not run while there was no machine.
+                if let (Some(t), Turns::Strict { patience }) = (&mut self.turn, self.turns) {
+                    (t.since, t.until) = (self.now, self.now + patience);
+                }
                 self.pace = None;
                 self.believe();
                 self.end_orphans();
