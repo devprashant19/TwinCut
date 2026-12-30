@@ -23,12 +23,9 @@ async def answer(r):
 
 class Book:
     def __init__(self, path):
-        self.f, self.last, self.count, self.gap = open(path, "w", buffering=1 << 16), time.monotonic(), 0, 0.0
+        self.f, self.count = open(path, "w", buffering=1 << 16), 0
     def write(self, **k):
         self.f.write(json.dumps(k) + "\n")
-    def answered(self):
-        now = time.monotonic()
-        self.gap, self.last, self.count = max(self.gap, now - self.last), now, self.count + 1
 
 async def client(i, host, port, book, until, mix, rate, again):
     n = life = 0
@@ -55,7 +52,7 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
             await w.drain()
             a = await (asyncio.wait_for(answer(r), 2) if again else answer(r))
             open_question = None
-            book.answered()
+            book.count += 1
             book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=time.time())
             return a
         if before: await ask("LRANGE", before, 0, -1)
@@ -105,8 +102,8 @@ async def main():
         w.write(words(b"GET", b"total")); await w.drain()
         book.write(final=int(await asyncio.wait_for(answer(r), 5) or 0)); w.close()
     except Exception as e: book.write(final=None, why=repr(e))
-    book.write(answers=book.count, seconds=round(took, 3), longest_silence=round(book.gap, 3))
+    book.write(answers=book.count, seconds=round(took, 3))
     book.f.close()
-    print(json.dumps(dict(answers=book.count, per_second=round(book.count / took), longest_silence_s=round(book.gap, 3), stuck=len(late))))
+    print(json.dumps(dict(answers=book.count, per_second=round(book.count / took), stuck=len(late))))
 
 asyncio.run(main())

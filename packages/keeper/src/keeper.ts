@@ -263,6 +263,13 @@ export class Keeper {
   }
 
   async takePoint(): Promise<string | undefined> {
+    const name = await (this.running ? this.atWork(() => this.capture()) : this.capture());
+    // What is left over now goes the next time. The new point is good either way.
+    if (name) await this.prune().catch(() => undefined);
+    return name;
+  }
+
+  private async capture(): Promise<string | undefined> {
     this.lastPoint = Date.now();
     this.nextPoint = this.lastPoint + this.every;
     const machine = await this.current();
@@ -277,7 +284,6 @@ export class Keeper {
       await this.ready(point);
       await this.gate.command("mark-end", name);
       this.tell({ what: "point", point: name, answered: Math.round(answered), ready: Math.round(performance.now() - began) });
-      await this.prune();
       return name;
     } catch (error) {
       // Most likely the machine was lost meanwhile. The next look will say so.
@@ -317,7 +323,9 @@ export class Keeper {
     if (Date.now() < this.proven.until) wanted.add(this.proven.point);
     for (const name of names) if (!wanted.has(name)) await this.gate.command("forget", name);
     for (const point of await this.points()) {
-      if (!wanted.has(point.name ?? "")) await this.client.point.remove(point).catch(() => undefined);
+      if (wanted.has(point.name ?? "")) continue;
+      await this.alone();
+      await this.client.point.remove(point).catch(() => undefined);
     }
     await this.sweep();
   }
@@ -366,6 +374,12 @@ export class Keeper {
     if (keeper !== this.id) throw new Error(`keeper ${keeper} is at work`);
   }
 
+  /** Before anything is removed that another keeper may have made. */
+  private async alone(): Promise<void> {
+    const { keeper } = await this.gate.status();
+    if (keeper && keeper !== this.id) throw new Error(`keeper ${keeper} is at work`);
+  }
+
   private async bringBack(why: string): Promise<boolean> {
     this.tell({ what: "lost", why });
     const lostAt = Date.now();
@@ -402,7 +416,7 @@ export class Keeper {
           this.tell({ what: "recovered", recovery: { why, point: name, paced, age, took: clock.laps, gate: status.recovery } });
           this.nextPoint = Date.now();
           this.proven = { point: name, until: this.nextPoint + PROVEN_MS };
-          await this.sweep();
+          await this.sweep().catch(() => undefined);
           return true;
         }
         last = status.why ?? status.state;
@@ -417,6 +431,8 @@ export class Keeper {
         attempts = await this.attempts(again.points);
       }
     }
+    // A copy that was refused is of no use to anyone.
+    await this.clear().then(() => this.sweep()).catch(() => undefined);
     this.tell({ what: "given-up", why: last });
     return false;
   }
@@ -464,23 +480,30 @@ export class Keeper {
     }
   }
 
-  /**
-   * Removes the disks of copies that are gone, once no point holds them any more. The disk the machine was first made with is not
-   * one of them.
-   */
-  private async sweep(): Promise<void> {
-    const machine = await this.current();
-    const used = new Set(machine?.devices.flatMap((d) => (d.kind === "block" ? [d.disk] : [])));
-    // The disks are listed first: one that is made after that is not looked at.
-    const disks = await this.client.disk.list({ labels: { [FOR]: this.kept.name } });
-    for (const point of await this.client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
-    for (const disk of disks) {
-      if (!used.has(disk.id)) await this.client.disk.remove(disk).catch(() => undefined);
-    }
+  private sweep(): Promise<void> {
+    return sweep(this.client, this.kept.name, () => this.alone());
   }
 
   private tell(event: Said<KeeperEvent>): void {
     this.options.tell?.({ at: Date.now(), ...event } as KeeperEvent);
+  }
+}
+
+/**
+ * Removes the disks of copies that are gone, once no point holds them any more. The disk the machine was first made with is not
+ * one of them.
+ */
+async function sweep(client: Client, name: string, first: () => Promise<void>): Promise<void> {
+  const labels = { [FOR]: name };
+  const used = new Set<DiskId>();
+  // The disks are listed first: one that is made after that is not looked at.
+  const disks = await client.disk.list({ labels });
+  for (const machine of await client.machine.list({ labels })) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
+  for (const point of await client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
+  for (const disk of disks) {
+    if (used.has(disk.id)) continue;
+    await first();
+    await client.disk.remove(disk).catch(() => undefined);
   }
 }
 
@@ -489,6 +512,7 @@ export async function unprotect(client: Client, name: string): Promise<void> {
   const labels = { [FOR]: name };
   for (const gate of await client.machine.list({ labels: { [GATE_FOR]: name } })) await removeMachine(client, gate.id, "all");
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
+  await sweep(client, name, async () => undefined);
   for (const machine of await client.machine.list({ labels })) {
     const { [FOR]: _, ...rest } = machine.labels ?? {};
     await client.machine.update(machine, { labels: rest });

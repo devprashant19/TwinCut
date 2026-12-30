@@ -60,9 +60,17 @@ for r in asked:
         if r["answer"] != "+OK": bad("set", r)
     elif op == "GET" and r["answer"] != keys.get(key): bad("get", r)
 
+# How long anyone waited: from a question to the answer, or to the next answer that this client got at all.
+since, longest = {}, 0.0
+for r in rows:
+    if "ask" not in r: continue
+    who = str(r["client"]).split(".")[0]
+    since.setdefault(who, r["asked"])
+    if "told" in r: longest = max(longest, r["told"] - since.pop(who))
+
 tail = rows[-1]
-result = dict(ok=not (lost or forgotten or forgotten is None or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients, answers=len(asked), acknowledged_writes=sum(r["ask"][0] in ("INCR", "RPUSH", "SET") for r in asked),
-              lost=lost, forgotten=forgotten, unanswered=len(unknown), doubled=doubled, connections=clients, broken=broken, wrong=dict(wrong), longest_silence_s=tail.get("longest_silence"), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
+result = dict(ok=not (lost or forgotten or forgotten is None or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients, answers=len(asked), acknowledged_writes=sum(r["ask"][0] in ("INCR", "RPUSH", "SET") for r in asked), counted=len(numbers),
+              lost=lost, forgotten=forgotten, unanswered=len(unknown), doubled=doubled, connections=clients, broken=broken, breaks=sum(r["end"] == "broken" for r in ends), wrong=dict(wrong), longest_wait_s=round(longest, 3), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
 print(json.dumps(result))
 for kind, r in examples.items(): print(f"  first {kind}: {json.dumps(r)[:300]}", file=sys.stderr)
 sys.exit(not result["ok"])

@@ -377,4 +377,58 @@ describe("keeper", () => {
     const machines = await client.machine.list();
     expect(machines.map((m) => [m.name, m.labels])).toEqual([["redis", { team: "a" }]]);
   });
+
+  it("leaves the machine alone that just came back when it cannot clean up", async () => {
+    const keeper = await protect();
+    vi.spyOn(client.disk, "list").mockRejectedValueOnce(new Error("control is busy"));
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(gate.heard.filter((h) => h.startsWith("lost"))).toHaveLength(1);
+    expect(named("refused")).toEqual([]);
+  });
+
+  it("keeps the new point when it cannot clean up the old one", async () => {
+    const keeper = await Keeper.protect(client, "redis", program, { ...options, keep: 1 });
+    vi.spyOn(client.disk, "list").mockRejectedValueOnce(new Error("control is busy"));
+    const point = await keeper.takePoint();
+    expect(gate.points).toEqual([point]);
+    expect((await client.point.list()).map((p) => p.name)).toEqual([point]);
+  });
+
+  it("leaves the points of another keeper alone when it was held up while it cleaned up", async () => {
+    await protect();
+    gate.lease = 1000;
+    const [slow, other] = [await resume(), await resume()];
+    const list = client.point.list.bind(client.point);
+    let running: Promise<unknown> | undefined;
+    vi.spyOn(client.point, "list").mockImplementationOnce((async (...args: never[]) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      const had = gate.points.length;
+      running = other.run();
+      await until(() => gate.points.length > had);
+      return list(...args);
+    }) as never);
+    const first = slow.run();
+    await until(() => running !== undefined && named("point").length >= 3);
+    await new Promise((r) => setTimeout(r, 300));
+    slow.stop();
+    other.stop();
+    await Promise.all([first, running]);
+    const there = (await client.point.list()).map((p) => p.name);
+    expect(gate.points.filter((p) => !there.includes(p))).toEqual([]);
+  }, 20_000);
+
+  it("leaves nothing behind when no point works, nor when the gate is taken away", async () => {
+    const keeper = await protect();
+    const disks = async () => (await client.disk.list({ labels: { [FOR]: "redis" } })).length;
+    gate.refuses = new Set([...gate.points, `${gate.points[0]} paced`]);
+    gate.state = "suspect";
+    expect(await keeper.run()).toBe("given-up");
+    expect([await kept(), await disks()]).toEqual([undefined, 0]);
+    await unprotect(client, "redis");
+    expect(await client.point.list()).toEqual([]);
+  });
 });
