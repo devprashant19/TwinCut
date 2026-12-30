@@ -3,7 +3,7 @@ name: TwinCut Local CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, stitch]
 
 permissions:
   contents: read
@@ -31,3 +31,19 @@ jobs:
         run: pnpm run test:local && pnpm run build
       - name: Release secret & gate checks
         run: pnpm run test:e2e
+
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint and test the gate
+        working-directory: gate
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --release --locked -- -D warnings
+          cargo test --release --locked
+      - name: Run the gate on the kernel's own TCP
+        run: |
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          cargo build --release --locked --manifest-path gate/Cargo.toml
+          python3 gate/tests/net/run.py
