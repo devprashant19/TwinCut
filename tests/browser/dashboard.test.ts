@@ -39,4 +39,12 @@ describe("Phase 12 operator dashboard rendering, accessibility & fixture parity"
       }
     }
   });
+
+  it("renders live infrastructure mode banner when initialMode='live'", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(DashboardClient, { initialCellKey: "P2:stable", initialMode: "live" }),
+    );
+    expect(html).toContain("LIVE INFRASTRUCTURE MODE");
+    expect(html).toContain("LIVE");
+  });
 });
