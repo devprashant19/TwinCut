@@ -2,14 +2,14 @@
 
 use crate::control::{self, Command};
 use crate::core::{Action, Answer, Core, Excuse, Id, Near, Side, State, Turns};
-use crate::journal::{Entry, Journal};
+use crate::journal::{Entry, Journal, Sink};
 use crate::pulse::{Pulse, Verdict};
 use crate::sys::{self, Addr, Ends, Poll, Prober};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,8 @@ pub struct Config {
     /// How long a restored machine may take to answer the probe, in milliseconds.
     pub probe_timeout: u64,
     pub stall: u64,
+    /// How many bytes the log may hold for the points.
+    pub limit: u64,
 }
 
 struct Sock {
@@ -38,13 +40,15 @@ struct Sock {
     /// Our end needs no segment any more: it went out before the point was taken.
     end_known: bool,
     reading: bool,
+    /// Whoever gets what this one says does not keep up.
+    paused: bool,
     /// Actions for this socket that wait for the disk.
     held: usize,
 }
 
 impl Sock {
     fn new(fd: OwnedFd, connecting: bool) -> Self {
-        Self { fd, out: VecDeque::new(), connecting, end_after: false, end_known: false, reading: true, held: 0 }
+        Self { fd, out: VecDeque::new(), connecting, end_after: false, end_known: false, reading: true, paused: false, held: 0 }
     }
 
     /// Writes what the kernel takes. An error is reported by the next read.
@@ -63,7 +67,7 @@ impl Sock {
     }
 
     fn events(&self) -> i32 {
-        let read = if self.reading && !self.connecting { libc::EPOLLIN } else { 0 };
+        let read = if self.reading && !self.paused && !self.connecting { libc::EPOLLIN } else { 0 };
         let write = if self.connecting || !self.out.is_empty() { libc::EPOLLOUT } else { 0 };
         read | write
     }
@@ -87,7 +91,16 @@ const DISK: u64 = 8 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// A client that reads this slowly stops the machine from writing to it.
-const MOST_UNREAD: usize = 8 << 20;
+const MOST_UNREAD: usize = 1 << 20;
+
+/// How long a keeper is taken to be at work after it last said so.
+const KEEPER: Duration = Duration::from_secs(3);
+
+/// Descriptors that clients cannot use up.
+const SPARE: usize = 40;
+
+/// How long nobody new is let in when there is no room.
+const NO_ROOM: Duration = Duration::from_millis(50);
 
 struct Probing {
     point: String,
@@ -105,7 +118,8 @@ struct Probing {
 /// same one, in a look that began afterwards.
 enum Claim {
     Connected(Ends),
-    Opened(usize, OwnedFd, Ends),
+    /// Without its ends if the machine broke it off at once.
+    Opened(usize, OwnedFd, Option<Ends>),
     Ended,
     Broke,
 }
@@ -146,10 +160,17 @@ pub struct Gate {
     left: (Instant, Instant),
     /// The machine was seen to listen.
     up: bool,
+    /// Points that are ready. They count once the machine was seen to be the same one after that.
+    marks: Vec<(u64, UnixStream, String)>,
+    keeper: Option<(String, Instant)>,
+    no_room: Option<Instant>,
     /// Why the machine may be lost. Nothing new that it does counts from here on.
     suspect: Option<String>,
     times: Times,
     started: Instant,
+    /// The time in the log when the gate was started.
+    before: u64,
+    kernel_known: bool,
     buffer: Vec<u8>,
 }
 
@@ -159,22 +180,23 @@ impl Gate {
         sys::guard(config.machine)?;
         let mut ends = HashMap::new();
         let mut ends_at = HashMap::new();
-        let mut core = match &config.log {
-            Some(path) if config.resume => {
-                let entries = crate::journal::load(path)?;
-                for e in &entries {
-                    match e {
-                        Entry::Ends { id, ends: e } => _ = ends.insert(*id, *e),
-                        Entry::Point(p) if p.end.is_some() => _ = ends_at.insert(p.name.clone(), ends.clone()),
-                        Entry::Forget { name } => _ = ends_at.remove(name),
-                        _ => {}
-                    }
+        let mut kernel = None;
+        let mut core = Core::new(config.turns);
+        if let Some(path) = config.log.as_ref().filter(|_| config.resume) {
+            crate::journal::load(path, |e| {
+                match &e {
+                    Entry::Ends { id, ends: e } => _ = ends.insert(*id, *e),
+                    Entry::Point(p) if p.end.is_some() => _ = ends_at.insert(p.name.clone(), ends.clone()),
+                    Entry::Forget { name } => _ = ends_at.remove(name),
+                    Entry::Kernel(by) => kernel = Some(*by),
+                    _ => {}
                 }
-                Core::resume(config.turns, entries)
-            }
-            _ => Core::new(config.turns),
-        };
+                core.recall(e);
+            })?;
+            core.recalled();
+        }
         core.stall = config.stall;
+        core.limit = config.limit;
         core.excuses.clone_from(&config.excuses);
         let _ = std::fs::remove_file(&config.control);
         let control = UnixListener::bind(&config.control)?;
@@ -188,9 +210,14 @@ impl Gate {
             listeners.push(fd);
         }
         let machine = Addr { ip: config.machine, port: config.listen[0].1 };
-        let pulse = Pulse::new(machine)?;
+        let mut pulse = Pulse::new(machine)?;
+        if let Some(by) = kernel {
+            pulse.recognise(by);
+        }
         poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
         let mut gate = Self {
+            before: core.now(),
+            kernel_known: kernel.is_some(),
             core,
             poll,
             near: HashMap::new(),
@@ -211,6 +238,9 @@ impl Gate {
             leaving: Vec::new(),
             left: (Instant::now(), Instant::now()),
             up: false,
+            marks: Vec::new(),
+            keeper: None,
+            no_room: None,
             suspect: None,
             times: Times::default(),
             started: Instant::now(),
@@ -218,8 +248,7 @@ impl Gate {
             config,
         };
         if let Some(path) = gate.config.log.clone() {
-            let entries = gate.snapshot();
-            let journal = Journal::create(&path, gate.config.sync, &entries)?;
+            let journal = Journal::create(&path, gate.config.sync, |put| gate.snapshot(put))?;
             if let Some(bell) = journal.bell() {
                 gate.poll.watch(bell, DISK, libc::EPOLLIN)?;
             }
@@ -232,22 +261,25 @@ impl Gate {
     }
 
     fn now(&self) -> u64 {
-        self.started.elapsed().as_millis() as u64
+        self.before + self.started.elapsed().as_millis() as u64
     }
 
-    fn snapshot(&self) -> Vec<Entry> {
-        let (points, mut entries): (Vec<Entry>, Vec<Entry>) = self.core.snapshot().into_iter().partition(|e| matches!(e, Entry::Point(_)));
-        let known = |ends: &HashMap<Id, Ends>| -> Vec<Entry> {
-            ends.iter().filter(|(id, _)| self.core.conns.contains_key(id)).map(|(id, e)| Entry::Ends { id: *id, ends: *e }).collect()
+    /// Everything that is still needed. What the gate knows of the connections at a point goes before it.
+    fn snapshot(&self, put: Sink) -> std::io::Result<()> {
+        let known = |ends: &HashMap<Id, Ends>, put: Sink| {
+            let mut known = ends.iter().filter(|(id, _)| self.core.conns.contains_key(id));
+            known.try_for_each(|(id, e)| put(Entry::Ends { id: *id, ends: *e }))
         };
-        for p in points {
-            if let Entry::Point(p) = &p {
-                entries.extend(self.ends_at.get(&p.name).map(known).unwrap_or_default());
+        self.core.snapshot(|e| {
+            if let Entry::Point(p) = &e
+                && let Some(ends) = self.ends_at.get(&p.name)
+            {
+                known(ends, put)?;
             }
-            entries.push(p);
-        }
-        entries.extend(known(&self.ends));
-        entries
+            put(e)
+        })?;
+        known(&self.ends, put)?;
+        self.pulse.known().map_or(Ok(()), |by| put(Entry::Kernel(by)))
     }
 
     fn open_services(&mut self) -> std::io::Result<()> {
@@ -285,6 +317,14 @@ impl Gate {
                 self.pulse.beat();
                 wait = wait.min(self.pulse.wait().as_millis() as u64 + 1);
             }
+            if let Some(at) = self.no_room {
+                if at.elapsed() > NO_ROOM {
+                    self.no_room = None;
+                    self.watch_listeners(libc::EPOLLIN);
+                } else {
+                    wait = wait.min(NO_ROOM.as_millis() as u64);
+                }
+            }
             let n = self.poll.wait(&mut events, wait as i32);
             let now = self.now();
             self.core.tick(now);
@@ -293,8 +333,8 @@ impl Gate {
                 match token & KIND {
                     NEAR => self.near_event(token & !KIND, what),
                     FAR => self.far_event(token & !KIND, what),
-                    LISTEN => self.accept_client((token & !KIND) as usize)?,
-                    SERVICE => self.accept_machine((token & !KIND) as usize)?,
+                    LISTEN => self.accept_client((token & !KIND) as usize),
+                    SERVICE => self.accept_machine((token & !KIND) as usize),
                     PROBE => self.hear(),
                     PULSE => self.feel()?,
                     DISK => self.let_go()?,
@@ -306,38 +346,65 @@ impl Gate {
                 }
                 self.carry_out()?;
             }
-            if self.up && self.suspect.is_none() && self.pulse.is_silent() {
+            if self.up && self.suspect.is_none() && self.core.state == State::Live && self.pulse.is_silent() {
                 self.suspect = Some(SILENT.into());
             }
             self.probe(now)?;
             self.finish_closing();
             self.carry_out()?;
+            if self.core.relieve() {
+                self.tidy()?;
+            }
+            self.give_up_marks();
         }
     }
 
     // --- Events ---
 
-    fn accept_client(&mut self, i: usize) -> std::io::Result<()> {
-        while let Some((fd, _)) = sys::accept(self.listeners[i].as_raw_fd())? {
-            let id = self.core.far_opened(self.config.listen[i].1);
-            self.far.insert(id, Sock::new(fd, false));
-            self.watch_far(id);
-        }
-        Ok(())
+    /// Whoever waits is let in as soon as there is room again.
+    fn wait_for_room(&mut self) {
+        self.no_room = Some(Instant::now());
+        self.watch_listeners(0);
     }
 
-    fn accept_machine(&mut self, i: usize) -> std::io::Result<()> {
-        let Some(l) = self.service_listeners.get(i).map(|l| l.as_raw_fd()) else {
-            return Ok(());
-        };
-        while let Some((fd, from)) = sys::accept(l)? {
-            if from.ip != self.config.machine {
-                continue;
+    fn watch_listeners(&self, events: i32) {
+        for (kind, listeners) in [(LISTEN, &self.listeners), (SERVICE, &self.service_listeners)] {
+            for (i, l) in listeners.iter().enumerate() {
+                let _ = self.poll.watch(l.as_raw_fd(), kind | i as u64, events);
             }
-            let ends = sys::ends(fd.as_raw_fd())?;
-            self.claim(0, Claim::Opened(i, fd, ends));
         }
-        Ok(())
+    }
+
+    fn accept_client(&mut self, i: usize) {
+        loop {
+            // Each client needs a connection to the machine too, and the gate a few for itself.
+            if (2 * self.far.len().max(self.near.len()) + SPARE) as u64 > sys::descriptors() {
+                return self.wait_for_room();
+            }
+            match sys::accept(self.listeners[i].as_raw_fd()) {
+                Ok(Some((fd, _))) => {
+                    let id = self.core.far_opened(self.config.listen[i].1);
+                    self.far.insert(id, Sock::new(fd, false));
+                    self.watch_far(id);
+                }
+                Ok(None) => return,
+                Err(_) => return self.wait_for_room(),
+            }
+        }
+    }
+
+    fn accept_machine(&mut self, i: usize) {
+        while let Some(l) = self.service_listeners.get(i).map(|l| l.as_raw_fd()) {
+            match sys::accept(l) {
+                Ok(Some((fd, from))) if from.ip == self.config.machine => {
+                    let ends = sys::ends(fd.as_raw_fd()).ok();
+                    self.claim(0, Claim::Opened(i, fd, ends));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => return,
+                Err(_) => return self.wait_for_room(),
+            }
+        }
     }
 
     fn leave(&mut self, id: Id, how: Claim) {
@@ -363,20 +430,62 @@ impl Gate {
     fn feel(&mut self) -> std::io::Result<()> {
         while let Some((round, verdict)) = self.pulse.hear() {
             match verdict {
-                Verdict::Another => self.suspect = Some("the machine started again and knows nothing of its connections".into()),
-                Verdict::Closed if self.up => self.suspect = Some("nothing listens in the machine any more".into()),
+                Verdict::Another => self.doubt("the machine started again and knows nothing of its connections".into()),
+                Verdict::Closed if self.up => self.doubt("nothing listens in the machine any more".into()),
                 Verdict::Closed => {}
                 Verdict::Same if self.suspect.as_ref().is_some_and(|why| why != SILENT) => {}
                 Verdict::Same => {
                     self.suspect = None;
                     self.up = true;
+                    self.know_kernel()?;
+                    self.core.vouch();
                     let (sure, open) = std::mem::take(&mut self.claims).into_iter().partition(|(from, ..)| *from <= round);
                     self.claims = open;
                     self.accept(sure)?;
+                    self.count_marks(round)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// The machine may be lost. A copy that is lost before it caught up is no use to anyone.
+    fn doubt(&mut self, why: String) {
+        if self.core.state == State::Replaying { self.core.fall(why) } else { self.suspect = Some(why) }
+    }
+
+    /// Writes down by what the machine's kernel is known, so that a gate that is started again knows it too.
+    fn know_kernel(&mut self) -> std::io::Result<()> {
+        if self.kernel_known {
+            return Ok(());
+        }
+        self.kernel_known = true;
+        match (self.pulse.known(), &mut self.journal) {
+            (Some(by), Some(j)) => j.write(&[Entry::Kernel(by)]),
+            _ => Ok(()),
+        }
+    }
+
+    /// The machine was the same one after these points were ready, so they are points of it.
+    fn count_marks(&mut self, round: u64) -> std::io::Result<()> {
+        for (_, stream, name) in self.marks.extract_if(.., |(from, ..)| *from <= round).collect::<Vec<_>>() {
+            let result = self.core.mark_end(&name);
+            if result.is_ok() {
+                self.ends_at.insert(name, self.ends.clone());
+            }
+            self.answer(&stream, result)?;
+        }
+        Ok(())
+    }
+
+    /// A point of a machine that may have been lost before it was taken may be one of an empty machine.
+    fn give_up_marks(&mut self) {
+        if self.suspect.is_none() && self.core.state == State::Live {
+            return;
+        }
+        for (_, stream, _) in self.marks.drain(..) {
+            control::answer(&stream, Err(self.suspect.clone().unwrap_or("the machine is not live".into())));
+        }
     }
 
     fn accept(&mut self, claims: Vec<(u64, Id, Claim)>) -> std::io::Result<()> {
@@ -384,6 +493,11 @@ impl Gate {
             match claim {
                 Claim::Opened(i, fd, ends) => {
                     let id = self.core.near_opened(self.config.services[i].0.port);
+                    let Some(ends) = ends else {
+                        self.core.near_broke(id);
+                        self.carry_out()?;
+                        continue;
+                    };
                     self.know_ends(id, ends)?;
                     self.near.insert(id, Sock::new(fd, false));
                     self.watch_near(id);
@@ -434,7 +548,7 @@ impl Gate {
                     match e.kind() {
                         // It has not begun to listen yet.
                         ErrorKind::ConnectionRefused if !self.up => self.core.near_unreachable(id),
-                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset => self.leave(id, Claim::Broke),
+                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::NotConnected => self.leave(id, Claim::Broke),
                         _ => self.core.near_unreachable(id),
                     }
                 }
@@ -474,7 +588,7 @@ impl Gate {
                 } else {
                     // The way to the machine is gone, not its end of the connection. Whoever watches
                     // the machine has to say whether it is lost.
-                    self.suspect = Some(e.to_string());
+                    self.doubt(e.to_string());
                 }
                 false
             }
@@ -491,7 +605,7 @@ impl Gate {
             }
             s.connecting = false;
             if sys::take_error(s.fd.as_raw_fd()).is_some() {
-                self.far.remove(&id);
+                self.drop_far(id);
                 return self.core.far_broke(id);
             }
             self.core.far_connected(id);
@@ -499,7 +613,7 @@ impl Gate {
         }
         if what & (libc::EPOLLERR | libc::EPOLLHUP) != 0 && !s.reading {
             // Both directions are over, or it broke off after its end.
-            self.far.remove(&id);
+            self.drop_far(id);
             return self.core.far_broke(id);
         }
         if what & libc::EPOLLOUT != 0 {
@@ -533,7 +647,7 @@ impl Gate {
                 self.core.far_silent(id);
             }
             Err(_) => {
-                self.far.remove(&id);
+                self.drop_far(id);
                 self.core.far_broke(id);
             }
         }
@@ -543,19 +657,29 @@ impl Gate {
     /// The machine may write again once a slow reader has caught up.
     fn after_far_flush(&mut self, id: Id) {
         let unread = self.far.get(&id).map_or(0, |s| s.out.len());
-        if unread < MOST_UNREAD / 2
-            && let Some(n) = self.near.get_mut(&id).filter(|n| !n.reading && self.core.conns.get(&id).is_some_and(|c| c.out_end.is_none()))
-        {
-            n.reading = true;
-            self.watch_near(id);
+        if unread < MOST_UNREAD / 2 {
+            self.go_on_near(id);
         }
         self.close_far_if_over(id);
+    }
+
+    fn go_on_near(&mut self, id: Id) {
+        if let Some(n) = self.near.get_mut(&id).filter(|n| n.paused) {
+            n.paused = false;
+            self.watch_near(id);
+        }
+    }
+
+    /// Nobody reads what the machine still says here, so it does not have to wait for that.
+    fn drop_far(&mut self, id: Id) -> Option<Sock> {
+        self.go_on_near(id);
+        self.far.remove(&id)
     }
 
     fn close_far_if_over(&mut self, id: Id) {
         let over = self.core.conns.get(&id).is_none_or(|c| c.in_end.is_some() && c.out_end.is_some());
         if over && self.far.get(&id).is_some_and(|s| s.out.is_empty() && !s.end_after && !s.reading && s.held == 0) {
-            self.far.remove(&id);
+            self.drop_far(id);
         }
     }
 
@@ -586,7 +710,8 @@ impl Gate {
             if actions.is_empty() {
                 return Ok(());
             }
-            let wait_for = self.journal.as_ref().and_then(Journal::wait_for);
+            // What waits already goes first, also when the disk has just caught up.
+            let wait_for = self.journal.as_ref().and_then(Journal::wait_for).or(self.held.back().map(|(until, _)| *until));
             for a in actions {
                 match (&a, wait_for) {
                     (Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) | Action::ConnectFar(id), Some(until)) => {
@@ -677,7 +802,7 @@ impl Gate {
                     let full = s.out.len() > MOST_UNREAD;
                     self.watch_far(id);
                     if let Some(n) = self.near.get_mut(&id).filter(|_| full) {
-                        n.reading = false;
+                        n.paused = true;
                         self.watch_near(id);
                     }
                 }
@@ -690,7 +815,7 @@ impl Gate {
                 }
             }
             Action::ResetFar(id) => {
-                if let Some(s) = self.far.remove(&id) {
+                if let Some(s) = self.drop_far(id) {
                     sys::reset_on_close(s.fd.as_raw_fd());
                 }
             }
@@ -753,6 +878,10 @@ impl Gate {
         self.failed = None;
         self.core.conns.keys().for_each(|id| _ = self.ends.remove(id));
         self.ends.extend(ends);
+        if let Some(j) = &mut self.journal {
+            let known: Vec<Entry> = self.ends.iter().map(|(id, e)| Entry::Ends { id: *id, ends: *e }).collect();
+            j.write(&known).map_err(|e| format!("the log: {e}"))?;
+        }
         self.service_listeners.clear();
         let now = self.now();
         self.times.asked = now;
@@ -834,7 +963,8 @@ impl Gate {
                 }
             }
         }
-        self.pulse.forget();
+        self.pulse.start_over();
+        self.core.doubt();
         self.open_services().map_err(|e| e.to_string())?;
         self.core.go_on();
         Ok(())
@@ -849,18 +979,45 @@ impl Gate {
         };
         let command = control::read(&stream);
         let quit = matches!(command, Ok(Command::Quit));
+        if let Ok(Command::MarkEnd(name)) = command {
+            // Whether it is a point of this machine shows only in a look that begins now.
+            self.marks.push((self.pulse.look(), stream, name));
+            return Ok(false);
+        }
         let result = command.and_then(|c| self.obey(c));
+        self.answer(&stream, result)?;
+        Ok(quit)
+    }
+
+    fn answer(&mut self, stream: &UnixStream, result: Result<(), String>) -> std::io::Result<()> {
         self.carry_out()?;
         // A point may be removed once the gate was told of a newer one, so the disk has to know that one.
         self.journal.as_ref().map_or(Ok(()), Journal::settle)?;
-        control::answer(&stream, result.map(|()| self.status()));
-        Ok(quit)
+        control::answer(stream, result.map(|()| self.status()));
+        Ok(())
+    }
+
+    /// The keeper that is at work, if there is one.
+    fn keeper(&self) -> Option<&str> {
+        self.keeper.as_ref().filter(|(_, since)| since.elapsed() < KEEPER).map(|(id, _)| id.as_str())
+    }
+
+    /// Makes `id` the keeper that is at work, or keeps it so. Says whether it is.
+    fn hold(&mut self, id: String) -> bool {
+        let free = self.keeper().is_none_or(|k| k == id);
+        if free {
+            self.keeper = Some((id, Instant::now()));
+        }
+        free
     }
 
     fn obey(&mut self, command: Command) -> Result<(), String> {
         match command {
             Command::Status | Command::Quit => Ok(()),
             Command::MarkBegin(name) => {
+                if let Some(why) = &self.suspect {
+                    return Err(why.clone());
+                }
                 let near = &self.near;
                 let left = |id| {
                     near.get(&id).map_or(0, |s| {
@@ -869,42 +1026,55 @@ impl Gate {
                 };
                 self.core.mark_begin(&name, left).map(drop)
             }
-            Command::MarkEnd(name) => {
-                self.core.mark_end(&name)?;
-                self.ends_at.insert(name, self.ends.clone());
-                Ok(())
-            }
+            Command::MarkEnd(_) => unreachable!("it is answered later"),
             Command::Forget(name) => {
                 self.core.forget(&name)?;
-                self.ends_at.remove(&name);
-                for ends in self.ends_at.values_mut().chain([&mut self.ends]) {
-                    ends.retain(|id, _| self.core.conns.contains_key(id));
-                }
-                let held = self.core.held_bytes();
-                let stale = self.journal.as_ref().is_some_and(|j| j.is_stale(held));
-                if stale { self.write_anew() } else { Ok(()) }
+                self.tidy().map_err(|e| format!("the log: {e}"))
             }
-            Command::Lost => {
+            Command::Hold(id) => {
+                self.hold(id);
+                Ok(())
+            }
+            Command::Release(id) => {
+                self.keeper.take_if(|(k, _)| *k == id);
+                Ok(())
+            }
+            Command::Lost(keeper) => {
+                if keeper.is_some_and(|id| !self.hold(id)) {
+                    return Err(format!("keeper {} is at work", self.keeper().unwrap_or_default()));
+                }
                 self.lose();
                 Ok(())
             }
             Command::Rewind(text) => {
                 self.core.rewind(&text)?;
                 self.lose();
-                self.write_anew()
+                self.write_anew().map_err(|e| format!("the log: {e}"))
             }
             Command::Restored { point, paced } => self.begin_probe(point, paced),
         }
     }
 
     /// Puts a log in place of the old one that holds only what is still needed.
-    fn write_anew(&mut self) -> Result<(), String> {
+    fn write_anew(&mut self) -> std::io::Result<()> {
         self.core.take_entries();
-        let entries = self.snapshot();
-        if let Some(j) = self.journal.as_mut() {
-            j.rewrite(&entries).map_err(|e| format!("the log: {e}"))?;
+        if let Some(mut j) = self.journal.take() {
+            let result = j.rewrite(|put| self.snapshot(put));
+            self.journal = Some(j);
+            result?;
         }
-        self.let_go().map_err(|e| format!("the log: {e}"))
+        self.let_go()
+    }
+
+    /// After a point was given up: drops what was known for it, also on the disk if that is most of it.
+    fn tidy(&mut self) -> std::io::Result<()> {
+        self.ends_at.retain(|name, _| self.core.points.iter().any(|p| p.name == *name));
+        for ends in self.ends_at.values_mut().chain([&mut self.ends]) {
+            ends.retain(|id, _| self.core.conns.contains_key(id));
+        }
+        let held = self.core.held_bytes();
+        let stale = self.journal.as_ref().is_some_and(|j| j.is_stale(held));
+        if stale { self.write_anew() } else { Ok(()) }
     }
 
     fn status(&self) -> String {
@@ -928,13 +1098,15 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{}}},\"points\":[{}],\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.first(),
             c.cursor(),
             c.end(),
             c.held_bytes(),
+            c.limit,
             points.join(","),
+            self.keeper().map_or("null".into(), control::quote),
             c.counts.fed_again,
             c.counts.compared,
             c.counts.excused,

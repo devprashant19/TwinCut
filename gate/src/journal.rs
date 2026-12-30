@@ -8,7 +8,7 @@
 use crate::core::{Id, Lsn, Point, Side};
 use crate::sys::{Addr, Ends};
 use std::fs::{File, OpenOptions};
-use std::io::{Error, Read, Result, Write};
+use std::io::{BufReader, BufWriter, Error, Read, Result, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -75,6 +75,8 @@ pub enum Entry {
         id: Id,
         lsn: Lsn,
     },
+    /// By what the gate knows the machine's kernel.
+    Kernel([u32; 2]),
 }
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -169,6 +171,7 @@ impl Entry {
                 o.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
             }
             Entry::Cut { id, lsn } => o.n(14).n(*id).n(*lsn),
+            Entry::Kernel(by) => o.n(15).n(u64::from(by[0])).n(u64::from(by[1])),
         };
         o.0
     }
@@ -210,6 +213,7 @@ impl Entry {
                 },
             },
             14 => Entry::Cut { id: i.n()?, lsn: i.n()? },
+            15 => Entry::Kernel([i.n()? as u32, i.n()? as u32]),
             _ => return None,
         };
         i.0.is_empty().then_some(e)
@@ -280,26 +284,34 @@ pub struct Journal {
     clean: u64,
 }
 
+/// Takes entries one at a time, so that a long log needs no second place in the memory.
+pub type Sink<'a> = &'a mut dyn FnMut(Entry) -> Result<()>;
+
 impl Journal {
     /// Starts a new log in place of whatever was there.
-    pub fn create(path: &Path, sync: bool, entries: &[Entry]) -> Result<Self> {
+    pub fn create(path: &Path, sync: bool, entries: impl FnOnce(Sink) -> Result<()>) -> Result<Self> {
         let (file, size) = Self::fresh(path, entries)?;
         let syncer = sync.then(|| Syncer::start(file.clone())).transpose()?;
         Ok(Self { path: path.into(), file, syncer, written: 0, size, clean: size })
     }
 
     /// A complete file under the log's name, or the one from before.
-    fn fresh(path: &Path, entries: &[Entry]) -> Result<(Arc<File>, u64)> {
+    fn fresh(path: &Path, entries: impl FnOnce(Sink) -> Result<()>) -> Result<(Arc<File>, u64)> {
         let new = path.with_extension("new");
-        let mut file = OpenOptions::new().create(true).write(true).truncate(true).open(&new)?;
-        let b = frames(entries);
-        file.write_all(&b)?;
+        let mut out = BufWriter::with_capacity(1 << 20, OpenOptions::new().create(true).write(true).truncate(true).open(&new)?);
+        let mut size = 0;
+        entries(&mut |e| {
+            let b = frames(&[e]);
+            size += b.len() as u64;
+            out.write_all(&b)
+        })?;
+        let file = out.into_inner().map_err(std::io::IntoInnerError::into_error)?;
         file.sync_data()?;
         std::fs::rename(&new, path)?;
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             File::open(dir)?.sync_all()?;
         }
-        Ok((Arc::new(file), b.len() as u64))
+        Ok((Arc::new(file), size))
     }
 
     pub fn write(&mut self, entries: &[Entry]) -> Result<()> {
@@ -345,7 +357,7 @@ impl Journal {
         self.size > (held + self.clean.min(held)) * 2 + (16 << 20)
     }
 
-    pub fn rewrite(&mut self, entries: &[Entry]) -> Result<()> {
+    pub fn rewrite(&mut self, entries: impl FnOnce(Sink) -> Result<()>) -> Result<()> {
         let (file, size) = Self::fresh(&self.path, entries)?;
         (self.file, self.size, self.clean) = (file, size, size);
         if let Some(s) = &self.syncer {
@@ -368,31 +380,56 @@ fn frames(entries: &[Entry]) -> Vec<u8> {
     b
 }
 
-pub fn load(path: &Path) -> Result<Vec<Entry>> {
-    let mut b = Vec::new();
-    File::open(path)?.read_to_end(&mut b)?;
-    parse(&b).map_err(|at| Error::other(format!("{} is damaged at byte {at}", path.display())))
+/// Reads the log one entry at a time.
+pub fn load(path: &Path, each: impl FnMut(Entry)) -> Result<()> {
+    let file = BufReader::with_capacity(1 << 20, File::open(path)?);
+    parse(file, each)?.map_or(Ok(()), |at| Err(Error::other(format!("{} is damaged at byte {at}", path.display()))))
 }
 
-/// The entries, or where the damage begins.
-fn parse(all: &[u8]) -> std::result::Result<Vec<Entry>, usize> {
-    let mut b = all;
-    let mut entries = Vec::new();
-    while let Some((head, rest)) = b.split_first_chunk::<12>() {
+/// Says where the damage begins, if there is any.
+fn parse(mut from: impl Read, mut each: impl FnMut(Entry)) -> Result<Option<u64>> {
+    let (mut at, mut body) = (0, Vec::new());
+    loop {
+        let mut head = [0; 12];
+        if !fill(&mut from, &mut head)? {
+            return Ok(None);
+        }
         let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("four bytes"));
         let (len, sum) = (word(0), word(8));
-        let whole = word(4) == !len;
-        let Some((body, rest)) = rest.split_at_checked(if whole { len as usize } else { 0 }) else {
-            break;
-        };
-        let Some(e) = (whole && crc(body) == sum).then(|| Entry::decode(body)).flatten() else {
+        if word(4) != !len {
             // After a power cut the end of the file may be there without its bytes.
-            return if b.iter().all(|b| *b == 0) { Ok(entries) } else { Err(all.len() - b.len()) };
-        };
-        entries.push(e);
-        b = rest;
+            let (mut empty, mut rest) = (head == [0; 12], [0; 4096]);
+            while empty {
+                match from.read(&mut rest)? {
+                    0 => return Ok(None),
+                    n => empty = rest[..n].iter().all(|b| *b == 0),
+                }
+            }
+            return Ok(Some(at));
+        }
+        body.clear();
+        from.by_ref().take(u64::from(len)).read_to_end(&mut body)?;
+        if body.len() < len as usize {
+            return Ok(None);
+        }
+        match (crc(&body) == sum).then(|| Entry::decode(&body)).flatten() {
+            Some(e) => each(e),
+            None => return Ok(Some(at)),
+        }
+        at += 12 + u64::from(len);
     }
-    Ok(entries)
+}
+
+/// Whether there was enough to fill it.
+fn fill(from: &mut impl Read, buffer: &mut [u8]) -> Result<bool> {
+    let mut got = 0;
+    while got < buffer.len() {
+        match from.read(&mut buffer[got..])? {
+            0 => return Ok(false),
+            n => got += n,
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -413,6 +450,7 @@ mod tests {
             Entry::Forget { name: "p".into() },
             Entry::Gap,
             Entry::Cut { id: 2, lsn: 13 },
+            Entry::Kernel([7, u32::MAX]),
         ]
     }
 
@@ -420,9 +458,14 @@ mod tests {
     fn a_cut_file_keeps_what_came_before_and_a_changed_one_is_refused() {
         let dir = std::env::temp_dir().join(format!("gate-journal-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        Journal::create(&dir.join("log"), false, &some()).unwrap();
+        Journal::create(&dir.join("log"), false, |put| some().into_iter().try_for_each(put)).unwrap();
         let b = std::fs::read(dir.join("log")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+        let parse = |b: &[u8]| {
+            let mut entries = Vec::new();
+            let damage = super::parse(b, |e| entries.push(e)).unwrap();
+            damage.map_or(Ok(entries), Err)
+        };
         assert_eq!(parse(&b), Ok(some()));
         assert_eq!(parse(&[&b[..], &[0; 40]].concat()), Ok(some()));
         for i in 0..b.len() {

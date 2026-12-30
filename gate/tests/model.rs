@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use twincut_gate::core::*;
+use twincut_gate::journal::Entry;
 
 struct Rng(u64);
 impl Rng {
@@ -131,6 +132,10 @@ struct World {
     now: u64,
     deaths: u64,
     cuts: u64,
+    /// All that was written down so far, as a gate finds it that has to start again.
+    disk: Vec<Entry>,
+    reread: u64,
+    given_up: u64,
     /// Clients ask before they were answered, and requests arrive in pieces.
     hasty: bool,
     calm: bool,
@@ -154,6 +159,9 @@ impl World {
             now: 0,
             deaths: 0,
             cuts: 0,
+            disk: Vec::new(),
+            reread: 0,
+            given_up: 0,
             hasty: turns == Turns::Free,
             calm: false,
         }
@@ -409,6 +417,44 @@ impl World {
         }
         self.act();
         self.collect();
+        // Requests come in for longer than the gate can remember.
+        if !self.doomed() && self.core.relieve() {
+            let before = self.copies.len();
+            self.copies.retain(|name, _| self.core.points.iter().any(|p| p.name == *name));
+            self.given_up += u64::from(self.copies.len() < before);
+        }
+        self.disk.extend(self.core.take_entries());
+        if self.rng.below(800) == 0 {
+            self.reread();
+        }
+    }
+
+    /// What a gate finds on the disk has to say the same as the one that wrote it, as far as any point needs it.
+    fn reread(&mut self) {
+        let ready = |core: &Core| core.points.iter().filter(|p| p.end.is_some()).cloned().collect::<Vec<_>>();
+        let points = ready(&self.core);
+        let Some(low) = points.iter().map(|p| p.low).min() else { return };
+        let told = |core: &Core| -> Vec<_> {
+            let bytes = |r: &Record| match r.kind {
+                Kind::In { from, to } => core.conns[&r.id].input.copy(from, to),
+                Kind::Out { from, to } => core.conns[&r.id].output.copy(from, to),
+                _ => Vec::new(),
+            };
+            let id = |r: &Record| if r.kind == Kind::Void { 0 } else { r.id };
+            core.records().filter(|(lsn, _)| *lsn >= low).map(|(lsn, r)| (lsn, id(r), r.kind, bytes(r))).collect()
+        };
+        let again = Core::resume(Turns::Free, self.disk.iter().cloned());
+        assert_eq!(ready(&again), points);
+        assert_eq!(told(&again), told(&self.core));
+        let mut short = Vec::new();
+        again
+            .snapshot(|e| {
+                short.push(e);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        assert_eq!(told(&Core::resume(Turns::Free, short)), told(&self.core), "after it was written anew");
+        self.reread += 1;
     }
 
     /// With everything on the wire.
@@ -538,6 +584,9 @@ impl World {
 
 fn run(seed: u64, turns: Turns) -> World {
     let mut w = World::new(seed, turns);
+    if seed.is_multiple_of(3) {
+        w.core.limit = 3_000 + 1_000 * (seed % 7);
+    }
     for _ in 0..3 {
         w.connect(12, false, false);
     }
@@ -553,19 +602,19 @@ fn run(seed: u64, turns: Turns) -> World {
 #[test]
 fn no_answer_is_lost_or_given_twice() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
-    let (mut deaths, mut cuts) = (0, 0);
+    let (mut deaths, mut cuts, mut reread, mut given_up) = (0, 0, 0, 0);
     for seed in 1..=seeds {
         let r = std::panic::catch_unwind(|| {
             let mut w = run(seed, Turns::Strict { patience: 1_000_000 });
             assert!(!matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
             w.finish();
-            (w.deaths, w.cuts)
+            (w.deaths, w.cuts, w.reread, w.given_up)
         });
-        let (d, c) = r.unwrap_or_else(|_| panic!("seed {seed}"));
-        (deaths, cuts) = (deaths + d, cuts + c);
+        let (d, c, r, g) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        (deaths, cuts, reread, given_up) = (deaths + d, cuts + c, reread + r, given_up + g);
     }
-    println!("{seeds} runs, {deaths} deaths, {cuts} requests taken out");
-    assert!(deaths > seeds && cuts > 0);
+    println!("{seeds} runs, {deaths} deaths, {cuts} requests taken out, {reread} logs read again, {given_up} times over the limit");
+    assert!(deaths > seeds && cuts > 0 && reread > seeds && given_up > 0);
 }
 
 #[test]

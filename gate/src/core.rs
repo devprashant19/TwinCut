@@ -212,6 +212,15 @@ const SOON_MS: u64 = 30_000;
 /// The longest that a silent service can keep everyone else waiting.
 const SERVICE_PATIENCE_MS: u64 = 10_000;
 
+/// How many times its patience a request may keep the turn while more of it still comes in.
+const LONG_REQUEST: u64 = 10;
+
+/// Output that follows this soon on an answer belongs to it.
+const SAME_ANSWER_MS: u64 = 100;
+
+/// What a record costs beside its bytes.
+const RECORD_BYTES: u64 = 48;
+
 /// Output that may differ in a replay: `length` bytes that come right after `after`. What clients were
 /// told stands. It is only for what nobody ever sends back, such as the time of day.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,12 +297,21 @@ pub struct Core {
     /// A replay that makes no progress for `patience_ms` is refused.
     pub stall: u64,
     progress: u64,
-    /// The machine was refused because it said nothing any more.
-    stalled: bool,
+    /// The machine was refused because it went silent or away, and not for what it said.
+    fell: bool,
+    /// Whether the copy was seen to be what it should be. Until then it does not count as caught up.
+    vouched: bool,
+    /// How much may be held for the points, in bytes. Beyond that the oldest ones are given up.
+    pub limit: u64,
+    /// What came in since the limit was looked at, and what was held after that.
+    grown: u64,
+    held: u64,
+    /// The point that is being taken was given up for the limit.
+    outgrown: bool,
     /// When the last replay was over.
     caught_up: u64,
-    /// Where the machine last began an answer before it died.
-    fell_at: Option<Lsn>,
+    /// Where the machine last began to say something before it died, and how often it died there.
+    fell_at: Option<(Lsn, u32)>,
     /// The request that was taken out of the log at the last loss: whose, and how it begins.
     pub cut: Option<(Id, Vec<u8>)>,
     actions: Vec<Action>,
@@ -320,7 +338,12 @@ impl Core {
             now: 0,
             stall: 10_000,
             progress: 0,
-            stalled: false,
+            fell: false,
+            vouched: true,
+            limit: u64::MAX,
+            grown: 0,
+            held: 0,
+            outgrown: false,
             caught_up: 0,
             fell_at: None,
             cut: None,
@@ -355,28 +378,55 @@ impl Core {
     }
 
     pub fn held_bytes(&self) -> u64 {
-        self.conns.values().map(|c| c.input.end() - c.input.base() + c.output.end() - c.output.base()).sum()
+        let bytes: u64 = self.conns.values().map(|c| c.input.end() - c.input.base() + c.output.end() - c.output.base()).sum();
+        bytes + self.log.len() as u64 * RECORD_BYTES
+    }
+
+    /// Gives up points, the oldest first, while the log is longer than it may be. Without any point the
+    /// machine cannot come back, so whoever takes them has to take the next one soon. That is still
+    /// better than a gate that runs out of memory. Says whether anything was dropped.
+    pub fn relieve(&mut self) -> bool {
+        // Adding it all up takes a while, so only after enough has come in to matter.
+        if self.state != State::Live || self.grown < self.limit / 16 {
+            return false;
+        }
+        self.grown = 0;
+        self.held = self.held_bytes();
+        let over = self.held > self.limit;
+        while self.held > self.limit {
+            let Some(p) = self.points.first() else {
+                self.trim();
+                self.held = self.held_bytes();
+                break;
+            };
+            let (name, open) = (p.name.clone(), p.end.is_none());
+            self.forget(&name).expect("it was just there");
+            self.outgrown |= open;
+            self.held = self.held_bytes();
+        }
+        over
     }
 
     // --- The log on disk ---
 
-    /// Everything that is still needed, as entries that rebuild it.
-    pub fn snapshot(&self) -> Vec<Entry> {
-        let mut entries = vec![Entry::First { lsn: self.first, next_id: self.next_id }];
+    /// Hands over everything that is still needed, as entries that rebuild it, one at a time: a second
+    /// copy of the whole log may not fit in the memory.
+    pub fn snapshot<E>(&self, mut each: impl FnMut(Entry) -> Result<(), E>) -> Result<(), E> {
+        each(Entry::First { lsn: self.first, next_id: self.next_id })?;
         for (id, c) in &self.conns {
             // What is before the log's front has no record of its own any more.
-            entries.push(Entry::Conn {
+            each(Entry::Conn {
                 id: *id,
                 side: c.side,
                 port: c.port,
                 opened: c.opened,
                 bases: (c.input.base(), c.output.base()),
                 ends: [c.in_end, c.out_end, c.reset, c.closed],
-            });
+            })?;
         }
         for (_, r) in self.records() {
             let (id, at) = (r.id, r.at);
-            entries.push(match r.kind {
+            each(match r.kind {
                 Kind::Open => Entry::Open { id, side: self.conns[&id].side, port: self.conns[&id].port, at },
                 Kind::In { from, to } => Entry::In { id, at, bytes: self.conns[&id].input.copy(from, to) },
                 Kind::Out { from, to } => Entry::Out { id, at, bytes: self.conns[&id].output.copy(from, to) },
@@ -384,10 +434,9 @@ impl Core {
                 Kind::OutEnd => Entry::OutEnd { id, at },
                 Kind::Reset => Entry::Reset { id, at },
                 Kind::Void => Entry::Gap,
-            });
+            })?;
         }
-        entries.extend(self.points.iter().cloned().map(Entry::Point));
-        entries
+        self.points.iter().try_for_each(|p| each(Entry::Point(p.clone())))
     }
 
     /// Rebuilds the state from the log on disk, after the gate itself was lost. Nobody is connected
@@ -395,69 +444,105 @@ impl Core {
     pub fn resume(turns: Turns, entries: impl IntoIterator<Item = Entry>) -> Self {
         let mut core = Self::new(turns);
         core.state = State::Lost;
-        for e in entries {
-            let lsn = core.end();
-            let record = |id, kind, at| Record { id, kind, at };
-            match e {
-                Entry::First { lsn, next_id } => (core.first, core.cursor, core.next_id) = (lsn, lsn, next_id),
-                Entry::Conn { id, side, port, opened, bases, ends } => {
-                    let mut c = Conn::new(side, port, opened);
-                    (c.input, c.output) = (Tape::starting_at(bases.0), Tape::starting_at(bases.1));
-                    [c.in_end, c.out_end, c.reset, c.closed] = ends;
-                    core.conns.insert(id, c);
-                }
-                Entry::Open { id, side, port, at } => {
-                    core.conns.entry(id).or_insert_with(|| Conn::new(side, port, lsn));
-                    core.next_id = core.next_id.max(id + 1);
-                    core.log.push_back(record(id, Kind::Open, at));
-                }
-                Entry::In { id, at, bytes } => {
-                    let t = &mut core.conn(id).input;
-                    let from = t.end();
-                    t.push(&bytes);
-                    let to = t.end();
-                    core.log.push_back(record(id, Kind::In { from, to }, at));
-                }
-                Entry::Out { id, at, bytes } => {
-                    let t = &mut core.conn(id).output;
-                    let from = t.end();
-                    t.push(&bytes);
-                    let to = t.end();
-                    core.log.push_back(record(id, Kind::Out { from, to }, at));
-                }
-                Entry::InEnd { id, at } => {
-                    core.conn(id).in_end = Some(lsn);
-                    core.log.push_back(record(id, Kind::InEnd, at));
-                }
-                Entry::OutEnd { id, at } => {
-                    core.conn(id).out_end = Some(lsn);
-                    core.log.push_back(record(id, Kind::OutEnd, at));
-                }
-                Entry::Reset { id, at } => {
-                    core.conn(id).reset = Some(lsn);
-                    core.log.push_back(record(id, Kind::Reset, at));
-                }
-                Entry::Closed { id } => _ = core.conn(id).closed.get_or_insert(lsn),
-                Entry::Void { id } => {
-                    core.log.iter_mut().filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
-                    core.conns.remove(&id);
-                }
-                Entry::Gap => core.log.push_back(record(0, Kind::Void, 0)),
-                Entry::Point(p) => {
-                    core.points.retain(|known| known.name != p.name);
-                    core.points.push(p);
-                }
-                Entry::Forget { name } => core.points.retain(|p| p.name != name),
-                Entry::Ends { .. } => {}
-                Entry::Cut { id, lsn } => _ = core.cut_from(id, lsn),
+        entries.into_iter().for_each(|e| core.recall(e));
+        core.recalled();
+        core
+    }
+
+    /// Takes one entry of the log on disk back.
+    pub fn recall(&mut self, e: Entry) {
+        self.state = State::Lost;
+        let lsn = self.end();
+        let mut record = |id, kind, at: u64| {
+            self.log.push_back(Record { id, kind, at });
+            // Time goes on from where it was, so that a replay at the original pace still works.
+            self.now = self.now.max(at);
+        };
+        match e {
+            Entry::First { lsn, next_id } => (self.first, self.cursor, self.next_id) = (lsn, lsn, next_id),
+            Entry::Conn { id, side, port, opened, bases, ends } => {
+                let mut c = Conn::new(side, port, opened);
+                (c.input, c.output) = (Tape::starting_at(bases.0), Tape::starting_at(bases.1));
+                [c.in_end, c.out_end, c.reset, c.closed] = ends;
+                self.conns.insert(id, c);
             }
+            Entry::Open { id, side, port, at } => {
+                record(id, Kind::Open, at);
+                self.conns.entry(id).or_insert_with(|| Conn::new(side, port, lsn));
+                self.next_id = self.next_id.max(id + 1);
+            }
+            Entry::In { id, at, bytes } => {
+                let t = &mut self.conns.get_mut(&id).expect("opened before").input;
+                let from = t.end();
+                t.push(&bytes);
+                record(id, Kind::In { from, to: t.end() }, at);
+            }
+            Entry::Out { id, at, bytes } => {
+                let t = &mut self.conns.get_mut(&id).expect("opened before").output;
+                let from = t.end();
+                t.push(&bytes);
+                record(id, Kind::Out { from, to: t.end() }, at);
+            }
+            Entry::InEnd { id, at } => {
+                record(id, Kind::InEnd, at);
+                self.conn(id).in_end = Some(lsn);
+            }
+            Entry::OutEnd { id, at } => {
+                record(id, Kind::OutEnd, at);
+                self.conn(id).out_end = Some(lsn);
+            }
+            Entry::Reset { id, at } => {
+                record(id, Kind::Reset, at);
+                self.conn(id).reset = Some(lsn);
+            }
+            Entry::Closed { id } => {
+                if let Some(c) = self.conns.get_mut(&id) {
+                    c.closed.get_or_insert(lsn);
+                }
+            }
+            Entry::Void { id } => {
+                self.log.iter_mut().filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
+                self.conns.remove(&id);
+            }
+            Entry::Gap => record(0, Kind::Void, 0),
+            Entry::Point(p) => {
+                self.points.retain(|known| known.name != p.name);
+                self.points.push(p);
+            }
+            Entry::Forget { name } => {
+                self.points.retain(|p| p.name != name);
+                self.drop_before(self.points.iter().map(|p| p.low).min().unwrap_or(lsn));
+            }
+            Entry::Cut { id, lsn } => _ = self.cut_from(id, lsn),
+            Entry::Ends { .. } | Entry::Kernel(_) => {}
         }
-        core.points.retain(|p| p.end.is_some());
-        for c in core.conns.values_mut() {
+    }
+
+    /// That was all of the log on disk.
+    pub fn recalled(&mut self) {
+        self.state = State::Lost;
+        self.points.retain(|p| p.end.is_some());
+        for c in self.conns.values_mut() {
             c.far_gone = true;
             c.far_wanted = true;
         }
-        core
+    }
+
+    pub fn now(&self) -> u64 {
+        self.now
+    }
+
+    /// Forgets what a log on disk says of the time before `low`. No machine runs yet, and no client is
+    /// connected, so only the points count.
+    fn drop_before(&mut self, low: Lsn) {
+        let need = self.drop_records(low);
+        self.conns.retain(|id, c| {
+            let (input, output) = need.get(id).copied().unwrap_or_default();
+            c.input.trim(input.unwrap_or(c.input.end()));
+            c.output.trim(output.unwrap_or(c.output.end()));
+            !c.over_before(low)
+        });
+        self.cursor = self.cursor.max(self.first);
     }
 
     /// Connections whose far side did not live to see the machine return end now.
@@ -641,11 +726,17 @@ impl Core {
         let Some(c) = self.conns.get_mut(&id).filter(|c| !matches!(c.near, Near::Gone | Near::None)) else {
             return;
         };
-        if self.state == State::Replaying && c.reset.is_none() {
-            if c.written < c.output.end() || c.fed < c.input.end() {
-                return self.refuse(format!("connection {id}: the machine broke it off, and had not before"));
+        if self.state == State::Replaying {
+            if c.written < c.output.end() {
+                let (written, before) = (c.written, c.output.end());
+                return self.refuse(format!("connection {id}: the machine broke it off after {written} bytes, before after {before}"));
             }
-            c.early_reset = true;
+            if c.reset.is_none() {
+                if c.fed < c.input.end() {
+                    return self.refuse(format!("connection {id}: the machine broke it off, and had not before"));
+                }
+                c.early_reset = true;
+            }
         }
         c.near = Near::Gone;
         if c.reset.is_none() && !c.early_reset {
@@ -683,8 +774,21 @@ impl Core {
         if self.points.iter().any(|p| p.name == name) {
             return Err(format!("{name} is marked already"));
         }
+        // One that never became ready has nobody any more who waits for it.
+        while let Some(orphan) = self.points.iter().find(|p| p.end.is_none()).map(|p| p.name.clone()) {
+            self.forget(&orphan)?;
+        }
+        self.outgrown = false;
         let sure: BTreeMap<Id, u64> =
             self.conns.iter().map(|(id, c)| (*id, c.sent_with_end().saturating_sub(unacknowledged(*id)))).collect();
+        // With no point left, the log was cut short at what was sent, and some of that is on its way still.
+        let on_its_way = |(id, c): (&Id, &Conn)| {
+            let end = c.in_end.is_some_and(|at| at < self.first) && sure[id] <= c.input.end();
+            c.near != Near::Gone && ((c.opened < self.first && c.near != Near::Up) || sure[id] < c.input.base() || end)
+        };
+        if self.conns.iter().any(on_its_way) {
+            return Err("the machine has not taken all that the log no longer holds".into());
+        }
         let certain = |r: &Record| {
             let Some(c) = self.conns.get(&r.id) else {
                 return true;
@@ -701,13 +805,17 @@ impl Core {
         let p = Point { name: name.into(), low, begin: self.end(), end: None };
         self.entries.push(Entry::Point(p.clone()));
         self.points.push(p);
+        // Without a point before this one, the log may still hold what this one does not need.
+        self.trim();
         Ok(low)
     }
 
     /// The point is ready, so its moment is behind us.
     pub fn mark_end(&mut self, name: &str) -> Result<(), String> {
         let end = self.end();
-        let p = self.points.iter_mut().find(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
+        let too_much =
+            std::mem::take(&mut self.outgrown).then(|| format!("more than {} MiB went by before {name} was ready", self.limit >> 20));
+        let p = self.points.iter_mut().find(|p| p.name == name).ok_or(too_much.unwrap_or(format!("{name} is not marked")))?;
         p.end.get_or_insert(end);
         self.entries.push(Entry::Point(p.clone()));
         self.release_ends();
@@ -740,19 +848,7 @@ impl Core {
     /// Drops what no kept point can need.
     fn trim(&mut self) {
         let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor).min(self.cursor);
-        while self.first < low {
-            self.log.pop_front();
-            self.first += 1;
-        }
-        let mut need: BTreeMap<Id, (Option<u64>, Option<u64>)> = BTreeMap::new();
-        for r in &self.log {
-            let (input, output) = need.entry(r.id).or_default();
-            match r.kind {
-                Kind::In { from, .. } => _ = input.get_or_insert(from),
-                Kind::Out { from, .. } => _ = output.get_or_insert(from),
-                _ => {}
-            }
-        }
+        let need = self.drop_records(low);
         self.conns.retain(|id, c| {
             let (input, output) = need.get(id).copied().unwrap_or_default();
             c.input.trim(input.unwrap_or(c.fed).min(c.fed));
@@ -762,6 +858,23 @@ impl Core {
         });
     }
 
+    /// Drops the records before `low`, and says where the bytes of the others begin for each connection.
+    fn drop_records(&mut self, low: Lsn) -> BTreeMap<Id, (Option<u64>, Option<u64>)> {
+        let n = low.saturating_sub(self.first).min(self.log.len() as u64);
+        self.log.drain(..n as usize);
+        self.first += n;
+        let mut need: BTreeMap<Id, (Option<u64>, Option<u64>)> = BTreeMap::new();
+        for r in &self.log {
+            let (input, output) = need.entry(r.id).or_default();
+            match r.kind {
+                Kind::In { from, .. } => _ = input.get_or_insert(from),
+                Kind::Out { from, .. } => _ = output.get_or_insert(from),
+                _ => {}
+            }
+        }
+        need
+    }
+
     // --- Loss and return ---
 
     /// The machine is gone for good.
@@ -769,7 +882,7 @@ impl Core {
         let reached = match self.state {
             State::Live => self.end(),
             State::Replaying => self.cursor,
-            State::Refused(_) if self.stalled => self.cursor,
+            State::Refused(_) if self.fell => self.cursor,
             State::Refused(_) | State::Lost => 0,
         };
         self.state = State::Lost;
@@ -787,27 +900,52 @@ impl Core {
     /// client is told that its connection broke, which is all that can be said about a request without
     /// an answer.
     fn look_for_poison(&mut self, reached: Lsn, soon: bool) {
-        // Where the machine last began an answer, and since when each client waits for one.
-        let mut last_word = self.first;
+        // Where the machine last began to say something, and since when each client waits for an answer.
+        // The rest of an answer that began earlier is no sign of what it did with a later request. All
+        // else that it said may be due to one, such as a message to someone who only listens.
+        let (mut last_word, mut last_answer) = (self.first, self.first);
         let mut open: BTreeMap<Id, Option<Lsn>> = BTreeMap::new();
+        let mut answering: BTreeMap<Id, u64> = BTreeMap::new();
         for (lsn, r) in self.records() {
             let since = open.entry(r.id).or_default();
+            let service = self.conns.get(&r.id).is_some_and(|c| c.side == Side::Service);
             match r.kind {
                 Kind::In { .. } => _ = since.get_or_insert(lsn),
-                Kind::Open if self.conns[&r.id].side == Side::Service => last_word = lsn + 1,
-                Kind::Out { .. } if since.take().is_some() || self.conns[&r.id].side == Side::Service => last_word = lsn + 1,
+                Kind::Open if service => (last_word, last_answer) = (lsn + 1, lsn + 1),
+                Kind::Out { .. } => {
+                    let goes_on = answering.get(&r.id).is_some_and(|last| r.at < last + SAME_ANSWER_MS);
+                    let begins = since.take().is_some();
+                    if begins || service {
+                        last_answer = lsn + 1;
+                    }
+                    if begins || service || !goes_on {
+                        last_word = lsn + 1;
+                    }
+                    if begins || goes_on {
+                        answering.insert(r.id, r.at);
+                    }
+                }
                 _ => {}
             }
         }
+        let times = match self.fell_at {
+            Some((at, times)) if at == last_word && soon => times + 1,
+            _ => 1,
+        };
+        self.fell_at = Some((last_word, times));
+        // What it began to say after an earlier request may be due to that one, so an earlier one stays.
+        // At the third death in a row an answer that goes on slowly has to be told from a message by guess:
+        // if the guess is wrong, the copy will not say what it should, and is refused.
+        let since = match times {
+            1 => return,
+            2 => last_word,
+            _ => last_answer,
+        };
         let asks = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.reset.is_none());
         let waiting = open.into_iter().filter(|(id, _)| asks(id)).filter_map(|(id, since)| Some((since?, id)));
-        // What it began to say after an earlier request may be due to that one, so an earlier one stays.
-        let Some((lsn, id)) = waiting.filter(|(at, _)| (last_word..reached).contains(at)).min() else {
+        let Some((lsn, id)) = waiting.filter(|(at, _)| (since..reached).contains(at)).min() else {
             return;
         };
-        if self.fell_at.replace(last_word) != Some(last_word) || !soon {
-            return;
-        }
         // A point that may hold the request would bring it back.
         if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
             return;
@@ -1011,6 +1149,18 @@ impl Core {
         self.advance();
     }
 
+    /// The copy has to be looked at before it counts as caught up.
+    pub fn doubt(&mut self) {
+        self.vouched = false;
+    }
+
+    /// It was, and it is the machine it should be.
+    pub fn vouch(&mut self) {
+        if !std::mem::replace(&mut self.vouched, true) {
+            self.advance();
+        }
+    }
+
     // --- Time ---
 
     pub fn tick(&mut self, now: u64) {
@@ -1022,11 +1172,10 @@ impl Core {
             let waits = self.conns.values().any(|c| c.side == Side::Service && c.asking && !c.over());
             if waits && now < t.since + SERVICE_PATIENCE_MS { t.until = now + patience } else { self.turn = None }
         }
-        if self.state == State::Replaying && self.pace.is_none() && now > self.progress + self.stall {
+        let due = self.pace.and_then(|pace| self.at_cursor().map(|r| r.at + pace)).unwrap_or(0);
+        if self.state == State::Replaying && now > self.progress.max(due) + self.stall {
             let at = self.at_cursor().map_or("the end".into(), |r| format!("connection {}, {:?}", r.id, r.kind));
-            self.refuse(format!("the machine said nothing for {} ms at {at}", self.stall));
-            self.stalled = true;
-            return;
+            return self.fall(format!("the machine said nothing for {} ms at {at}", self.stall));
         }
         if matches!(self.state, State::Live | State::Replaying) {
             let again: Vec<Id> = self
@@ -1047,6 +1196,7 @@ impl Core {
     pub fn next_tick(&self) -> Option<u64> {
         let turn = self.turn.as_ref().filter(|_| self.state == State::Live && !self.waiting.is_empty()).map(|t| t.until);
         let paced = self.pace.filter(|_| self.state == State::Replaying).and_then(|pace| self.at_cursor().map(|r| r.at + pace));
+        let paced = paced.filter(|at| *at > self.now);
         turn.into_iter().chain(paced).min()
     }
 
@@ -1068,6 +1218,10 @@ impl Core {
     fn append(&mut self, id: Id, kind: Kind) -> Lsn {
         let lsn = self.end();
         self.log.push_back(Record { id, kind, at: self.now });
+        self.grown += RECORD_BYTES;
+        if let Kind::In { from, to } | Kind::Out { from, to } = kind {
+            self.grown += to - from;
+        }
         let c = &self.conns[&id];
         self.entries.push(match kind {
             Kind::Open => Entry::Open { id, side: c.side, port: c.port, at: self.now },
@@ -1092,8 +1246,14 @@ impl Core {
 
     fn refuse(&mut self, why: String) {
         self.state = State::Refused(why);
-        self.stalled = false;
+        self.fell = false;
         self.put_down();
+    }
+
+    /// The copy went silent or away before it caught up.
+    pub fn fall(&mut self, why: String) {
+        self.refuse(why);
+        self.fell = true;
     }
 
     fn end_turn(&mut self, id: Id) {
@@ -1104,25 +1264,31 @@ impl Core {
 
     fn admit(&mut self) {
         while let Some(&id) = self.waiting.front() {
-            if let Turns::Strict { patience } = self.turns {
-                let client = self.conns.get(&id).is_some_and(|c| c.side == Side::Client);
-                if client && self.turn.is_some() {
-                    // A service's answer never waits: the request that has the turn may need it.
-                    let Some(i) = self.waiting.iter().position(|id| self.conns.get(id).is_none_or(|c| c.side == Side::Service)) else {
+            let client = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client);
+            let next = match (self.turns, &mut self.turn) {
+                (Turns::Strict { patience }, Some(t)) if client(&id) => {
+                    // A service's answer never waits: the request that has the turn may need it. And
+                    // the rest of that request does not wait for its own turn.
+                    let live = self.state == State::Live;
+                    let Some(i) = self.waiting.iter().position(|id| !client(id) || (live && *id == t.id)) else {
                         return;
                     };
-                    let id = self.waiting.remove(i).expect("just found");
-                    self.waiting_set.remove(&id);
-                    self.actions.push(Action::ReadFar(id));
-                    continue;
+                    if self.waiting[i] == t.id {
+                        t.until = t.until.max((self.now + patience).min(t.since + LONG_REQUEST * patience));
+                    }
+                    self.waiting.remove(i).expect("just found")
                 }
-                if client {
-                    self.turn = Some(Turn { id, since: self.now, until: self.now + patience });
+                (turns, turn) => {
+                    if let Turns::Strict { patience } = turns
+                        && client(&id)
+                    {
+                        *turn = Some(Turn { id, since: self.now, until: self.now + patience });
+                    }
+                    self.waiting.pop_front().expect("just seen")
                 }
-            }
-            self.waiting.pop_front();
-            self.waiting_set.remove(&id);
-            self.actions.push(Action::ReadFar(id));
+            };
+            self.waiting_set.remove(&next);
+            self.actions.push(Action::ReadFar(next));
         }
     }
 
@@ -1130,7 +1296,7 @@ impl Core {
     fn advance(&mut self) {
         while matches!(self.state, State::Live | State::Replaying) {
             let Some(r) = self.at_cursor() else {
-                if self.state == State::Live {
+                if self.state == State::Live || !self.vouched {
                     break;
                 }
                 self.state = State::Live;

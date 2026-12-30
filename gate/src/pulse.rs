@@ -7,7 +7,7 @@
 //! their differences stay the same for as long as that kernel lives, whatever happens to its clock.
 //! The software in the machine never hears of it.
 
-use crate::sys::{Addr, Prober, RST, SYN, address_towards};
+use crate::sys::{ACK, Addr, Prober, RST, SYN, address_towards};
 use std::io::Result;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
@@ -21,8 +21,14 @@ const SILENT: Duration = Duration::from_millis(500);
 /// The clock in the numbers ticks once in 64 ns. A busy machine may answer the three this far apart: 50 ms.
 /// Another kernel looks the same by chance once in seven million times.
 const SLACK: i32 = 50 * 15_625;
-/// This many rounds in a row have to differ. A machine can be held still between two of its answers.
+/// This many rounds in a row have to differ, and for this long. A machine can be held still between two
+/// of its answers, and a burst of connections makes Linux draw other numbers for a moment.
 const ODD: u32 = 3;
+const ODD_FOR: Duration = Duration::from_millis(100);
+/// A machine with a full backlog drops every attempt to connect, and is alive all the same. After this
+/// many tries it is also sent an acknowledgement of nothing, which no kernel leaves unanswered.
+const DEAF: u32 = 4;
+const NOTHING: u32 = 0x7c1d_7c1d;
 
 type Number = (u32, Instant);
 
@@ -54,6 +60,7 @@ pub struct Pulse {
     known: Option<[u32; 2]>,
     /// How many rounds in a row did not fit.
     odd: u32,
+    odd_since: Instant,
     round: Option<Round>,
     rounds: u64,
     wanted: bool,
@@ -70,6 +77,7 @@ impl Pulse {
             machine,
             known: None,
             odd: 0,
+            odd_since: now,
             round: None,
             rounds: 0,
             wanted: false,
@@ -82,9 +90,18 @@ impl Pulse {
         self.prober.fd()
     }
 
-    /// Another machine takes the address, and it is the right one.
-    pub fn forget(&mut self) {
-        self.known = None;
+    /// By what the kernel is known, if it answered once.
+    pub fn known(&self) -> Option<[u32; 2]> {
+        self.known
+    }
+
+    /// The kernel was known before the gate was started again.
+    pub fn recognise(&mut self, by: [u32; 2]) {
+        self.known = Some(by);
+    }
+
+    /// A copy takes the address. The secret is in its memory too, so its numbers have to fit as well.
+    pub fn start_over(&mut self) {
         self.odd = 0;
         self.round = None;
         self.answered = Instant::now();
@@ -126,6 +143,9 @@ impl Pulse {
         for (port, _) in PORTS.iter().zip(&round.heard).filter(|(_, heard)| heard.is_none()) {
             let _ = self.prober.send(Addr { port: *port, ..us }, self.machine, round.number as u32, 0, SYN, 0);
         }
+        if round.tries >= DEAF {
+            let _ = self.prober.send(Addr { port: PORTS[0], ..us }, self.machine, round.number as u32, NOTHING, ACK, 0);
+        }
     }
 
     /// Reads the answers. Gives the number of a round that is complete, and what it showed.
@@ -136,6 +156,9 @@ impl Pulse {
             };
             let now = Instant::now();
             self.answered = now;
+            if said.reset && said.next_out == NOTHING {
+                continue;
+            }
             let Some(r) = self.round.as_mut().filter(|r| said.next_in == (r.number as u32).wrapping_add(1)) else {
                 // An answer to an earlier round. Call that attempt off as well.
                 let _ = self.prober.send(said.to, said.from, said.next_in, 0, RST, 0);
@@ -152,10 +175,15 @@ impl Pulse {
             if let [Some(a), Some(b), Some(c)] = r.heard {
                 let is = [difference(a, b), difference(a, c)];
                 let same = alike(self.known.get_or_insert(is), &is);
-                self.odd = if same { 0 } else { self.odd + 1 };
+                if same {
+                    self.odd = 0;
+                } else {
+                    self.odd_since = if self.odd == 0 { now } else { self.odd_since };
+                    self.odd += 1;
+                }
                 let number = self.over()?;
-                if !same && self.odd < ODD {
-                    self.wanted = true;
+                if !same && (self.odd < ODD || self.odd_since.elapsed() < ODD_FOR) {
+                    self.next = now + AGAIN;
                     continue;
                 }
                 return Some((number, if same { Verdict::Same } else { Verdict::Another }));

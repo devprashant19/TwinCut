@@ -109,18 +109,30 @@ pub fn connect(to: Addr, marked: bool) -> Result<OwnedFd> {
     }
 }
 
+/// Nobody, if nobody waits. An error says that there is no room for another one now.
 pub fn accept(fd: RawFd) -> Result<Option<(OwnedFd, Addr)>> {
-    // SAFETY: the kernel fills `a`; the new descriptor has no other owner.
-    unsafe {
-        let mut a: libc::sockaddr_in = zeroed();
-        let mut len = ADDR_LEN;
-        match check(libc::accept4(fd, (&mut a as *mut libc::sockaddr_in).cast(), &mut len, libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC)) {
-            Ok(new) => {
-                no_delay(new);
-                Ok(Some((OwnedFd::from_raw_fd(new), Addr::of(&a))))
+    loop {
+        // SAFETY: the kernel fills `a`; the new descriptor has no other owner.
+        unsafe {
+            let mut a: libc::sockaddr_in = zeroed();
+            let mut len = ADDR_LEN;
+            match check(libc::accept4(fd, (&mut a as *mut libc::sockaddr_in).cast(), &mut len, libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC)) {
+                Ok(new) => {
+                    no_delay(new);
+                    return Ok(Some((OwnedFd::from_raw_fd(new), Addr::of(&a))));
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
+                Err(e)
+                    if matches!(
+                        e.raw_os_error(),
+                        Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM | libc::EBADF | libc::EINVAL)
+                    ) =>
+                {
+                    return Err(e);
+                }
+                // Anything else is about the one that waited first, and the kernel has dropped it.
+                Err(_) => {}
             }
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::ConnectionAborted) => Ok(None),
-            Err(e) => Err(e),
         }
     }
 }
@@ -273,7 +285,7 @@ pub fn rebuild(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedF
 
 pub const SYN: u8 = 2;
 pub const RST: u8 = 4;
-const ACK: u8 = 16;
+pub const ACK: u8 = 16;
 
 /// A socket that sees every TCP packet that arrives, and sends ones we write ourselves.
 pub struct Prober(OwnedFd);
@@ -437,12 +449,28 @@ pub fn guard(machine: Ipv4Addr) -> Result<()> {
 /// timestamps. The guard above would make the kernel doubt where the machine's packets come from. And a
 /// connection may have to be built again on the ports of one that just ended.
 pub fn settings() -> Result<()> {
+    // Every client takes two descriptors. Without the right to more, the usual number has to do.
+    for most in [1 << 20, 1 << 16] {
+        let limit = libc::rlimit { rlim_cur: most, rlim_max: most };
+        // SAFETY: `limit` outlives the call.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } == 0 {
+            break;
+        }
+    }
     std::fs::write("/proc/sys/net/ipv4/tcp_max_tw_buckets", "0")?;
     std::fs::write("/proc/sys/net/ipv4/tcp_timestamps", "0")?;
     for dir in std::fs::read_dir("/proc/sys/net/ipv4/conf")? {
         std::fs::write(dir?.path().join("rp_filter"), "0")?;
     }
     Ok(())
+}
+
+/// How many descriptors this process may have.
+pub fn descriptors() -> u64 {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: the kernel fills `limit`.
+    unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
+    limit.rlim_cur
 }
 
 pub struct Poll(OwnedFd);

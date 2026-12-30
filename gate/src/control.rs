@@ -11,9 +11,15 @@ pub enum Command {
     MarkBegin(String),
     MarkEnd(String),
     Forget(String),
-    Lost,
+    /// A keeper is at work, or stays at it. While one is, no other can call the machine lost.
+    Hold(String),
+    Release(String),
+    Lost(Option<String>),
     Rewind(Vec<u8>),
-    Restored { point: String, paced: bool },
+    Restored {
+        point: String,
+        paced: bool,
+    },
     Quit,
 }
 
@@ -24,7 +30,10 @@ pub fn parse(line: &str) -> Result<Command, String> {
         ["mark-begin", p] => Command::MarkBegin(p.into()),
         ["mark-end", p] => Command::MarkEnd(p.into()),
         ["forget", p] => Command::Forget(p.into()),
-        ["lost"] => Command::Lost,
+        ["hold", keeper] => Command::Hold(keeper.into()),
+        ["release", keeper] => Command::Release(keeper.into()),
+        ["lost"] => Command::Lost(None),
+        ["lost", keeper] => Command::Lost(Some(keeper.into())),
         ["rewind", hex] => Command::Rewind(bytes(hex).ok_or(format!("{hex} is not hexadecimal"))?),
         ["restored", p] => Command::Restored { point: p.into(), paced: false },
         ["restored", p, "paced"] => Command::Restored { point: p.into(), paced: true },

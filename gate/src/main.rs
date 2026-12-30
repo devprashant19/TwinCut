@@ -16,12 +16,14 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --log FILE              keep the log on disk as well
       --sync                  and wait for the disk before passing anything on
       --resume                go on from the log after the gate was lost
+      --hold MIB              how much of the log to keep for the points (128); beyond that the oldest go
       --control SOCKET        where to take commands (/run/twincut-gate.sock)
       --probe-timeout MS      how long a restored machine may take to answer (15000)
       --stall MS              how long a replay may stand still (10000)
   twincut-gate ctl [--control SOCKET] COMMAND
-      status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost | restored POINT [paced]
-      rewind HEX (to right before the last request that holds these bytes) | quit
+      status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
+      restored POINT [paced] | rewind HEX (to right before the last request that holds these bytes)
+      hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
 ";
 
 fn main() -> ExitCode {
@@ -53,6 +55,7 @@ fn run(args: &[String]) -> Result<(), String> {
         resume: false,
         probe_timeout: 15_000,
         stall: 10_000,
+        limit: 128 << 20,
     };
     let (mut patience, mut free) = (100, false);
     let mut args = args.iter();
@@ -86,6 +89,7 @@ fn run(args: &[String]) -> Result<(), String> {
             "--resume" => config.resume = true,
             "--control" => config.control = value()?.into(),
             "--probe-timeout" => config.probe_timeout = number(value()?)?,
+            "--hold" => config.limit = number(value()?)?.max(1) << 20,
             "--stall" => config.stall = number(value()?)?,
             other => return Err(format!("{other}?\n\n{USAGE}")),
         }

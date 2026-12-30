@@ -50,5 +50,8 @@ impl Tape {
         let n = offset.clamp(self.base, self.end()) - self.base;
         self.data.drain(..n as usize);
         self.base += n;
+        if self.data.capacity() > 4 * self.data.len() + (1 << 16) {
+            self.data.shrink_to(2 * self.data.len());
+        }
     }
 }

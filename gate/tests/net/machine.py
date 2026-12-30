@@ -80,6 +80,13 @@ def handle(c, w):
             s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         payers.append(c); service.outb += f"charge {k}\n".encode(); return b""
     if op == "BOOM": os._exit(1)
+    if op == "SLEEP": time.sleep(int(k) / 1000); return b"+OK\r\n"
+    if op == "LINES": return b"".join(b"%015d\n" % i for i in range(int(k)))
+    if op == "HANGUPS":
+        for _ in range(int(k)):
+            s = socket.create_connection(SERVICE); s.setsockopt(1, 13, struct.pack("ii", 1, 0)); s.close()
+        return b"+OK\r\n"
+    if op == "CONNS": return b":%d\r\n" % len(conns)
     if op == "QUIT": c.outb += b"+OK\r\n"; return None
     return b"-ERR\r\n"
 def save(*_):

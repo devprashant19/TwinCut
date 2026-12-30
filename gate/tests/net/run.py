@@ -141,7 +141,7 @@ def crowded(l):
         try:
             while time.time() < stop: s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close()
         except (EOFError, OSError): pass
-    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; time.sleep(1.2); p = l.point(.4); time.sleep(.3); l.die(); s = l.recover(p); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
+    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; time.sleep(1.2); p = l.point(.15); time.sleep(.3); l.die(); s = l.recover(p); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
 def odd(l):
     "a machine that answers differently is refused, and nobody hears it"
     l.clients("--rate", "50", seconds=3); time.sleep(.3); p = l.point(); time.sleep(1); l.die(); s = l.recover(p, "--odd"); assert s["state"] == "refused", s; why = s["why"]
@@ -189,7 +189,7 @@ def rewound(l):
     "back to right before a request, between two points; and the log on disk says so too"
     s = talk("SET", "early", "1"); hear(s); [hear(talk("INCR", "a", s=s)) for _ in range(5)]; p = l.point(); [hear(talk("INCR", "a", s=s)) for _ in range(3)]
     t = talk("SET", "k", "mistake"); hear(t); [hear(talk("INCR", "a", s=s)) for _ in range(2)]; l.point(); hear(talk("INCR", "a", s=s))
-    assert "newer" in l.ctl("rewind", b"early".hex())["error"] and "no request" in l.ctl("rewind", b"never".hex())["error"] and l.ctl("status")["state"] == "live"
+    assert "no request" in l.ctl("rewind", b"early".hex())["error"] and "no request" in l.ctl("rewind", b"never".hex())["error"] and l.ctl("status")["state"] == "live"
     r = l.ctl("rewind", b"mistake".hex()); assert r["state"] == "lost" and [q["name"] for q in r["points"]] == [p], r
     try: assert False, s.recv(10)
     except ConnectionResetError: pass
@@ -212,7 +212,80 @@ def tampered(l):
         n = struct.unpack("<I", bad[at:at + 4])[0]; body = bad[at + 12:at + 12 + n]; out += struct.pack("<III", n, n ^ 0xffffffff, zlib.crc32(body)) + body; at += 12 + n
     open(f, "wb").write(out); l.kill_gate_net(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "refused", r; return r["why"]
 
-TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"])
+def ask(*q):
+    s = talk(*q); a = hear(s); s.close(); return a
+def restarted(l):
+    # All stand-ins share this computer's kernel. With cookies its numbers are others, as after a real restart.
+    l.wire(); sh("ip netns exec box sh -c 'echo 2 >/proc/sys/net/ipv4/tcp_syncookies'"); l.machine = l.start()
+def ordered(l):
+    "bytes leave in order while the disk is behind"
+    want, bad = b"".join(b"%015d\n" % i for i in range(60000)), []
+    def one():
+        for _ in range(12):
+            s, b = talk("LINES", 60000), b""
+            while len(b) < len(want): b += s.recv(1 << 20)
+            s.close(); bad.extend([i for i in range(len(want)) if b[i] != want[i]][:1] if b != want else [])
+    ts = [threading.Thread(target=one) for _ in range(6)]; [t.start() for t in ts]; [t.join() for t in ts]; assert not bad, bad; return "72 answers of 1 MB"
+def empty_point(l):
+    "a point that was taken after the machine had started again, empty, does not count"
+    for _ in range(5): ask("INCR", "a")
+    p = l.point(); assert ask("INCR", "a") == b":6\r\n"; time.sleep(.3); l.die(); assert "error" not in l.ctl("mark-begin", "bad"); restarted(l)
+    open(l.dir + "/save-as", "w").write("bad"); os.kill(l.machine.pid, signal.SIGUSR1)
+    while not os.path.exists(l.dir + "/bad"): time.sleep(.002)
+    r = l.ctl("mark-end", "bad"); assert "error" in r, r; l.die(); s = l.recover(p); assert s["state"] == "live", s; assert ask("INCR", "a") == b":7\r\n"; return r["error"]
+def empty_copy(l):
+    "a copy that came up empty is refused, also when no connection is open that could tell"
+    for _ in range(5): ask("INCR", "a")
+    time.sleep(.2); p = l.point(); time.sleep(.2); l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.ctl("lost"); restarted(l); l.ctl("restored", p)
+    late = talk("INCR", "a"); s = l.settle(); assert s["state"] == "refused", s; l.die(); r = l.recover(p); assert r["state"] == "live", r; assert hear(late) == b":6\r\n"; return s["why"]
+def no_room(l):
+    "more clients than the gate has descriptors for: some wait, and nothing ends"
+    sh(f"prlimit --pid {l.gate.pid} --nofile=100:100"); first = talk("INCR", "a"); hear(first); cs = [talk("INCR", "a") for _ in range(150)]; time.sleep(.5); assert l.gate.poll() is None
+    talk("INCR", "b", s=first); assert hear(first) == b":1\r\n"; got = []
+    for c in cs: c.settimeout(10); got.append(int(hear(c)[1:])); c.close()
+    assert sorted(got) == list(range(2, 152)), got; return "150 waited their turn"
+def hangups(l):
+    "the machine calls a service and hangs up at once, before and after a loss"
+    s = talk("INCR", "a"); hear(s); p = l.point(); talk("HANGUPS", 20, s=s); assert hear(s) == b"+OK\r\n"; time.sleep(.3); assert l.gate.poll() is None
+    l.die(); r = l.recover(p); assert r["state"] == "live", r; talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; return "20 calls"
+def slow_leaves(l):
+    "a client asks for much, reads nothing and leaves: the machine is rid of it"
+    s = talk("CONNS"); assert hear(s) == b":1\r\n"; b = talk("BIG", 60_000_000); time.sleep(.7); b.close(); end = time.time() + 8
+    while hear(talk("CONNS", s=s)) != b":1\r\n": assert time.time() < end, l.ctl("status"); time.sleep(.05)
+    return f"{8 - end + time.time():.1f} s after it left"
+def upload(l):
+    "one large request takes one turn, not a hundred"
+    t = time.time(); assert ask("SET", "k", "x" * 5_000_000) == b"+OK\r\n"; t = time.time() - t; assert t < 3, t; return f"5 MB in {t:.1f} s"
+def busy(l):
+    "a machine that lets nobody in for a while is not lost"
+    s = talk("INCR", "a"); hear(s); time.sleep(.3); talk("SLEEP", 1500, s=s); time.sleep(.05); cs = [talk("INCR", "b") for _ in range(110)]; end = time.time() + 1.5; seen = set()
+    while time.time() < end: seen.add(l.ctl("status")["state"]); time.sleep(.01)
+    assert seen == {"live"}, seen; assert sorted(int(hear(c)[1:]) for c in cs) == list(range(1, 111)); return "110 waited at the door"
+def older_first(l):
+    "back from an older point, then a new point, and then the gate is lost as well"
+    hear(talk("INCR", "z")); p0 = l.point(); s = talk("INCR", "a"); hear(s); p1 = l.point(); l.die(); assert (r := l.recover(p0))["state"] == "live", r
+    talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; p2 = l.point(); l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p2); l.ctl("restored", p2); r = l.settle(); assert r["state"] == "live", r
+    assert ask("INCR", "a") == b":3\r\n"; return "3"
+def long_log(l):
+    "the log stays within its limit, in memory and on disk, and the machine comes back from a point after that"
+    s = talk("INCR", "a"); hear(s); p = l.point()
+    def much():
+        talk("BIG", 10_000_000, s=s); g = 0
+        while g < 10_000_013: g += len(s.recv(1 << 20))
+    peak = lambda: int(next(x for x in open(f"/proc/{l.gate.pid}/status") if x.startswith("VmHWM")).split()[1]) >> 10
+    for _ in range(30): much()
+    r = l.ctl("status"); assert r["log"]["bytes"] < 33 << 20 and r["points"] == [], r; size = os.path.getsize(l.dir + "/log") >> 20; assert size < 160, size; p = l.point(); much(); live = peak()
+    l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); again = peak(); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r; assert live < 150 and again < 100, (live, again)
+    assert ask("INCR", "a") == b":2\r\n"; return f"300 MB went by, {size} MB on disk, {live} MB in memory, {again} MB when it started again"
+def keepers(l):
+    "only one keeper at a time brings the machine back"
+    assert l.ctl("hold", "a")["keeper"] == "a" and l.ctl("hold", "b")["keeper"] == "a"; r = l.ctl("lost", "b"); assert "keeper a is at work" in r["error"] and l.ctl("status")["state"] == "live", r
+    l.ctl("release", "b"); assert l.ctl("status")["keeper"] == "a"; time.sleep(3.1); assert l.ctl("status")["keeper"] is None and l.ctl("hold", "b")["keeper"] == "b"
+    l.ctl("release", "b"); assert l.ctl("lost", "a")["state"] == "lost"; return "a, then b"
+
+TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
+             ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
+             long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()
