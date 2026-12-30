@@ -22,3 +22,10 @@ groups:
           severity: critical
         annotations:
           summary: "TwinCut control API unreachable"
+      - alert: TwinCutRunnerDown
+        expr: up{job="twincut-runner"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "TwinCut single-writer runner unreachable"

@@ -201,6 +201,19 @@ describe("Phase 05 relational journal, lease fencing, operation intents, and wor
     expect(proj.lastStatus).toBe("COMPLETED");
     expect(proj.trialOutcomes[trialId]).toBe("DUP");
 
+    // Reconcile dispatch -> runner claim -> completion -> DB metrics
+    expect(await journal.isCancelRequested(created.run.id)).toBe(false);
+    const reqRec = await journal.requestReconcile(wsA, created.run.id, "user-a");
+    expect(reqRec.queued).toBe(true);
+    const claimedRec = await journal.claimPendingReconcile();
+    expect(claimedRec?.runId).toBe(created.run.id);
+    await journal.completeReconcile(created.run.id, { dryRun: false, applied: true }, 0);
+    expect(await journal.claimPendingReconcile()).toBeNull();
+    const agg = await journal.getAggregateMetrics();
+    expect(agg.reconciliationsTotal).toBe(1);
+    expect(agg.residualResources).toBe(1);
+    expect(agg.trialCounts).toEqual([{ mode: "local", observed: "DUP", count: 1 }]);
+
     // Stale generation write is fenced
     await expect(journal.updateRunStatus(created.run.id, 0, "FAILED")).rejects.toMatchObject({
       code: "LEASE_LOST",

@@ -216,3 +216,12 @@ export const CliExitCode = {
   INFRA_OR_EVIDENCE_ERROR: 3,
   UNRESOLVED_CLEANUP: 4,
 } as const;
+
+/** Formula-safe CSV cell serializer shared by Control API reports and CLI exports. */
+export function escapeCsvCell(raw: string): string {
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}

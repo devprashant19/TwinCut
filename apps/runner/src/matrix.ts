@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import type { PairSymbol, PolicyName, ScenarioId, TwinCutMode } from "@twincut/contracts";
+import { escapeCsvCell, type PairSymbol, type PolicyName, type ScenarioId, type TwinCutMode } from "@twincut/contracts";
+export { escapeCsvCell };
 import type { TwinCutJournal } from "@twincut/db";
 import {
   buildMatrixCells,
@@ -46,6 +47,7 @@ export interface SuiteRunResult {
   summary: ReturnType<typeof summarizeOutcomes>;
   offlineVerification: OfflineVerificationReport;
   cleanupClean: boolean;
+  cancelled?: boolean;
   firstCounterexamples: Array<{
     outcome: string;
     pair: PairSymbol;
@@ -55,13 +57,7 @@ export interface SuiteRunResult {
   }>;
 }
 
-export function escapeCsvCell(raw: string): string {
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  if (/[",\n\r]/.test(safe)) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
+
 
 export function exportSuiteCsv(result: SuiteRunResult): string {
   const header = [
@@ -155,8 +151,17 @@ export async function runTwinCutSuite(
   }
 
   const trials: TrialExecutionRecord[] = [];
+  let cancelled = false;
   try {
     for (let i = 0; i < cells.length; i++) {
+      if (deps.journal && (await deps.journal.isCancelRequested(cfg.runId))) {
+        cancelled = true;
+        await deps.journal.appendEvent(cfg.runId, "RUN_CANCELLED_MID_SUITE", {
+          completedTrials: trials.length,
+          plannedTrials: cells.length,
+        });
+        break;
+      }
       const cell = cells[i]!;
       const rec = await executeIsolatedTrial(
         { ...deps, cleanup },
@@ -225,6 +230,7 @@ export async function runTwinCutSuite(
     summary,
     offlineVerification,
     cleanupClean: reconcil.inventoryDiff.clean && trials.every((t) => t.cleanupClean),
+    cancelled,
     firstCounterexamples,
   };
 }

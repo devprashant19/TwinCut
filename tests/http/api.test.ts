@@ -309,6 +309,40 @@ describe("Phase 11 authenticated Control API, RBAC, idempotency, SSE replay & Op
       const prom = await app.inject({ method: "GET", url: "/metrics" });
       expect(prom.statusCode).toBe(200);
       expect(prom.body).toContain("twincut_admission_refusals_total 2");
+      expect(prom.body).toContain("twincut_journal_reconciliations_total");
+      expect(prom.body).toContain("twincut_queue_depth 2");
+
+      // Default DB-backed reconcile dispatch & streaming SSE follow=1 on terminal run
+      const appDefault = await createApiServer({ config: cfg, db, logger });
+      try {
+        const defaultRec = await appDefault.inject({
+          method: "POST",
+          url: `/api/v1/runs/${runId}/reconcile`,
+          headers: { authorization: `Bearer ${tokAdminA}` },
+          payload: {},
+        });
+        expect(defaultRec.statusCode).toBe(202);
+        const recBody = JSON.parse(defaultRec.body) as { queued: boolean; runId: string; eventId: number };
+        expect(recBody.queued).toBe(true);
+        expect(recBody.runId).toBe(runId);
+
+        await journal.claimNextRun("test-worker", 60_000);
+        await journal.updateRunStatus(runId, 1, "COMPLETED", 0);
+
+        const portAddr = await appDefault.listen({ port: 0, host: "127.0.0.1" });
+        const sseFollowResp = await fetch(`${portAddr}/api/v1/runs/${runId}/events?follow=1`, {
+          headers: {
+            authorization: `Bearer ${tokViewerA}`,
+            accept: "text/event-stream",
+          },
+        });
+        expect(sseFollowResp.status).toBe(200);
+        const sseFollowBody = await sseFollowResp.text();
+        expect(sseFollowBody).toContain("event: RECONCILE_REQUESTED");
+        expect(sseFollowBody).toContain("event: RUN_STATUS");
+      } finally {
+        await appDefault.close();
+      }
     } finally {
       await app.close();
     }

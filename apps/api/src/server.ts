@@ -7,6 +7,7 @@ import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import {
   CreateRunRequestSchema,
+  escapeCsvCell,
   type ApiErrorEnvelope,
   type Role,
   type RunStatus,
@@ -42,13 +43,7 @@ function sendApiError(
   return reply.code(statusCode).send(envelope);
 }
 
-function escapeCsvCell(raw: string): string {
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  if (/[",\n\r]/.test(safe)) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
+const TERMINAL_RUN_STATUSES = new Set<RunStatus>(["COMPLETED", "FAILED", "CANCELLED"]);
 
 export async function createApiServer(opts: ApiServerOptions): Promise<FastifyInstance> {
   const app = Fastify({
@@ -128,7 +123,28 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
   });
 
   app.get("/metrics", async (_req, reply) => {
-    return reply.type("text/plain; version=0.0.4").send(metrics.toPrometheusText());
+    try {
+      const agg = await journal.getAggregateMetrics();
+      metrics.setQueueState(agg.queueDepth, agg.oldestPendingMs);
+      metrics.setResidualResources(agg.residualResources);
+      const dbLines: string[] = [
+        "# HELP twincut_journal_trials_total Completed trials persisted in PostgreSQL journal by mode and verdict",
+        "# TYPE twincut_journal_trials_total counter",
+      ];
+      for (const item of agg.trialCounts) {
+        dbLines.push(`twincut_journal_trials_total{mode="${item.mode}",verdict="${item.observed}"} ${item.count}`);
+      }
+      dbLines.push(
+        "# HELP twincut_journal_reconciliations_total Reconciliations recorded in PostgreSQL journal",
+        "# TYPE twincut_journal_reconciliations_total counter",
+        `twincut_journal_reconciliations_total ${agg.reconciliationsTotal}`,
+      );
+      return reply
+        .type("text/plain; version=0.0.4")
+        .send(`${metrics.toPrometheusText()}${dbLines.join("\n")}\n`);
+    } catch {
+      return reply.type("text/plain; version=0.0.4").send(metrics.toPrometheusText());
+    }
   });
 
   app.get("/api/v1/openapi.json", async (_req, reply) => {
@@ -263,20 +279,67 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
     if (!id) return;
     const { id: runId } = req.params as { id: string };
     const hdrLast = req.headers["last-event-id"];
-    const q = (req.query ?? {}) as { after?: string };
-    const afterId = Number(
-      typeof hdrLast === "string" ? hdrLast : q.after ?? 0,
-    );
+    const q = (req.query ?? {}) as { after?: string; follow?: string; stream?: string };
+    let lastId = Number(typeof hdrLast === "string" ? hdrLast : q.after ?? 0);
+    if (!Number.isFinite(lastId)) lastId = 0;
 
     try {
-      const events = await journal.getRunEventsScoped(
-        id.workspaceId,
-        runId,
-        Number.isFinite(afterId) ? afterId : 0,
-      );
+      const initial = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
       const accept = String(req.headers.accept ?? "");
-      if (accept.includes("text/event-stream")) {
-        const sse = events
+      const wantSse = accept.includes("text/event-stream");
+      const wantFollow = wantSse && (q.follow === "1" || q.stream === "1");
+
+      if (wantFollow) {
+        reply.hijack();
+        reply.raw.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        });
+
+        let closed = false;
+        req.raw.on("close", () => {
+          closed = true;
+        });
+
+        const writeEvents = (rows: typeof initial) => {
+          for (const ev of rows) {
+            const payload = `id: ${ev.event_id}\nevent: ${ev.stage}\ndata: ${JSON.stringify(redactObject(ev))}\n\n`;
+            reply.raw.write(payload);
+            lastId = Math.max(lastId, Number(ev.event_id));
+          }
+        };
+
+        writeEvents(initial);
+        let ticks = 0;
+        while (!closed) {
+          const scoped = await journal.getRunScoped(id.workspaceId, runId);
+          if (TERMINAL_RUN_STATUSES.has(scoped.run.status)) {
+            const tail = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
+            writeEvents(tail);
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 750));
+          if (closed) break;
+          const nextRows = await journal.getRunEventsScoped(id.workspaceId, runId, lastId);
+          if (nextRows.length > 0) {
+            writeEvents(nextRows);
+          } else {
+            ticks += 1;
+            if (ticks % 20 === 0) {
+              reply.raw.write(": keepalive\n\n");
+            }
+          }
+        }
+        if (!closed) {
+          reply.raw.end();
+        }
+        return;
+      }
+
+      if (wantSse) {
+        const sse = initial
           .map(
             (ev) =>
               `id: ${ev.event_id}\nevent: ${ev.stage}\ndata: ${JSON.stringify(redactObject(ev))}\n\n`,
@@ -287,7 +350,7 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
           .header("Cache-Control", "no-cache")
           .send(sse);
       }
-      return { events: redactObject(events) };
+      return { events: redactObject(initial) };
     } catch (err) {
       if (err instanceof JournalError && err.code === "NOT_FOUND") {
         return sendApiError(reply, 404, "RUN_NOT_FOUND", "Run not found", req.id);
@@ -345,10 +408,12 @@ export async function createApiServer(opts: ApiServerOptions): Promise<FastifyIn
     }
     const { id: runId } = req.params as { id: string };
     try {
-      await journal.getRunScoped(id.workspaceId, runId);
       const outcome = opts.onReconcileRequested
-        ? await opts.onReconcileRequested(runId)
-        : { queued: true, runId };
+        ? await (async () => {
+            await journal.getRunScoped(id.workspaceId, runId);
+            return opts.onReconcileRequested!(runId);
+          })()
+        : await journal.requestReconcile(id.workspaceId, runId, id.subject);
       return reply.code(202).send(redactObject(outcome));
     } catch (err) {
       if (err instanceof JournalError && err.code === "NOT_FOUND") {

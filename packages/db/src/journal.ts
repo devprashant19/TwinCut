@@ -599,6 +599,125 @@ export class TwinCutJournal {
     });
   }
 
+  async isCancelRequested(runId: string): Promise<boolean> {
+    const res = await this.db.query<{ cancel_requested: boolean }>(
+      "SELECT cancel_requested FROM runs WHERE id = $1",
+      [runId],
+    );
+    return Boolean(res.rows[0]?.cancel_requested);
+  }
+
+  async requestReconcile(
+    workspaceId: string,
+    runId: string,
+    requestedBy: string,
+  ): Promise<{ queued: true; runId: string; eventId: number }> {
+    return this.db.withTransaction(async (tx) => {
+      const runRes = await tx.query<{ id: string }>(
+        "SELECT id FROM runs WHERE id = $1 AND workspace_id = $2",
+        [runId, workspaceId],
+      );
+      if (!runRes.rows[0]) {
+        throw new JournalError("NOT_FOUND", `Run ${runId} not found in workspace`);
+      }
+      const ev = await tx.query<{ event_id: number }>(
+        `INSERT INTO events (run_id, trial_id, stage, redacted_body_json)
+         VALUES ($1, NULL, 'RECONCILE_REQUESTED', $2::jsonb)
+         RETURNING event_id`,
+        [runId, JSON.stringify(redactObject({ requestedBy }))],
+      );
+      return { queued: true, runId, eventId: Number(ev.rows[0]!.event_id) };
+    });
+  }
+
+  async claimPendingReconcile(): Promise<{ runId: string; requestEventId: number } | null> {
+    const reqs = await this.db.query<{ run_id: string; event_id: number; status: RunStatus }>(
+      `SELECT e.run_id, e.event_id, r.status
+       FROM events e
+       JOIN runs r ON r.id = e.run_id
+       WHERE e.stage = 'RECONCILE_REQUESTED'
+         AND r.status NOT IN ('PREPARING', 'CAPTURING', 'RUNNING', 'CLEANING')
+       ORDER BY e.event_id ASC
+       LIMIT 25`,
+    );
+    for (const row of reqs.rows) {
+      const done = await this.db.query<{ event_id: number }>(
+        `SELECT event_id FROM events
+         WHERE run_id = $1 AND stage = 'RECONCILED' AND event_id > $2
+         LIMIT 1`,
+        [row.run_id, row.event_id],
+      );
+      if (done.rows.length === 0) {
+        return { runId: row.run_id, requestEventId: Number(row.event_id) };
+      }
+    }
+    return null;
+  }
+
+  async completeReconcile(
+    runId: string,
+    report: Record<string, unknown>,
+    cleanupDebt: number,
+  ): Promise<void> {
+    await this.db.withTransaction(async (tx) => {
+      await tx.query(
+        `UPDATE runs
+         SET cleanup_debt = $1, updated_at = NOW()
+         WHERE id = $2 AND status NOT IN ('PREPARING', 'CAPTURING', 'RUNNING')`,
+        [cleanupDebt, runId],
+      );
+      await tx.query(
+        `INSERT INTO events (run_id, trial_id, stage, redacted_body_json)
+         VALUES ($1, NULL, 'RECONCILED', $2::jsonb)`,
+        [runId, JSON.stringify(redactObject(report))],
+      );
+    });
+  }
+
+  async getAggregateMetrics(): Promise<{
+    queueDepth: number;
+    oldestPendingMs: number;
+    residualResources: number;
+    reconciliationsTotal: number;
+    trialCounts: Array<{ mode: TwinCutMode; observed: string; count: number }>;
+  }> {
+    const queuedRes = await this.db.query<{ created_at: string | Date }>(
+      "SELECT created_at FROM runs WHERE status IN ('QUEUED', 'PREPARING', 'CAPTURING', 'RUNNING', 'CLEANING') ORDER BY created_at ASC",
+    );
+    const queueDepth = queuedRes.rows.length;
+    const oldest = queuedRes.rows[0]?.created_at;
+    const oldestMs = oldest ? Math.max(0, Date.now() - new Date(oldest).getTime()) : 0;
+
+    const resRows = await this.db.query<{ kind: string }>(
+      "SELECT kind FROM resources WHERE removal_state IN ('ACTIVE', 'UNCERTAIN', 'QUARANTINED')",
+    );
+    const recRows = await this.db.query<{ event_id: number }>(
+      "SELECT event_id FROM events WHERE stage = 'RECONCILED'",
+    );
+    const trialRows = await this.db.query<{ mode: TwinCutMode; observed: string | null }>(
+      "SELECT r.mode, t.observed FROM trials t JOIN runs r ON r.id = t.run_id WHERE t.observed IS NOT NULL",
+    );
+    const grouped = new Map<string, { mode: TwinCutMode; observed: string; count: number }>();
+    for (const tr of trialRows.rows) {
+      if (!tr.observed) continue;
+      const key = `${tr.mode}|${tr.observed}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        grouped.set(key, { mode: tr.mode, observed: tr.observed, count: 1 });
+      }
+    }
+
+    return {
+      queueDepth,
+      oldestPendingMs: Math.round(oldestMs),
+      residualResources: resRows.rows.length,
+      reconciliationsTotal: recRows.rows.length,
+      trialCounts: [...grouped.values()],
+    };
+  }
+
   async listRunsScoped(
     workspaceId: string,
     options?: { mode?: TwinCutMode; status?: RunStatus; limit?: number },

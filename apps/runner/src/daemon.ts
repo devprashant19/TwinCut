@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -8,6 +9,7 @@ import {
 import { createPgPool, PgSqlExecutor, TwinCutJournal } from "@twincut/db";
 import type { MetricsRegistry, StructuredLogger } from "@twincut/telemetry";
 import { createVirtaxProvider, type VirtaxProvider } from "@twincut/virtax";
+import { CleanupCoordinator } from "./cleanup.js";
 import { createLocalProviderWithHarness, type PythonGuestHarness } from "./guest-bridge.js";
 import { runTwinCutSuite } from "./matrix.js";
 
@@ -35,6 +37,7 @@ export async function runRunnerDaemon(opts: {
   metrics: MetricsRegistry;
   pollIntervalMs?: number;
   leaseDurationMs?: number;
+  healthPort?: number;
   signal?: AbortSignal;
 }): Promise<void> {
   if (!opts.config.DATABASE_URL) {
@@ -50,6 +53,29 @@ export async function runRunnerDaemon(opts: {
   const workerId = `${os.hostname()}-${process.pid}`;
   const pollMs = opts.pollIntervalMs ?? 1500;
   const leaseMs = opts.leaseDurationMs ?? 600_000;
+  const healthPort = opts.healthPort ?? (process.env.RUNNER_HEALTH_PORT ? Number(process.env.RUNNER_HEALTH_PORT) : 0);
+
+  let healthServer: http.Server | null = null;
+  if (healthPort > 0) {
+    healthServer = http.createServer((req, res) => {
+      if (req.url === "/health/live") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, workerId, mode: opts.config.TWINCUT_MODE }));
+        return;
+      }
+      if (req.url === "/metrics") {
+        res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
+        res.end(opts.metrics.toPrometheusText());
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve, reject) => {
+      healthServer!.once("error", reject);
+      healthServer!.listen(healthPort, "0.0.0.0", () => resolve());
+    });
+  }
 
   let stopping = false;
   const stop = () => {
@@ -78,6 +104,27 @@ export async function runRunnerDaemon(opts: {
       }
 
       if (!claimed) {
+        try {
+          const pendingRec = await journal.claimPendingReconcile();
+          if (pendingRec) {
+            const cleanup = new CleanupCoordinator(provider, journal, cluster, opts.logger, opts.metrics, harness);
+            const baseline = await cleanup.captureBaseline();
+            const report = await cleanup.reconcileRun(baseline, pendingRec.runId, { dryRun: false, apply: true });
+            const debt = report.inventoryDiff.clean
+              ? 0
+              : report.inventoryDiff.residualOwnedMachines.length +
+                report.inventoryDiff.residualOwnedDisks.length +
+                report.inventoryDiff.residualOwnedPoints.length +
+                report.inventoryDiff.residualOwnedNetworks.length;
+            await journal.completeReconcile(pendingRec.runId, report as unknown as Record<string, unknown>, debt);
+            continue;
+          }
+        } catch (err) {
+          opts.logger.error("runner_reconcile_failed", {
+            errorCode: "RECONCILE_ERROR",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        }
         await new Promise((r) => setTimeout(r, pollMs));
         continue;
       }
@@ -103,6 +150,7 @@ export async function runRunnerDaemon(opts: {
 
         let overallClean = true;
         let overallVerified = true;
+        let wasCancelled = false;
 
         if (req.scenario === "retail-v1") {
           const manifest = loadRetailManifest();
@@ -110,6 +158,10 @@ export async function runRunnerDaemon(opts: {
             ? req.lineAliases
             : manifest.selectedLines.map((l) => l.lineAlias);
           for (const alias of aliases) {
+            if (await journal.isCancelRequested(claimed.id)) {
+              wasCancelled = true;
+              break;
+            }
             const line = manifest.selectedLines.find((l) => l.lineAlias === alias);
             if (!line) throw new Error(`Unknown retail line alias: ${alias}`);
             const res = await runTwinCutSuite(
@@ -134,6 +186,10 @@ export async function runRunnerDaemon(opts: {
             );
             overallClean = overallClean && res.cleanupClean;
             overallVerified = overallVerified && res.offlineVerification.ok;
+            if (res.cancelled) {
+              wasCancelled = true;
+              break;
+            }
           }
         } else {
           const res = await runTwinCutSuite(
@@ -152,12 +208,14 @@ export async function runRunnerDaemon(opts: {
           );
           overallClean = res.cleanupClean;
           overallVerified = res.offlineVerification.ok;
+          wasCancelled = Boolean(res.cancelled || (await journal.isCancelRequested(claimed.id)));
         }
 
+        const finalStatus = wasCancelled ? "CANCELLED" : overallClean && overallVerified ? "COMPLETED" : "FAILED";
         await journal.updateRunStatus(
           claimed.id,
           claimed.generation,
-          overallClean && overallVerified ? "COMPLETED" : "FAILED",
+          finalStatus,
           overallClean ? 0 : 1,
         );
       } catch (err) {
@@ -178,6 +236,9 @@ export async function runRunnerDaemon(opts: {
   } finally {
     process.off("SIGTERM", stop);
     process.off("SIGINT", stop);
+    if (healthServer) {
+      await new Promise<void>((resolve) => healthServer!.close(() => resolve()));
+    }
     await harness?.close();
     await provider.close();
     await pool.end();

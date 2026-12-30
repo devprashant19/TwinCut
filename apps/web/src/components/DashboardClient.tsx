@@ -152,11 +152,65 @@ export function DashboardClient({
 
   useEffect(() => {
     if (initialMode !== "live" || !authToken.trim() || !selectedRunId) return;
-    const id = setInterval(() => {
-      void fetchRunDetails(selectedRunId);
-    }, 3000);
-    return () => clearInterval(id);
-  });
+    let disposed = false;
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+    const ctrl = new AbortController();
+
+    const startPollingFallback = () => {
+      if (disposed || fallbackTimer) return;
+      setConnStatus("POLLING_FALLBACK");
+      fallbackTimer = setInterval(() => {
+        void fetchRunDetails(selectedRunId);
+      }, 3000);
+    };
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/v1/runs/${selectedRunId}/events?follow=1`, {
+          headers: {
+            Authorization: `Bearer ${authToken.trim()}`,
+            Accept: "text/event-stream",
+          },
+          signal: ctrl.signal,
+        });
+        if (!res.ok || !res.body) {
+          startPollingFallback();
+          return;
+        }
+        setConnStatus("SSE_LIVE");
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        while (!disposed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() ?? "";
+          let receivedEvent = false;
+          for (const frame of frames) {
+            if (frame.split("\n").some((ln) => ln.startsWith("data:"))) {
+              receivedEvent = true;
+            }
+          }
+          if (receivedEvent) {
+            await fetchRunDetails(selectedRunId);
+          }
+        }
+        if (!disposed) {
+          await fetchRunDetails(selectedRunId);
+        }
+      } catch {
+        startPollingFallback();
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      ctrl.abort();
+      if (fallbackTimer) clearInterval(fallbackTimer);
+    };
+  }, [initialMode, authToken, selectedRunId]);
 
   async function handleDownloadJson() {
     if (initialMode === "live" && authToken.trim() && selectedRunId) {
