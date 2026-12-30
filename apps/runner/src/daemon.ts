@@ -91,6 +91,9 @@ export async function runRunnerDaemon(opts: {
     cluster,
   });
 
+  // Requests that failed wait until every other one had its turn.
+  const failedReconciles = new Set<number>();
+
   try {
     while (!stopping) {
       let claimed = null;
@@ -104,9 +107,12 @@ export async function runRunnerDaemon(opts: {
       }
 
       if (!claimed) {
+        let reconcileId: number | undefined;
         try {
-          const pendingRec = await journal.claimPendingReconcile();
-          if (pendingRec) {
+          const pendingRec = await journal.claimPendingReconcile(failedReconciles);
+          if (!pendingRec) failedReconciles.clear();
+          else {
+            reconcileId = pendingRec.requestEventId;
             const cleanup = new CleanupCoordinator(provider, journal, cluster, opts.logger, opts.metrics, harness);
             const baseline = await cleanup.captureBaseline();
             const report = await cleanup.reconcileRun(baseline, pendingRec.runId, { dryRun: false, apply: true });
@@ -120,6 +126,7 @@ export async function runRunnerDaemon(opts: {
             continue;
           }
         } catch (err) {
+          if (reconcileId !== undefined) failedReconciles.add(reconcileId);
           opts.logger.error("runner_reconcile_failed", {
             errorCode: "RECONCILE_ERROR",
             detail: err instanceof Error ? err.message : String(err),

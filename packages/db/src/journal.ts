@@ -641,7 +641,8 @@ export class TwinCutJournal {
     });
   }
 
-  async claimPendingReconcile(): Promise<{ runId: string; requestEventId: number } | null> {
+  /** The oldest request that is not done and not among those to pass over. */
+  async claimPendingReconcile(passOver: ReadonlySet<number> = new Set()): Promise<{ runId: string; requestEventId: number } | null> {
     const pending = await this.db.query<{ run_id: string; event_id: number }>(
       `SELECT e.run_id, e.event_id
        FROM events e
@@ -655,10 +656,9 @@ export class TwinCutJournal {
        WHERE e.stage = 'RECONCILE_REQUESTED'
          AND r.status NOT IN ('PREPARING', 'CAPTURING', 'RUNNING', 'CLEANING')
          AND (d.last_done IS NULL OR d.last_done < e.event_id)
-       ORDER BY e.event_id ASC
-       LIMIT 1`,
+       ORDER BY e.event_id ASC`,
     );
-    const row = pending.rows[0];
+    const row = pending.rows.find((r) => !passOver.has(Number(r.event_id)));
     return row ? { runId: row.run_id, requestEventId: Number(row.event_id) } : null;
   }
 

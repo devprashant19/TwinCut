@@ -2,7 +2,7 @@
   "name": "twincut",
   "version": "1.0.0",
   "private": true,
-  "description": "TwinCut — Crash-consistent point-in-time recovery & fork-based rehearsal for distributed transactions",
+  "description": "Brings a lost Virtax machine back from an old point, up to the last byte, behind the connections its clients keep open",
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@10.20.0",

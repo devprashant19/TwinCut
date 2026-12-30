@@ -268,6 +268,8 @@ describe("Phase 05 relational journal, lease fencing, operation intents, and wor
     const reqB = await journal.requestReconcile(workspaceId, runB, "user-a");
     const reqA = await journal.requestReconcile(workspaceId, runA, "user-a");
     expect(await journal.claimPendingReconcile()).toEqual({ runId: runB, requestEventId: reqB.eventId });
+    expect(await journal.claimPendingReconcile(new Set([reqB.eventId]))).toEqual({ runId: runA, requestEventId: reqA.eventId });
+    expect(await journal.claimPendingReconcile(new Set([reqB.eventId, reqA.eventId]))).toBeNull();
     await journal.completeReconcile(runB, { applied: true }, 0);
     expect(await journal.claimPendingReconcile()).toEqual({ runId: runA, requestEventId: reqA.eventId });
     await journal.completeReconcile(runA, { applied: true }, 0);
