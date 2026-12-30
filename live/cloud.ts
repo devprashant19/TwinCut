@@ -108,10 +108,11 @@ export class Watched {
   private constructor(
     private readonly cloud: Cloud,
     readonly name: string,
+    private readonly show: (event: KeeperEvent) => void = (event) => console.log(JSON.stringify(event)),
   ) {}
 
-  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program">, options: KeeperOptions): Promise<Watched> {
-    const watched = new Watched(cloud, name);
+  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program">, options: KeeperOptions, show?: (event: KeeperEvent) => void): Promise<Watched> {
+    const watched = new Watched(cloud, name, show);
     const program = fs.readFileSync(new URL("../gate/target/release/twincut-gate", import.meta.url));
     watched.keeper = await Keeper.protect(cloud.client, name, { program, ...gate }, { ...options, tell: watched.tell });
     watched.running = watched.keeper.run();
@@ -140,7 +141,7 @@ export class Watched {
 
   private readonly tell = (event: KeeperEvent): void => {
     this.events.push(event);
-    console.log(JSON.stringify(event));
+    this.show(event);
   };
 
   /** The next event of this kind that happens after `since`. */
