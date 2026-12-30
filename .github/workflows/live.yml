@@ -30,6 +30,12 @@ jobs:
         run: ./live/install.sh
       - name: Lose Redis again and again under load
         run: pnpm tsx live/rounds.ts 8
+      - name: The same with requests that may race
+        if: always()
+        run: pnpm tsx live/rounds.ts 8 free
+      - name: What the gate costs
+        if: always()
+        run: pnpm tsx live/speed.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
