@@ -18,7 +18,7 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --probe-timeout MS      how long a restored machine may take to answer (15000)
       --stall MS              how long a replay may stand still (10000)
   twincut-gate ctl [--control SOCKET] COMMAND
-      status | mark-begin POINT | mark-end POINT | forget POINT | lost | restored POINT [paced] | quit
+      status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost | restored POINT [paced] | quit
 ";
 
 fn main() -> ExitCode {
@@ -100,7 +100,27 @@ fn ctl(args: &[String]) -> Result<(), String> {
         [flag, socket, words @ ..] if flag == "--control" => (socket.as_str(), words),
         words => ("/run/twincut-gate.sock", words),
     };
+    if words == ["watch"] {
+        return watch(socket);
+    }
     let answer = twincut_gate::control::send(socket.as_ref(), &words.join(" "))?;
     print!("{answer}");
     if answer.starts_with("{\"error\"") { Err(String::new()) } else { Ok(()) }
+}
+
+/// Prints the status whenever the state changes, until the gate or the reader is gone.
+fn watch(socket: &str) -> Result<(), String> {
+    use std::io::Write;
+    let state = |status: &str| status.split(",\"connections\"").next().map(str::to_owned);
+    let mut last = None;
+    loop {
+        let status = twincut_gate::control::send(socket.as_ref(), "status")?;
+        let now = state(&status);
+        if now != last {
+            let mut out = std::io::stdout().lock();
+            out.write_all(status.as_bytes()).and_then(|()| out.flush()).map_err(|e| e.to_string())?;
+            last = now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }

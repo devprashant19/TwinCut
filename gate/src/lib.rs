@@ -8,5 +8,6 @@ pub mod control;
 pub mod core;
 pub mod io;
 pub mod journal;
+pub mod pulse;
 pub mod sys;
 pub mod tape;

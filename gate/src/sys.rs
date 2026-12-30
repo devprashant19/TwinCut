@@ -271,6 +271,10 @@ pub fn rebuild(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedF
     Ok(fd)
 }
 
+pub const SYN: u8 = 2;
+pub const RST: u8 = 4;
+const ACK: u8 = 16;
+
 /// A socket that sees every TCP packet that arrives, and sends ones we write ourselves.
 pub struct Prober(OwnedFd);
 
@@ -280,6 +284,7 @@ pub struct Said {
     pub from: Addr,
     pub to: Addr,
     pub reset: bool,
+    pub syn: bool,
     pub next_out: u32,
     pub next_in: u32,
     pub window: u16,
@@ -297,19 +302,41 @@ impl Prober {
         self.0.as_raw_fd()
     }
 
+    /// Sees only what is sent to one of these two ports, so that it costs nothing beside other traffic.
+    pub fn only(self, ports: [u16; 2]) -> Result<Self> {
+        let op = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter { code: code as u16, jt, jf, k };
+        let mut program = [
+            op(libc::BPF_LDX | libc::BPF_B | libc::BPF_MSH, 0, 0, 0),
+            op(libc::BPF_LD | libc::BPF_H | libc::BPF_IND, 0, 0, 2),
+            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, 0, ports[0].into()),
+            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 1, ports[1].into()),
+            op(libc::BPF_RET | libc::BPF_K, 0, 0, 128),
+            op(libc::BPF_RET | libc::BPF_K, 0, 0, 0),
+        ];
+        let program = libc::sock_fprog { len: program.len() as u16, filter: program.as_mut_ptr() };
+        set(self.fd(), libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)?;
+        Ok(self)
+    }
+
     /// Sends one byte from far outside the window. TCP has to answer such a segment with an ACK that
     /// states what it will send next and what it expects next, and otherwise ignores it.
     pub fn ask(&self, e: &Ends, sent: u64, received: u64) -> Result<()> {
+        let seq = e.first_out.wrapping_add(sent as u32).wrapping_sub(0x3fff_ffff);
+        self.send(e.us, e.them, seq, e.first_in.wrapping_add(received as u32), ACK, 1)
+    }
+
+    pub fn send(&self, us: Addr, them: Addr, seq: u32, ack: u32, flags: u8, bytes: usize) -> Result<()> {
         let mut p = [0u8; 21];
-        p[0..2].copy_from_slice(&e.us.port.to_be_bytes());
-        p[2..4].copy_from_slice(&e.them.port.to_be_bytes());
-        p[4..8].copy_from_slice(&e.first_out.wrapping_add(sent as u32).wrapping_sub(0x3fff_ffff).to_be_bytes());
-        p[8..12].copy_from_slice(&e.first_in.wrapping_add(received as u32).to_be_bytes());
+        let p = &mut p[..20 + bytes];
+        p[0..2].copy_from_slice(&us.port.to_be_bytes());
+        p[2..4].copy_from_slice(&them.port.to_be_bytes());
+        p[4..8].copy_from_slice(&seq.to_be_bytes());
+        p[8..12].copy_from_slice(&ack.to_be_bytes());
         p[12] = 5 << 4;
-        p[13] = 0x10;
+        p[13] = flags;
         p[14..16].copy_from_slice(&1024u16.to_be_bytes());
         let mut sum = u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32;
-        let ips = [e.us.ip.octets(), e.them.ip.octets()].concat();
+        let ips = [us.ip.octets(), them.ip.octets()].concat();
         for pair in ips.chunks(2).chain(p.chunks(2)) {
             sum += u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]));
         }
@@ -317,7 +344,7 @@ impl Prober {
             sum = (sum & 0xffff) + (sum >> 16);
         }
         p[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
-        let to = Addr { port: 0, ..e.them }.raw();
+        let to = Addr { port: 0, ..them }.raw();
         // SAFETY: buffer and address are live.
         let n = unsafe { libc::sendto(self.fd(), p.as_ptr().cast(), p.len(), 0, (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) };
         if n < 0 { Err(Error::last_os_error()) } else { Ok(()) }
@@ -338,7 +365,8 @@ impl Prober {
             return Some(Said {
                 from: Addr { ip: ip(12), port: half(0) },
                 to: Addr { ip: ip(16), port: half(2) },
-                reset: t[13] & 4 != 0,
+                reset: t[13] & RST != 0,
+                syn: t[13] & SYN != 0,
                 next_out: word(4),
                 next_in: word(8),
                 window: half(14),
@@ -442,4 +470,14 @@ impl Poll {
         // SAFETY: the slice is live and its length is given.
         unsafe { libc::epoll_wait(self.0.as_raw_fd(), events.as_mut_ptr(), events.len() as i32, ms) }.max(0) as usize
     }
+}
+
+/// The address this host uses towards `to`.
+pub fn address_towards(to: Ipv4Addr) -> Result<Ipv4Addr> {
+    let fd = socket(libc::SOCK_DGRAM, 0)?;
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
+    let to = Addr { ip: to, port: 9 }.raw();
+    // SAFETY: `to` outlives the call. Connecting a datagram socket sends nothing.
+    check(unsafe { libc::connect(fd.as_raw_fd(), (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) })?;
+    Ok(name(fd.as_raw_fd(), false)?.ip)
 }

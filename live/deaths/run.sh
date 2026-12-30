@@ -16,10 +16,10 @@ die(){ # name, how
   vx machine exec "$m" -- sh -c 'cat /proc/sys/kernel/random/boot_id /proc/uptime' 2>&1 | tr '\n' ' '; echo
   vx machine logs "$m" 2>&1 | tail -4
 }
-vmm(){ pgrep -f "$1" | xargs -r ps -o pid=,comm=,args= -p | cut -c1-220; }
-ps -eo pid,comm,args | grep -iE "vmm|hypervisor|virtax" | grep -v grep | cut -c1-200
-die vmm 'vmm "$m"; sudo pkill -9 -f "$m"; echo "kill $?"'
-die command 'vx machine exec "$m" -- sh -c "kill -SEGV 1; kill -9 1; pkill -9 redis-server; ps"'
+# The process that runs a machine carries no name. It is the one that got a processor thread since.
+busy(){ for p in $(pgrep -x virtax-vmm); do [ "$(sudo ls /proc/$p/task | wc -l)" -gt "${1:-0}" ] && echo "$p $(sudo cat /proc/$p/task/*/comm | sort | uniq -c | tr -s ' \n' ' ') rss $(awk '/VmRSS/{print $2}' /proc/$p/status)"; done; }
+busy > before
+die vmm 'busy; p=$(sudo sh -c "for p in \$(pgrep -x virtax-vmm); do echo \$(awk \"/VmRSS/{print \\\$2}\" /proc/\$p/status) \$p; done" | sort -n | tail -1 | cut -d" " -f2); echo "kill $p"; sudo kill -9 "$p"'
 die panic 'timeout 5 vx machine exec "$m" -- sh -c "echo c > /proc/sysrq-trigger"'
-die forced 'vx machine stop --force "$m"'
-vx events --help 2>&1 | head -20
+die shutdown 'timeout 5 vx machine exec "$m" -- redis-cli shutdown nosave'
+die reboot 'timeout 5 vx machine exec "$m" -- sh -c "echo b > /proc/sysrq-trigger"'

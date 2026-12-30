@@ -3,6 +3,7 @@
 use crate::control::{self, Command};
 use crate::core::{Action, Answer, Core, Id, Near, Side, State, Turns};
 use crate::journal::{Entry, Journal};
+use crate::pulse::{Pulse, Verdict};
 use crate::sys::{self, Addr, Ends, Poll, Prober};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
@@ -10,7 +11,7 @@ use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub struct Config {
     pub machine: Ipv4Addr,
@@ -65,12 +66,16 @@ impl Sock {
     }
 }
 
+const SILENT: &str = "the machine does not answer";
+const SILENT_AFTER: Duration = Duration::from_secs(1);
+
 const NEAR: u64 = 1 << 56;
 const FAR: u64 = 2 << 56;
 const LISTEN: u64 = 3 << 56;
 const SERVICE: u64 = 4 << 56;
 const CONTROL: u64 = 5 << 56;
 const PROBE: u64 = 6 << 56;
+const PULSE: u64 = 7 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// A client that reads this slowly stops the machine from writing to it.
@@ -86,6 +91,15 @@ struct Probing {
     windows: HashMap<Id, u16>,
     began: u64,
     again: u64,
+}
+
+/// Something the machine did that a crash can fake. It counts once the machine was seen to be the
+/// same one, in a look that began afterwards.
+enum Claim {
+    Connected(Ends),
+    Opened(usize, OwnedFd, Ends),
+    Ended,
+    Broke,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -113,7 +127,11 @@ pub struct Gate {
     probing: Option<Probing>,
     closing: HashSet<Id>,
     failed: Option<String>,
-    /// The last sign that the machine cannot be reached.
+    pulse: Pulse,
+    claims: Vec<(u64, Id, Claim)>,
+    /// The machine was seen to listen.
+    up: bool,
+    /// Why the machine may be lost. Nothing new that it does counts from here on.
     suspect: Option<String>,
     times: Times,
     started: Instant,
@@ -153,6 +171,9 @@ impl Gate {
             poll.watch(fd.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
             listeners.push(fd);
         }
+        let machine = Addr { ip: config.machine, port: config.listen[0].1 };
+        let pulse = Pulse::new(Addr { ip: sys::address_towards(machine.ip)?, port: 0 }, machine)?;
+        poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
         let mut gate = Self {
             core,
             poll,
@@ -167,6 +188,9 @@ impl Gate {
             probing: None,
             closing: HashSet::new(),
             failed: None,
+            pulse,
+            claims: Vec::new(),
+            up: false,
             suspect: None,
             times: Times::default(),
             started: Instant::now(),
@@ -223,6 +247,10 @@ impl Gate {
             if !self.closing.is_empty() {
                 wait = wait.min(2);
             }
+            if self.core.state != State::Lost {
+                self.pulse.beat();
+                wait = wait.min(self.pulse.wait().as_millis() as u64 + 1);
+            }
             let n = self.poll.wait(&mut events, wait as i32);
             let now = self.now();
             self.core.tick(now);
@@ -234,6 +262,7 @@ impl Gate {
                     LISTEN => self.accept_client((token & !KIND) as usize)?,
                     SERVICE => self.accept_machine((token & !KIND) as usize)?,
                     PROBE => self.hear(),
+                    PULSE => self.feel()?,
                     _ => {
                         if self.command()? {
                             return Ok(());
@@ -241,6 +270,9 @@ impl Gate {
                     }
                 }
                 self.carry_out()?;
+            }
+            if self.up && self.suspect.is_none() && self.pulse.silent_for() > SILENT_AFTER {
+                self.suspect = Some(SILENT.into());
             }
             self.probe(now)?;
             self.finish_closing();
@@ -271,10 +303,56 @@ impl Gate {
                 continue;
             }
             let ends = sys::ends(fd.as_raw_fd())?;
-            let id = self.core.near_opened(self.config.services[i].0.port);
-            self.know_ends(id, ends)?;
-            self.near.insert(id, Sock::new(fd, false));
-            self.watch_near(id);
+            self.claim(0, Claim::Opened(i, fd, ends));
+        }
+        Ok(())
+    }
+
+    fn claim(&mut self, id: Id, what: Claim) {
+        self.claims.push((self.pulse.look(), id, what));
+    }
+
+    /// Looks whether the machine is still the one it was, and lets what it did count if so.
+    fn feel(&mut self) -> std::io::Result<()> {
+        while let Some((round, verdict)) = self.pulse.hear() {
+            match verdict {
+                Verdict::Another => self.suspect = Some("the machine started again and knows nothing of its connections".into()),
+                Verdict::Closed if self.up => self.suspect = Some("nothing listens in the machine any more".into()),
+                Verdict::Closed => {}
+                Verdict::Same if self.suspect.as_ref().is_some_and(|why| why != SILENT) => {}
+                Verdict::Same => {
+                    self.suspect = None;
+                    self.up = true;
+                    let (sure, open) = std::mem::take(&mut self.claims).into_iter().partition(|(from, ..)| *from <= round);
+                    self.claims = open;
+                    self.accept(sure)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn accept(&mut self, claims: Vec<(u64, Id, Claim)>) -> std::io::Result<()> {
+        for (_, id, claim) in claims {
+            match claim {
+                Claim::Opened(i, fd, ends) => {
+                    let id = self.core.near_opened(self.config.services[i].0.port);
+                    self.know_ends(id, ends)?;
+                    self.near.insert(id, Sock::new(fd, false));
+                    self.watch_near(id);
+                }
+                Claim::Connected(ends) => {
+                    if let Some(s) = self.near.get_mut(&id) {
+                        s.reading = true;
+                        self.know_ends(id, ends)?;
+                        self.core.near_connected(id);
+                        self.watch_near(id);
+                    }
+                }
+                Claim::Ended => self.core.near_ended(id),
+                Claim::Broke => self.core.near_broke(id),
+            }
+            self.carry_out()?;
         }
         Ok(())
     }
@@ -300,14 +378,16 @@ impl Gate {
                 Some(e) => Err(e),
             };
             match ends {
-                Ok(ends) => match self.know_ends(id, ends) {
-                    Ok(()) => self.core.near_connected(id),
-                    Err(e) => self.failed = Some(format!("the log: {e}")),
-                },
+                Ok(ends) => {
+                    s.reading = false;
+                    self.claim(id, Claim::Connected(ends));
+                }
                 Err(e) => {
                     self.near.remove(&id);
                     match e.kind() {
-                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset => self.core.near_broke(id),
+                        // It has not begun to listen yet.
+                        ErrorKind::ConnectionRefused if !self.up => self.core.near_unreachable(id),
+                        ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset => self.claim(id, Claim::Broke),
                         _ => self.core.near_unreachable(id),
                     }
                 }
@@ -331,7 +411,7 @@ impl Gate {
         match sys::read(s.fd.as_raw_fd(), &mut self.buffer) {
             Ok(0) => {
                 s.reading = false;
-                self.core.near_ended(id);
+                self.claim(id, Claim::Ended);
                 false
             }
             Ok(n) => {
@@ -343,7 +423,7 @@ impl Gate {
                 self.near.remove(&id);
                 self.closing.remove(&id);
                 if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::BrokenPipe) {
-                    self.core.near_broke(id);
+                    self.claim(id, Claim::Broke);
                 } else {
                     // The way to the machine is gone, not its end of the connection. Whoever watches
                     // the machine has to say whether it is lost.
@@ -571,6 +651,8 @@ impl Gate {
         }
         self.probing = None;
         self.suspect = None;
+        self.claims.clear();
+        self.up = false;
         self.service_listeners.clear();
         self.core.lost();
         self.closing.clear();
@@ -673,6 +755,7 @@ impl Gate {
                 }
             }
         }
+        self.pulse.forget();
         self.open_services().map_err(|e| e.to_string())?;
         self.core.go_on();
         Ok(())

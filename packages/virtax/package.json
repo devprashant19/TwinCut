@@ -18,6 +18,6 @@
   "dependencies": {
     "@twincut/contracts": "workspace:*",
     "@twincut/telemetry": "workspace:*",
-    "virtax": "0.1.25"
+    "virtax": "0.1.27"
   }
 }
