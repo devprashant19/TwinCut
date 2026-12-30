@@ -4,6 +4,15 @@ import type { SqlExecutor } from "./migrate.js";
 export * from "./migrate.js";
 export * from "./journal.js";
 
+function normalizePgResult<T>(res: { rows?: T[]; rowCount?: number | null } | Array<{ rows?: T[]; rowCount?: number | null }>): {
+  rows: T[];
+  rowCount: number;
+} {
+  const last = Array.isArray(res) ? res[res.length - 1] : res;
+  const rows = (last?.rows ?? []) as T[];
+  return { rows, rowCount: last?.rowCount ?? rows.length };
+}
+
 export class PgSqlExecutor implements SqlExecutor {
   constructor(private readonly pool: Pool) {}
 
@@ -12,7 +21,7 @@ export class PgSqlExecutor implements SqlExecutor {
     params?: readonly unknown[],
   ): Promise<{ rows: T[]; rowCount: number }> {
     const res = await this.pool.query<T & QueryResultRow>(text, params as unknown[] | undefined);
-    return { rows: res.rows as T[], rowCount: res.rowCount ?? res.rows.length };
+    return normalizePgResult<T>(res);
   }
 
   async withTransaction<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T> {
@@ -25,7 +34,7 @@ export class PgSqlExecutor implements SqlExecutor {
           params?: readonly unknown[],
         ) {
           const res = await client.query<R & QueryResultRow>(text, params as unknown[] | undefined);
-          return { rows: res.rows as R[], rowCount: res.rowCount ?? res.rows.length };
+          return normalizePgResult<R>(res);
         },
         withTransaction: async <U>(nested: (t: SqlExecutor) => Promise<U>) => nested(txExec),
       };
