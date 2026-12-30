@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { connect, type Client, type NetworkId } from "virtax";
 import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
-import { FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
+import { FOR, GATE_FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
 
 /** Stands in for the gate's program: it keeps the rules a keeper has to follow and complains when one is broken. */
 class FakeGate {
@@ -12,12 +12,14 @@ class FakeGate {
   refuses = new Set<string>();
   /** A request that this gate takes out at the next loss. */
   cut: string | null = null;
+  keeper: string | null = null;
+  bytes = 0;
   constructor(private readonly addressTaken: () => Promise<boolean>) {}
 
   async exec({ command }: FakeExec): Promise<FakeRan> {
     const words = command.slice(2);
     if (words[0] === "watch") return { output: `${this.status()}\n` };
-    if (words[0] !== "status") this.heard.push(words.join(" "));
+    if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" "));
     const error = await this.obey(words);
     return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
   }
@@ -32,7 +34,16 @@ class FakeGate {
       case "forget":
         this.points = this.points.filter((p) => p !== point);
         return undefined;
+      case "hold":
+        this.keeper ??= point;
+        return undefined;
+      case "release":
+        if (this.keeper === point) this.keeper = null;
+        return undefined;
       case "lost":
+        if (point && point !== (this.keeper ??= point)) return `keeper ${this.keeper} is at work`;
+        this.state = "lost";
+        return undefined;
       case "rewind":
         this.state = "lost";
         return undefined;
@@ -51,6 +62,8 @@ class FakeGate {
       state: this.state,
       why: this.state === "refused" ? "output byte 7 differs" : null,
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
+      log: { bytes: this.bytes, limit: 100 },
+      keeper: this.keeper,
       cut: this.cut,
       recovery: {},
     });
@@ -121,7 +134,7 @@ describe("keeper", () => {
     expect(after?.phase).toBe("running");
     expect(after?.labels).toEqual({ team: "a", [FOR]: "redis" });
     expect(after?.devices.find((d) => d.kind === "net")).toMatchObject({ ip: before?.devices.find((d) => d.kind === "net")?.ip });
-    expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual(["lost", `restored ${gate.points[0]}`]);
+    expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual([expect.stringMatching(/^lost \w{8}$/), `restored ${gate.points[0]}`]);
   });
 
   it("says which request was taken out, before it brings the machine back", async () => {
@@ -138,10 +151,63 @@ describe("keeper", () => {
   it.each(["at work", "alone"])("goes back to before a request when the keeper is %s", async (way) => {
     const keeper = await protect();
     const before = await kept();
-    if (way === "alone") expect(await keeper.rewind("FLUSHALL", 50)).toBe(true);
+    if (way === "alone") expect(await keeper.rewind("FLUSHALL")).toBe(true);
     else await during(keeper, async () => expect(await keeper.rewind("FLUSHALL")).toBe(true));
     expect(gate.heard.filter((h) => h.startsWith("re"))).toEqual([`rewind ${Buffer.from("FLUSHALL").toString("hex")}`, `restored ${gate.points[0]}`]);
     expect((await kept())?.id).not.toBe(before?.id);
+  });
+
+  it("lets one keeper work at a time, and another one take over", async () => {
+    await protect();
+    const keepers = [await resume(), await resume()];
+    const running = keepers.map((k) => k.run());
+    await until(() => gate.keeper !== null);
+    gate.state = "suspect";
+    await until(() => named("recovered").length === 1);
+    expect(gate.heard.filter((h) => h.startsWith("lost"))).toEqual([`lost ${gate.keeper}`]);
+    // The first one is gone: the gate has not heard from it for a while.
+    const first = gate.keeper;
+    keepers.find((k) => k["id"] === first)!.stop();
+    await until(() => gate.keeper !== first && gate.keeper !== null);
+    gate.state = "suspect";
+    await until(() => named("recovered").length === 2);
+    keepers.forEach((k) => k.stop());
+    expect(await Promise.all(running)).toEqual(["stopped", "stopped"]);
+    expect(named("lost")).toHaveLength(2);
+  });
+
+  it("leaves a rewind to the keeper that is at work elsewhere", async () => {
+    await protect();
+    const [elsewhere, here] = [await resume(), await resume()];
+    await during(elsewhere, async () => {
+      await until(() => gate.keeper !== null);
+      expect(await here.rewind("FLUSHALL")).toBe(true);
+    });
+    expect(gate.heard.filter((h) => h.startsWith("lost"))).toEqual([`lost ${elsewhere["id"]}`]);
+  });
+
+  it("takes the next point early when the log fills up, or when no point is left", async () => {
+    const keeper = await protect();
+    await during(keeper, async () => {
+      gate.bytes = 51;
+      await until(() => named("point").length === 2);
+      gate.bytes = 0;
+      gate.points = [];
+      await until(() => named("point").length === 3);
+      await new Promise((r) => setTimeout(r, 1500));
+    });
+    expect(named("point")).toHaveLength(3);
+  });
+
+  it("puts a new gate in place of one that was never finished", async () => {
+    const from = await client.image.oci("docker.io/library/alpine:3.20");
+    const devices = [client.machine.device.net({ network: net })];
+    const half = await client.machine.create({ name: "redis-gate", labels: { [GATE_FOR]: "redis" }, from, devices }, { wait: true });
+    await protect();
+    const gates = await client.machine.list({ labels: { [GATE_FOR]: "redis" } });
+    expect(gates).toHaveLength(1);
+    expect(gates[0]!.id).not.toBe("arrived" in half ? half.arrived.id : "");
+    expect(gate.points).toHaveLength(1);
   });
 
   it("leaves a machine alone that someone paused", async () => {

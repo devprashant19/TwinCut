@@ -14,8 +14,10 @@ export interface GateStatus {
   readonly why: string | null;
   readonly connections: number;
   readonly clients: number;
-  readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number };
+  readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
+  /** The keeper that is at work. No other one brings the machine back meanwhile. */
+  readonly keeper: string | null;
   /** The request that was taken out at the last loss, because the machine died of it twice. */
   readonly cut?: string | null;
   readonly recovery: {
@@ -83,8 +85,14 @@ export class Gate {
     return machine?.kind === "oci" ? new Gate(client, machine, netOf(machine).ip) : undefined;
   }
 
+  /** Whether it was set up to the end. Whoever began that may have died on the way. */
+  complete(): Promise<boolean> {
+    return this.client.machine.fs.exists(this.machine, `${HOME}/run`).catch(() => true);
+  }
+
   static async create(client: Client, kept: Kept, options: GateOptions): Promise<Gate> {
     const labels = { [GATE_FOR]: kept.name };
+    const memory = options.memory ?? 512 << 20;
     const image = await client.image.oci(options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
     const made = await client.machine.create(
       {
@@ -92,7 +100,7 @@ export class Gate {
         labels,
         from: image,
         cpus: options.cpus ?? 1,
-        memory: options.memory ?? 512 << 20,
+        memory,
         // It starts the gate again whenever it ends, and then from the log.
         command: ["sh", "-c"],
         args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`],
@@ -102,11 +110,11 @@ export class Gate {
     );
     if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the gate's machine did not start");
     const gate = new Gate(client, made.arrived, netOf(made.arrived).ip);
-    await gate.install(kept, options);
+    await gate.install(kept, options, memory);
     return gate;
   }
 
-  private async install(kept: Kept, options: GateOptions): Promise<void> {
+  private async install(kept: Kept, options: GateOptions, memory: number): Promise<void> {
     const fs = this.client.machine.fs;
     const words = [
       `${HOME}/gate run`,
@@ -116,6 +124,8 @@ export class Gate {
       `--turns ${options.turns ?? "strict"}`,
       `--patience ${options.patience ?? 100}`,
       `--log ${HOME}/log`,
+      // The rest is for what is on its way, and for the kernel.
+      `--hold ${Math.max(1, memory >> 22)}`,
       ...(options.sync ? ["--sync"] : []),
     ];
     if (words.some((word) => !/^[\w./:= -]+$/.test(word))) throw new Error("a port, address or number is not one");

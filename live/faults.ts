@@ -28,6 +28,14 @@ try: print("told", s.recv(100))
 except OSError as e: print(type(e).__name__)
 '`;
 
+/** A keeper in a process of its own, so that it can be killed. */
+const keeperProcess = (name: string) => {
+  const main = fileURLToPath(new URL("../apps/cli/src/main.ts", import.meta.url));
+  const child = spawn("pnpm", ["exec", "tsx", main, "keep", name, "--json", "--every", "3"], { stdio: ["ignore", "pipe", "inherit"], detached: true });
+  const said = (what: string) => new Promise<void>((done) => child.stdout.on("data", (d: Buffer) => String(d).includes(`"${what}"`) && done()));
+  return { said, kill: () => process.kill(-child.pid!, "SIGKILL") };
+};
+
 const lateCopies = async (cloud: Cloud, name: string, since: number) => {
   for (const end = Date.now() + 20_000; Date.now() < end; await sleep(2)) {
     const [machine] = await cloud.client.machine.list({ name });
@@ -70,20 +78,36 @@ const FAULTS: readonly Fault[] = [
     held: true,
     strike: async (cloud, name, kept) => {
       await kept.leave();
-      const main = fileURLToPath(new URL("../apps/cli/src/main.ts", import.meta.url));
-      const child = spawn("pnpm", ["exec", "tsx", main, "keep", name, "--json", "--every", "3"], { stdio: ["ignore", "pipe", "inherit"], detached: true });
-      const said = new Promise<void>((lost) => child.stdout.on("data", (d: Buffer) => String(d).includes('"lost"') && lost()));
+      const other = keeperProcess(name);
+      const said = other.said("lost");
       await sleep(4000);
       const at = Date.now();
       await cloud.lose(name, "kernel panic");
       await said;
       await sleep(Math.random() * 400);
-      process.kill(-child.pid!, "SIGKILL");
+      other.kill();
       console.log(`the keeper was killed ${Date.now() - at} ms after the machine`);
       await sleep(1000);
       const next = await Watched.takeOver(cloud, name, POINTS);
       await next.next("recovered", at);
       return next;
+    },
+  },
+  {
+    name: "the keeper dies together with the machine, and a second one stands by",
+    held: true,
+    strike: async (cloud, name, kept) => {
+      await kept.leave();
+      const first = keeperProcess(name);
+      await first.said("point");
+      const second = await Watched.takeOver(cloud, name, POINTS);
+      await sleep(2000);
+      if (second.events.length > 0) throw new Error(`two keepers were at work: ${JSON.stringify(second.events)}`);
+      const at = Date.now();
+      first.kill();
+      await cloud.lose(name, "kernel panic");
+      await second.next("recovered", at);
+      return second;
     },
   },
   {

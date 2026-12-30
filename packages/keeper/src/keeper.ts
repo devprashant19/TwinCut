@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { failed, type BlockDevice, type Client, type DiskId, type OciMachine, type OciPoint, type OciResume } from "virtax";
 import { FOR, Gate, GATE_FOR, netOf, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 
@@ -50,7 +51,12 @@ export class Keeper {
   private alarm: (() => void) | undefined;
   private alarmed = false;
   private nextPoint = 0;
+  private lastPoint = 0;
   private taken = 0;
+  private readonly id = randomUUID().slice(0, 8);
+  private running = false;
+  /** Whoever asks for the machine to be brought back while that is under way waits for the same thing. */
+  private recovering: Promise<boolean> | undefined;
 
   private constructor(
     private readonly client: Client,
@@ -65,7 +71,8 @@ export class Keeper {
   /** Puts a gate in front of a running machine, or finds the one that is there, and takes a first point. */
   static async protect(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
     const known = await Gate.find(client, name);
-    if (known) return Keeper.resume(client, name, options);
+    if (await known?.complete()) return Keeper.resume(client, name, options);
+    if (known) await removeMachine(client, known.machine.id, "all");
     const machine = await theOne(client, { name }, `no machine is called ${name}`);
     if (machine.phase !== "running") throw new Error(`${name} is ${machine.phase}`);
     const net = netOf(machine);
@@ -101,22 +108,57 @@ export class Keeper {
     this.raise();
   }
 
-  /** Keeps the machine until it is told to stop, or until no point brings the machine back. */
+  /**
+   * Keeps the machine until it is told to stop, or until no point brings the machine back. Any number of
+   * keepers may run for one machine: one is at work, and another takes over seconds after that one is gone.
+   */
   async run(): Promise<"stopped" | "given-up"> {
     void this.listen();
     void this.follow();
-    while (!this.stopping.signal.aborted) {
-      this.alarmed = false;
-      const why = await this.trouble();
-      if (why !== undefined) {
-        if (!(await this.recover(why))) return "given-up";
-      } else if (Date.now() >= this.nextPoint) {
-        await this.takePoint();
-      } else if (!this.alarmed) {
-        await this.quiet(Math.min(1000, this.nextPoint - Date.now()));
+    this.running = true;
+    try {
+      while (!this.stopping.signal.aborted) {
+        this.alarmed = false;
+        const status = await this.hold();
+        if (status.keeper !== this.id) {
+          await this.pause(500);
+          continue;
+        }
+        const why = await this.trouble(status);
+        if (why !== undefined) {
+          try {
+            if (!(await this.recover(why))) return "given-up";
+          } catch (error) {
+            // One that was held up for long enough finds another at work, and leaves it to that one.
+            if ((await this.hold()).keeper === this.id) throw error;
+          }
+        } else if (Date.now() >= this.due(status)) {
+          await this.takePoint();
+        } else if (!this.alarmed) {
+          await this.quiet(Math.min(1000, this.nextPoint - Date.now()));
+        }
       }
+      return "stopped";
+    } finally {
+      this.running = false;
+      await this.release();
     }
-    return "stopped";
+  }
+
+  /** Says that this keeper is at work, unless another one is. The answer tells which one it is. */
+  private async hold(): Promise<GateStatus> {
+    await this.gate.up();
+    return this.gate.command("hold", this.id);
+  }
+
+  private async release(): Promise<void> {
+    await this.gate.command("release", this.id).catch(() => undefined);
+  }
+
+  /** When the next point is due: sooner when the log fills up, as the gate gives points up once it is full. */
+  private due({ log, points }: GateStatus): number {
+    const soon = !points.some((p) => p.ready) || log.bytes > log.limit / 2;
+    return soon ? Math.min(this.nextPoint, this.lastPoint + 1000) : this.nextPoint;
   }
 
   // --- Noticing ---
@@ -168,8 +210,7 @@ export class Keeper {
   }
 
   /** Says why the machine has to be brought back, if it has to. */
-  private async trouble(): Promise<string | undefined> {
-    const status = await this.gate.up();
+  private async trouble(status: GateStatus): Promise<string | undefined> {
     const machine = await this.current();
     if (machine?.phase === "paused" || machine?.phase === "hibernated") return undefined;
     switch (status.state) {
@@ -194,18 +235,20 @@ export class Keeper {
 
   /**
    * Goes back to right before the last request that holds `text`, as if nothing had happened since. All
-   * connections break. What services were asked since stays done. A keeper that is at work, here or
-   * elsewhere, brings the machine back; if none does within `patience` ms, this one does.
+   * connections break. What services were asked since stays done. The keeper that is at work, here or
+   * elsewhere, brings the machine back. If none is, this one does.
    */
-  async rewind(text: string, patience = 3000): Promise<boolean> {
+  async rewind(text: string): Promise<boolean> {
     await this.gate.command("rewind", Buffer.from(text).toString("hex"));
     this.raise();
-    for (const end = Date.now() + patience; Date.now() < end; await this.pause(20)) {
-      if ((await this.gate.status()).state === "lost") continue;
-      for (const late = Date.now() + 60_000; Date.now() < late; await this.pause(50)) if ((await this.gate.settled()).state === "live") return true;
-      return false;
+    for (const end = Date.now() + 60_000; Date.now() < end; await this.pause(50)) {
+      const { state, keeper } = await (this.running ? this.gate.status() : this.hold());
+      if (state === "live") return true;
+      if (this.running && keeper === this.id && this.recovering) return this.recovering;
+      if (this.running || keeper !== this.id) continue;
+      return this.recover(`it goes back to before "${text}"`).finally(() => this.release());
     }
-    return this.recover(`it goes back to before "${text}"`);
+    return false;
   }
 
   // --- Points ---
@@ -215,7 +258,8 @@ export class Keeper {
   }
 
   async takePoint(): Promise<string | undefined> {
-    this.nextPoint = Date.now() + this.every;
+    this.lastPoint = Date.now();
+    this.nextPoint = this.lastPoint + this.every;
     const machine = await this.current();
     if (!machine) return undefined;
     const name = `${this.kept.name}-${Date.now().toString(36)}-${++this.taken}`;
@@ -247,7 +291,7 @@ export class Keeper {
       for (;;) {
         await this.quiet(500);
         this.alarmed = false;
-        const why = waiting.signal.aborted ? "" : await this.trouble();
+        const why = waiting.signal.aborted ? "" : await this.trouble(await (this.running ? this.hold() : this.gate.up()));
         if (why !== undefined) throw new Error(why);
       }
     };
@@ -273,12 +317,29 @@ export class Keeper {
 
   // --- Recovery ---
 
-  private async recover(why: string): Promise<boolean> {
+  private recover(why: string): Promise<boolean> {
+    if (this.recovering) return this.recovering;
+    // The gate has to hear from this keeper all the while, or another one would begin as well.
+    const beat = setInterval(() => void this.gate.command("hold", this.id).catch(() => undefined), 1000);
+    this.recovering = this.bringBack(why).finally(() => {
+      clearInterval(beat);
+      this.recovering = undefined;
+    });
+    return this.recovering;
+  }
+
+  /** Before each step that would undo what another keeper did. */
+  private async stillAtWork(): Promise<void> {
+    const { keeper } = await this.hold();
+    if (keeper !== this.id) throw new Error(`keeper ${keeper} is at work`);
+  }
+
+  private async bringBack(why: string): Promise<boolean> {
     this.tell({ what: "lost", why });
     const lostAt = Date.now();
     const clock = stopwatch();
     // The gate lets go of the old machine before anything else can answer at its address.
-    const { points, cut } = await this.gate.command("lost");
+    const { points, cut } = await this.gate.command("lost", this.id);
     if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
     const stored = new Map((await this.points()).map((p) => [p.name, p]));
@@ -290,10 +351,12 @@ export class Keeper {
       try {
         const disks = this.copies(point);
         disks.catch(() => undefined);
+        await this.stillAtWork();
         await this.clear();
         clock.lap("cleared");
         const image = await disks;
         clock.lap("copied");
+        await this.stillAtWork();
         await this.start(image);
         clock.lap("started");
         await this.gate.command("restored", name, ...(paced ? ["paced"] : []));
@@ -311,7 +374,7 @@ export class Keeper {
         last = reason(error);
       }
       this.tell({ what: "refused", point: name, paced, why: last });
-      await this.gate.command("lost");
+      await this.gate.command("lost", this.id);
     }
     this.tell({ what: "given-up", why: last });
     return false;
@@ -397,6 +460,8 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
     .sort((a, b) => takenAt(b.name ?? "") - takenAt(a.name ?? ""));
   if (!point) throw new Error(`${name} has no point`);
   const keeper = await Keeper.resume(client, name, options);
+  const { keeper: other } = await keeper["hold"]();
+  if (other !== keeper["id"]) throw new Error(`keeper ${other} is at work: stop it first`);
   await keeper["clear"]();
   await keeper["start"](await keeper["copies"](point));
   await removeMachine(client, old.machine.id, "all");
