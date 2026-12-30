@@ -176,6 +176,9 @@ pub struct Point {
     pub end: Option<Lsn>,
     /// Clients that the machine had not let in yet at `begin`, so it may not know them.
     pub outside: Vec<Id>,
+    /// How many connections the machine had ended shortly before, up to one more than its kernel
+    /// remembers for certain.
+    pub ended: usize,
 }
 
 /// What the restored kernel said about one connection.
@@ -315,6 +318,8 @@ pub struct Core {
     held: u64,
     /// The point that is being taken was given up for the limit.
     outgrown: bool,
+    /// When the machine last ended connections, also those that it ended again in a replay.
+    ended: VecDeque<u64>,
     /// When the last replay was over.
     caught_up: u64,
     /// Where the machine last began to say something before it died, and how often it died there.
@@ -353,6 +358,7 @@ impl Core {
             grown: 0,
             held: 0,
             outgrown: false,
+            ended: VecDeque::new(),
             caught_up: 0,
             fell_at: None,
             cut: None,
@@ -724,6 +730,10 @@ impl Core {
             self.conn(id).out_end = Some(lsn);
             self.end_turn(id);
         }
+        self.ended.push_back(self.now);
+        if self.ended.len() > MOST_REMEMBERED + 1 {
+            self.ended.pop_front();
+        }
         self.advance();
     }
 
@@ -812,7 +822,7 @@ impl Core {
         let low = self.records().find(|(_, r)| !certain(r)).map_or(self.end(), |(lsn, _)| lsn).min(self.cursor);
         let waits = |c: &Conn| c.side == Side::Client && matches!(c.near, Near::None | Near::Connecting);
         let outside = self.conns.iter().filter(|(_, c)| waits(c)).map(|(id, _)| *id).collect();
-        let p = Point { name: name.into(), low, begin: self.end(), end: None, outside };
+        let p = Point { name: name.into(), low, begin: self.end(), end: None, outside, ended: 0 };
         self.entries.push(Entry::Point(p.clone()));
         self.points.push(p);
         // Without a point before this one, the log may still hold what this one does not need.
@@ -825,8 +835,11 @@ impl Core {
         let end = self.end();
         let too_much =
             std::mem::take(&mut self.outgrown).then(|| format!("more than {} MiB went by before {name} was ready", self.limit >> 20));
+        let ended = self.ended.iter().filter(|at| **at + REMEMBERED_MS > self.now).count();
         let p = self.points.iter_mut().find(|p| p.name == name).ok_or(too_much.unwrap_or(format!("{name} is not marked")))?;
-        p.end.get_or_insert(end);
+        if p.end.is_none() {
+            (p.end, p.ended) = (Some(end), ended);
+        }
         self.entries.push(Entry::Point(p.clone()));
         self.release_ends();
         Ok(())
@@ -1090,9 +1103,7 @@ impl Core {
         let asked: HashSet<Id> = self.to_ask(name)?.into_iter().collect();
         let p = self.points.iter().find(|p| p.name == name).expect("checked by to_ask").clone();
         let end = p.end.expect("checked by to_ask");
-        let ended_at = self.log.get((end - self.first).saturating_sub(1) as usize).map_or(0, |r| r.at);
-        let ended = self.records().filter(|(lsn, r)| *lsn < end && r.kind == Kind::OutEnd && r.at + REMEMBERED_MS > ended_at).count();
-        let crowded = ended > MOST_REMEMBERED;
+        let crowded = p.ended > MOST_REMEMBERED;
         if p.low < self.first {
             return Err(format!("the log begins after {name}"));
         }
@@ -1159,6 +1170,8 @@ impl Core {
             (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (near, fed, written, in_end_sent, out_end_seen);
         }
         self.counts = Counts::default();
+        // Its kernel remembers what it did when the point was taken, as if no time had gone by.
+        self.ended = std::iter::repeat_n(self.now, p.ended).collect();
         self.cursor = p.low;
         self.pace = paced.then(|| self.now - self.log.get((p.low - self.first) as usize).map_or(self.now, |r| r.at));
         self.state = State::Replaying;

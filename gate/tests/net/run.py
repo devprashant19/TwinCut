@@ -143,12 +143,14 @@ def payments(l):
     assert not bad, bad[:3]; assert len(l.charges) == len(set(l.charges)), "charged twice"; assert sorted(l.charges) == sorted(orders), (len(l.charges), len(orders)); return f"{len(orders)} orders, {len(l.charges)} charges"
 def crowded(l):
     "a point whose kernel had too many ended connections to remember is refused"
-    stop = time.time() + 3
+    ended, stop = [], threading.Event()
     def one():
         try:
-            while time.time() < stop: s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close()
+            while not stop.is_set(): s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close(); ended.append(1)
         except (EOFError, OSError): pass
-    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; time.sleep(1.2); p = l.point(.15); time.sleep(.3); l.die(); s = l.recover(p); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
+    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; end = time.time() + 30
+    while len(ended) < 600: assert time.time() < end, len(ended); time.sleep(.02)
+    p = l.point(.15); time.sleep(.3); l.die(); s = l.recover(p); stop.set(); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
 def odd(l):
     "a machine that answers differently is refused, and nobody hears it"
     l.clients("--rate", "50", seconds=3); time.sleep(.3); p = l.point(); time.sleep(1); l.die(); s = l.recover(p, "--odd"); assert s["state"] == "refused", s; why = s["why"]

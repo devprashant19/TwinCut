@@ -316,3 +316,70 @@ fn nobody_is_read_while_the_machine_may_be_gone() {
     c.pause(false);
     assert_eq!(drain(&mut c), [Action::ReadFar(a)]);
 }
+
+/// A client that asks once, and the machine ends the connection.
+fn guest(c: &mut Core) -> Id {
+    let id = client(c);
+    ask(c, id, b"q\n");
+    c.near_bytes(id, b"r\n");
+    c.near_ended(id);
+    c.far_ended(id);
+    c.near_closed(id);
+    drain(c);
+    id
+}
+
+/// The copy's kernel knows none of the connections that the gate asks it about.
+fn knows_nobody(c: &mut Core, name: &str) -> Result<(), String> {
+    let answers = c.to_ask(name)?.into_iter().map(|id| (id, Answer::Unknown)).collect();
+    c.restored(name, false, &answers)
+}
+
+/// Takes a point while one client comes and goes, and loses the machine. The copy does not know that
+/// client: was it before its time, or has it been forgotten?
+fn crossing(c: &mut Core, name: &str) -> Result<(), String> {
+    c.mark_begin(name, |_| 0)?;
+    guest(c);
+    c.mark_end(name)?;
+    c.lost();
+    knows_nobody(c, name)
+}
+
+#[test]
+fn a_kernel_that_ended_many_connections_may_have_forgotten_one() {
+    let mut c = core();
+    (0..400).for_each(|_| _ = guest(&mut c));
+    crossing(&mut c, "few").unwrap();
+    // None of these is in the log any more when the point is taken.
+    let mut c = core();
+    (0..600).for_each(|_| _ = guest(&mut c));
+    let why = crossing(&mut c, "many").unwrap_err();
+    assert!(why.contains("came and went"), "{why}");
+    // A minute later its kernel has let go of them itself.
+    let mut c = core();
+    (0..600).for_each(|_| _ = guest(&mut c));
+    c.tick(60_001);
+    crossing(&mut c, "later").unwrap();
+}
+
+#[test]
+fn a_copy_remembers_what_it_ended_before_its_point_and_since() {
+    let mut c = core();
+    (0..300).for_each(|_| _ = guest(&mut c));
+    point(&mut c, "p");
+    let again: Vec<Id> = (0..300).map(|_| guest(&mut c)).collect();
+    // Long after that it is brought back, and ends the last 300 once more.
+    c.tick(600_000);
+    c.lost();
+    knows_nobody(&mut c, "p").unwrap();
+    c.go_on();
+    for id in again {
+        c.near_connected(id);
+        c.near_bytes(id, b"r\n");
+        c.near_ended(id);
+        drain(&mut c);
+    }
+    assert_eq!(c.state, State::Live);
+    let why = crossing(&mut c, "q").unwrap_err();
+    assert!(why.contains("came and went"), "{why}");
+}

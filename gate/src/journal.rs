@@ -168,7 +168,7 @@ impl Entry {
             Entry::Void { id } => o.n(9).n(*id),
             Entry::Gap { at } => o.n(10).n(*at),
             Entry::Point(p) => {
-                o.n(11).bytes(p.name.as_bytes()).n(p.low).n(p.begin).maybe(p.end).n(p.outside.len() as u64);
+                o.n(11).bytes(p.name.as_bytes()).n(p.low).n(p.begin).maybe(p.end).n(p.ended as u64).n(p.outside.len() as u64);
                 p.outside.iter().fold(&mut o, |o, id| o.n(*id))
             }
             Entry::Forget { name, first } => o.n(12).bytes(name.as_bytes()).n(*first),
@@ -212,6 +212,7 @@ impl Entry {
                 low: i.n()?,
                 begin: i.n()?,
                 end: i.maybe()?,
+                ended: i.n()? as usize,
                 outside: (0..i.n()?).map(|_| i.n()).collect::<Option<_>>()?,
             }),
             12 => Entry::Forget { name: i.name()?, first: i.n()? },
@@ -462,7 +463,7 @@ mod tests {
             Entry::Ends { id: 2, ends },
             Entry::In { id: 2, at: 13, bytes: b"PING\r\n".to_vec() },
             Entry::Out { id: 2, at: 14, bytes: b"+PONG\r\n".to_vec() },
-            Entry::Point(Point { name: "p".into(), low: 5, begin: 6, end: None, outside: vec![2, 9] }),
+            Entry::Point(Point { name: "p".into(), low: 5, begin: 6, end: None, outside: vec![2, 9], ended: 3 }),
             Entry::Forget { name: "p".into(), first: 5 },
             Entry::Gap { at: 14 },
             Entry::Cut { id: 2, lsn: 13 },

@@ -4,7 +4,7 @@ name: Live Virtax
 on:
   workflow_dispatch:
   push:
-    branches: [main, stitch]
+    branches: [main]
     paths: [gate/**, packages/keeper/**, live/**, proof/**, .github/workflows/live.yml]
 
 permissions:
