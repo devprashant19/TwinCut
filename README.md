@@ -28,8 +28,8 @@ flowchart LR
 
 - **Node.js**: `v22.15.1` (`pnpm 10.20.0`, TypeScript strict mode)
 - **Python**: `3.12.10` (`sqlite3` WAL mode, stdlib HTTP & control sockets)
-- **Virtax SDK**: `virtax@0.1.25` (verified over gRPC against `virtax/testing` `control()`)
-- **Terraform**: `nebius/nebius ~> 0.6.8` (`v0.6.103` validated)
+- **Virtax**: `v0.1.25` (`virtax@0.1.25` gRPC SDK + live `virtax-host-dkms` ABI 2 on Ubuntu 24.04 / Linux `7.0.0-1021-aws`)
+- **Terraform**: `nebius/nebius ~> 0.6.8` (`v0.6.103`) and `hashicorp/aws ~> 6.33` (`v6.75.0`)
 
 ## Quick Local Reproduction
 
@@ -58,7 +58,7 @@ make smoke MODE=local
 make inventory MODE=local
 ```
 
-## Live Nebius & Virtax Execution
+## Live Hybrid Nebius + AWS Execution
 
 ```sh
 make doctor MODE=live
@@ -67,10 +67,11 @@ make matrix MODE=live
 make reconcile RUN_ID=<uuid>
 ```
 
-## Limitations & Current Status
+## Verification & Scope Status
 
 - **Local Mode (`PASS`)**: All 24 matrix cells, shuffled order invariance, UCI `retail-v1` replay, Python SQLite guests, PostgreSQL relational journal/fencing, Fastify RBAC/SSE API, Next.js dashboard, and cleanup reconciliation pass locally.
-- **Live KVM / Nebius Deployment (`BLOCKED` in workstation environment)**: Real memory-bearing microVM forks require an authorized Linux (`kernel >= 6.17`, `/dev/kvm`) Virtax worker and `VIRTAX_API`/`VIRTAX_API_KEY`. Local simulations are explicitly labeled `mode: "local"` / `simulated: true` and are rejected by live mode.
+- **Live Hybrid Deployment (`PASS`)**: Verified end-to-end across a Nebius `eu-west1` management VM (`cpu-d3` `4vcpu-16gb`, Caddy TLS + Next.js + Fastify + PostgreSQL 16 + `serve-runner`) peered over an encrypted WireGuard tunnel (`10.99.0.1/24` <-> `10.99.0.2/24`) to an AWS `us-east-1` nested-KVM worker (`m8i-flex.2xlarge`, `virtax v0.1.25` bound strictly to `wg0`). All 72 scheduled live trials (`smoke`, `24` normal, `24` shuffled, `10` paired, `10` UCI `retail-v1`), cold-boot negative control, RBAC/SSE/cancel/backup-restore/restart drills, and post-evaluation cloud teardown (`0` remaining TwinCut resources) passed.
+- **Pure-Nebius Nested KVM Limitation**: Standard Nebius `cpu-d3` hypervisors in `eu-west1` do not expose nested AMD SVM (`/dev/kvm` absent), so pure-Nebius worker placement remains blocked until provider nested virtualization is enabled; `enable_worker = false` in [infra/terraform/nebius](infra/terraform/nebius/variables.tf) pairs Nebius management with [infra/terraform/aws-worker](infra/terraform/aws-worker/main.tf).
 
 ## Documentation
 

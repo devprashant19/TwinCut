@@ -9,5 +9,5 @@
 6. **2:05–2:30 (25s)** — Display the 24-cell matrix (`16 PASS, 3 DUP, 2 MISSING, 3 BLOCK`), shuffled invariance, and cold disk-only control (marker changes on cold boot).
 7. **2:30–2:50 (20s)** — Verify cleanup (`make inventory MODE=local`) and minimal one-command local reproduction (`make smoke MODE=local`).
 
-## Scope Disclosure
-Local mode executes authentic Python 3.12 + SQLite + HTTP guest transactions under `FakeVirtaxProvider`. Live microVM memory-bearing forks require an authorized Linux kernel `>= 6.17` KVM worker running `virtax`.
+## Scope & Recorded Live Evidence
+Local mode executes authentic Python 3.12 + SQLite + HTTP guest transactions under `FakeVirtaxProvider`. The recorded ~97s live demonstration captures actual `virtax v0.1.25` memory-bearing microVM forks, cold-boot negative control, live HTTPS Next.js console, 72/72 live evaluation metrics (`booking-v1` + `retail-v1`), and verified cloud teardown across the hybrid Nebius `eu-west1` + AWS `us-east-1` (`m8i-flex.2xlarge`) stack over WireGuard.
