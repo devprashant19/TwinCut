@@ -1,40 +1,54 @@
 /**
  * Postgres as it comes, and pgbench as it comes. The machine dies in the middle of open transactions.
  * pgbench gives up a client whose connection breaks, and it counts the transactions it was told of.
- * The history table has to hold exactly those.
+ * The history table has to hold exactly those. Before that, the same load runs without the gate, to
+ * see what the gate costs.
  *
- *   tsx live/postgres.ts [ROUNDS]
+ *   tsx live/postgres.ts [ROUNDS] [strict|free]
  */
+import type { NetState } from "virtax";
 import { Cloud, DEATHS, MIB, save, sleep, Watched } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 4);
+const turns = process.argv[3] === "free" ? "free" : "strict";
 const image = "docker.io/library/postgres:17-alpine";
 const cloud = await Cloud.open("postgres");
 let code = 1;
 try {
   const people = await cloud.machine("pg-clients", image, ["sleep", "infinity"], { memory: 512 * MIB });
-  await cloud.machine("postgres", image, ["--", "postgres", "-c", "shared_buffers=64MB"], { memory: 512 * MIB, env: { POSTGRES_HOST_AUTH_METHOD: "trust" } });
-  const kept = await Watched.keep(cloud, "postgres", { ports: [5432], excuse: ["postgres-key"] }, { every: 4000, keep: 3 });
+  const machine = await cloud.machine("postgres", image, ["--", "postgres", "-c", "shared_buffers=64MB"], { memory: 512 * MIB, env: { POSTGRES_HOST_AUTH_METHOD: "trust" } });
+  let address = machine.devices.find((d): d is NetState => d.kind === "net")!.ip;
   const psql = async (sql: string) => {
-    const r = await cloud.sh(people, `psql -h ${kept.address} -U postgres -Atqc "${sql}"`);
+    const r = await cloud.sh(people, `psql -h ${address} -U postgres -Atqc "${sql}"`);
     if (r.code !== 0) throw new Error(`${sql}: ${r.err}`);
     return r.out.trim();
   };
   for (let tries = 0; ; tries++) {
-    const ready = await cloud.sh(people, `pg_isready -h ${kept.address} -U postgres`);
+    const ready = await cloud.sh(people, `pg_isready -h ${address} -U postgres`);
     if (ready.code === 0 && (await psql("select 1").catch(() => "")) === "1") break;
     if (tries > 120) throw new Error("postgres did not come up");
     await sleep(500);
   }
-  console.log((await cloud.sh(people, `pgbench -h ${kept.address} -U postgres -i -s 5 -q postgres 2>&1 | tail -2`)).out);
+  const bench = (seconds: number) => cloud.sh(people, `pgbench -h ${address} -U postgres -N -M prepared -c 8 -j 2 -T ${seconds} --failures-detailed postgres 2>&1`);
+  const speed = (out: string) => Number(/tps = ([\d.]+)/.exec(out)?.[1] ?? NaN);
+  const fill = async () => console.log((await cloud.sh(people, `pgbench -h ${address} -U postgres -i -s 5 -q postgres 2>&1 | tail -2`)).out);
+  await fill();
+  const direct = speed((await bench(15)).out);
+
+  const kept = await Watched.keep(cloud, "postgres", { ports: [5432], excuse: ["postgres-key"], turns }, { every: 4000, keep: 3 });
+  address = kept.address;
+  await fill();
+  const gated = speed((await bench(15)).out);
+  await psql("truncate pgbench_history; update pgbench_accounts set abalance = 0 where abalance <> 0");
+  console.log({ direct, gated });
   // A session with state that lives only in memory: a temporary table inside an open transaction.
   await cloud.sh(people, "mkfifo /ask; sh -c 'sleep 100000 >/ask' >/dev/null 2>&1 &");
-  await cloud.sh(people, `sh -c 'psql -h ${kept.address} -U postgres -Atq </ask >/told 2>&1' >/dev/null 2>&1 &`);
+  await cloud.sh(people, `sh -c 'psql -h ${address} -U postgres -Atq </ask >/told 2>&1' >/dev/null 2>&1 &`);
   await cloud.sh(people, `echo "begin; create temp table held(n int); insert into held values (41); select n from held;" >/ask`);
   await sleep(500);
   await kept.next("point", Date.now());
 
-  const load = cloud.sh(people, `pgbench -h ${kept.address} -U postgres -N -M prepared -c 8 -j 2 -T ${rounds * 9} --failures-detailed postgres 2>&1`);
+  const load = bench(rounds * 9);
   await sleep(2000);
   const deaths = [];
   for (let i = 0; i < rounds; i++) {
@@ -61,7 +75,7 @@ try {
   };
   console.log(verdict);
   console.table(deaths);
-  save("postgres", { software: "postgres 17, pgbench -N -M prepared -c 8", rounds: deaths, verdict });
+  save(`postgres-${turns}`, { software: "postgres 17, pgbench -N -M prepared -c 8", turns, transactions_per_second: { direct, gated }, rounds: deaths, verdict });
   await kept.stop();
   const told = verdict.open_transaction_told.join();
   code = verdict.pgbench_counted > 0 && verdict.pgbench_counted === verdict.history_holds && verdict.failed === 0 && verdict.clients_aborted === 0 && verdict.accounts_match_history && told === "41,42" ? 0 : 1;
