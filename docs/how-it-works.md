@@ -1,0 +1,146 @@
+# How it works
+
+This page is for someone who wants to check the reasoning or change the code. The [README](../README.md) says what TwinCut does.
+
+**Machine** means the one that is kept. **Client** is whoever connects to it, **service** is whatever it connects to. A **point** is a Virtax point: memory, disks and sockets of one moment.
+
+## The log
+
+Everything that crosses the gate becomes a record in one log, in one order: a connection opened, bytes in, bytes out, an end, a break. Bytes are first written down and then passed on.
+
+One cursor delivers the log to the machine. While all is well it stands at the end. After a loss it is set back, and the same code brings the copy up to date. There is no second path for recovery that could differ from the first ([`core.rs`](../gate/src/core.rs)).
+
+What the cursor does at each record:
+
+| Record | While the machine is brought up to date |
+| --- | --- |
+| Bytes in | Skips what the copy has, gives it the rest |
+| Bytes out | Waits until the copy has said them, and compares |
+| A client connected | Connects, unless the copy already holds that connection |
+| The machine connected | Waits until the copy does it too |
+| An end or a break | The same, on the side that it came from |
+
+Three rules hold at every step:
+
+1. **An input is given only after every output before it was said again.** So the copy cannot see a request sooner than the machine did.
+2. **Nothing new leaves before the whole log was said again.** What a copy says past the end of the log is kept back until then.
+3. **The first byte that differs stops the gate.** A client never gets an answer from a copy that remembers something else.
+
+Rule 3 is what makes the rest safe to try. If any assumption on this page is wrong for some software, the copy says something else and is refused.
+
+## Where a point lies in the log
+
+Virtax answers a capture call in some milliseconds, and the point is ready some hundred milliseconds later. The moment it shows lies in between, and nobody tells the gate where. So the gate marks the log just before the call (`mark-begin`) and once the point is ready (`mark-end`), and the exact place is found later, for each connection by itself, from the copy.
+
+With the point the gate notes a **low** mark: the first record that the machine's kernel had not acknowledged at `mark-begin`. Everything before it is in the point for certain. The log from the low mark of the oldest kept point on is what has to be kept.
+
+A client that ends its side while a point is being taken makes a case that cannot be told apart afterwards. The gate holds such an end back until the point is ready.
+
+## Asking the copy
+
+The copy's kernel holds each connection as it was. It has no way to be asked, and TwinCut puts nothing in the machine. But TCP has to answer a segment that lies outside the window with an ACK, and that ACK states two numbers: what the kernel will send next, and what it expects next (RFC 9293, section 3.10.7.4). Minus the first numbers of the connection, that is how many bytes the copy has written and received.
+
+The gate sends one byte that lies a billion places before the window and gets this answer ([`sys.rs`](../gate/src/sys.rs), `ask`). The software in the copy never sees it. Each connection is asked twice, because a keepalive that crosses the question gives a number that is one too low.
+
+A reset as the answer means that the copy does not know the connection. That is right if it was opened after the point or had ended before it. If neither is so, this point is not used.
+
+One case needs more care: a client that came and went while the point was being taken. Was it after the point, so that its request has to be given again, or before, so that giving it again would count it twice? A kernel remembers a connection that it ended for a minute, so one it does not know came later. But it remembers only so many. The gate counts what the machine has ended in the last minute, also what a copy ended once more in a replay, and when that is more than the kernel is sure to hold, such a point is refused.
+
+## Joining
+
+The gate now makes a socket for each connection that starts at the copy's numbers. Linux allows this with `TCP_REPAIR`: a socket is given its addresses, sequence numbers and options, and is connected without a packet.
+
+Until all of them are there, the copy's kernel may send on a connection that has no socket at the gate. The gate's own kernel would answer with a reset, and the connection would be gone. So a routing rule lets only marked packets out to the machine, and only the gate's sockets are marked.
+
+Clients were connected to the gate the whole time. For them nothing happens but a wait.
+
+## The machine's door
+
+A server lets only so many connections wait until it accepts them. When its backlog is full, Linux drops every further attempt without a word, the gate's own looks at the machine as well. That makes a trap. A server that works through one connection after the other waits for the request of the one it holds. If the gate holds that request back, because an earlier one in the log cannot be delivered yet, both wait for ever.
+
+So the gate does two things. It connects to each port one client at a time, in the order in which they came, and the next one only once this one is up and the machine was seen to be the same. And it reads from a client only when the machine has let it in, so a request never stands in the log before the machine can take it. A copy accepts its connections in the same order as the machine did, because the log says which came first.
+
+An attempt that was dropped would be repeated by the kernel after one second, then two. The gate notices sooner: when the machine answers a look that began after the attempt, the attempt was dropped, and the gate tries again at once.
+
+A point can be taken while clients are at the door. The gate notes which, since the copy does not have to know them.
+
+## Turns
+
+When two requests are in the machine at once, it may handle them in either order. The log shows when they were given and when the answers came, but not the order in between. A copy that takes the other order counts differently and is refused.
+
+With **strict** turns, the default, the gate gives the machine one client request at a time. The next one follows when the answer begins, or after `--patience` (100 ms) when there is none, as with a blocking read. Answers from services are never held back, since the request that has the turn may be waiting for one.
+
+With **free** turns requests race. Even Redis, which has one thread, does not always take them in the same order again. The gate refuses such a recovery.
+
+## Is it still the same machine?
+
+Virtax starts a machine again after a kernel panic. It takes less than a second, the machine is called running all the while, and the new kernel answers at the same address. It answers old connections with resets and new ones with an empty memory. A gate that believed it would tell every client that its connection is gone.
+
+Linux gives a new kernel away. The first sequence number of a connection is a hash of its addresses with a secret that the kernel draws when it starts, plus a clock. The gate opens three connections from fixed ports ten times a second, reads the numbers and calls the attempts off before the software hears of them. The clock is the same in all three, so the *differences* between the numbers stay as they are for as long as that kernel lives ([`pulse.rs`](../gate/src/pulse.rs)).
+
+A crash can fake four things: that a connection was accepted, that the machine opened one, that it ended one, and that it broke one. None of them counts before a look that began afterwards shows the same kernel, with something listening. When a process is killed, its connections end one after the other and its listening port may be the last to go, so the gate waits until 10 ms went by without another end (and at most 100 ms), and looks then.
+
+The gate also takes the machine for lost after half a second without any answer. A busy machine whose backlog is full drops every new connection and is alive all the same. So a machine that does not answer the usual question is also sent an acknowledgement that belongs to nothing, and any kernel answers that with a reset. A copy that never answered so far gets more time, since its network may come up later than the machine.
+
+While the machine is suspect, or has not answered for 200 ms, nothing more is read from clients. What they send stays with them. Otherwise an upload to a dead machine could fill the log before anyone said that it is dead, and the points would go.
+
+The secret is part of the memory, so a copy has it too. A copy counts as brought up to date only after the gate has seen it there, and a point counts only after a look that began once the point was ready. Otherwise a machine that came up empty at the wrong moment could pass for the copy, or be captured as if it were the machine.
+
+The keeper hears of the rest from Virtax: machines that stop, are removed or go away with their server.
+
+## Calls to services
+
+The machine reaches a service through a port of the gate (`--service`). In a replay the copy opens the connection again and asks again. The gate compares the question with the log and gives the answer from the log. The service hears of it once.
+
+If the machine is lost between the question and the answer, the answer is waited for and logged as usual. The copy gets it in its place.
+
+## A request that kills the machine
+
+Bringing a copy up to date gives it the request that the machine died of, and it dies too. The gate notices when a copy dies soon after it caught up and has said nothing new. It then looks for the first unanswered request after the last thing that the machine began to say, takes it out of the log, puts a break of that connection in its place, and lets go of points that may hold the request.
+
+Is that allowed? The client of that request was told nothing, and now hears that its connection broke. The software did nothing after it that anyone saw. If that were wrong, a later byte would differ, and rule 3 would stop the gate.
+
+A copy that dies before it has caught up counts as well. One that never started does not.
+
+It is not done when the machine called a service, answered someone else or sent a message to anyone after the request: that may have been because of it. Then the keeper goes on trying, and `twincut start-over` is the way out.
+
+The rest of an answer that had begun earlier does not count as such a sign. The gate takes output for the rest of an answer if it follows within 100 ms. When a machine dies a third time at the same place, slower output passes for it too. If that guess is wrong, the copy will not say what the log holds, and is refused.
+
+The gate cannot tell this from two losses from outside within thirty seconds with the same request open both times. That client loses its connection too, and its request was not carried out.
+
+## Going back to a request
+
+A point is a moment every few seconds. A point and the log together are every moment since. `twincut rewind redis --before FLUSHALL` ends the log right before the last request that holds those bytes, and brings a copy up to that end. Every byte is compared on the way, as in any recovery.
+
+Clients were told of what came after, so their connections break. Services keep what they were asked in the meantime. It reaches back as far as the oldest kept point.
+
+## How much is kept
+
+The log from the oldest point on is held in the gate's memory, up to `--hold` MiB. The keeper sets that to a quarter of the gate's machine, so 128 MiB of 512. When the log is longer, the gate gives up points, the oldest first, and at last the only one. The keeper takes the next point early once half the room is used, at most once a second. So a machine that moves less than about 64 MB in a second always has a point. One that moves much more may have none, and is lost if it dies then.
+
+What is on its way is held besides the log. When either side of a connection is 1 MiB behind, the gate stops reading from the other side.
+
+## When the gate is lost
+
+The gate writes its log to a file. Each record has a checksum. A last record that was not written to its end is dropped, since nothing it describes was passed on. Any other damage makes the file unusable, because it might hide an answer that somebody was given.
+
+A gate that starts again reads the file. The clients' connections are gone, but the log and any point still rebuild every answer that was given. The gate's disk is written without waiting, which is enough when its process dies. With `--sync` nothing leaves before the disk has it, and then it also holds when the gate's whole machine dies.
+
+When the file has grown to a few times what the points need, it is written anew beside the old one and takes its name.
+
+## The keeper
+
+The keeper ([`keeper.ts`](../packages/keeper/src/keeper.ts)) takes the points and carries out recoveries. It keeps nothing to itself: what a machine needs to be made again is in a file on the gate's machine, and everything it makes has a label. It can be killed and started again, and the next one goes on from what the gate and the cluster hold. A half-made gate is removed, and a point that nobody waits for any more is given up when the next one begins.
+
+Several keepers may run for one machine. The one at work tells the gate so every second. Another one can take over once the gate has heard nothing for three seconds, and until then the gate refuses it every step of a recovery.
+
+The order in a recovery matters. The gate is told `lost` before anything new can take the machine's address. Otherwise the old connections of the gate would send to a kernel that does not know them.
+
+It tries the newest point, then the older ones, then the newest one again at the pace of the original, for software in which the order of events depends on time. If all are refused, it gives up. Clients still wait at that point, and nothing wrong has reached them.
+
+## How this is tested
+
+- [`model.rs`](../gate/tests/model.rs) runs the decisions against a simulated world: a server with shared state, clients, a payment service, points at any moment, deaths at any moment, requests that kill the server. It keeps its own books of what each client was told. `SEEDS=5000 cargo test --release` runs more of it.
+- [`run.py`](../gate/tests/net/run.py) runs the program with real sockets in network namespaces. The stand-in for a machine can save its memory and connections and start again from them.
+- [`live/`](../live) does it on Virtax with Redis, Postgres and Node.js, and kills machines in four ways: kernel panic, reset, the hypervisor's process killed, the machine removed.
+- [`proof/check.py`](../proof/check.py) reads what the clients wrote down and says whether one server, asked every question once, could have given those answers.

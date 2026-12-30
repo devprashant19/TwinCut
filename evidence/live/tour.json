@@ -1,0 +1,2376 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "scenes": [
+    {
+      "name": "a counter in Redis, one connection, and three ways to lose the machine",
+      "lines": [
+        {
+          "at": 1798665442220,
+          "who": "keeper",
+          "text": "point redis-myamyoh4-1"
+        },
+        {
+          "at": 1798665442393,
+          "who": "client",
+          "text": "1"
+        },
+        {
+          "at": 1798665442444,
+          "who": "client",
+          "text": "2"
+        },
+        {
+          "at": 1798665442495,
+          "who": "client",
+          "text": "3"
+        },
+        {
+          "at": 1798665442546,
+          "who": "client",
+          "text": "4"
+        },
+        {
+          "at": 1798665442597,
+          "who": "client",
+          "text": "5"
+        },
+        {
+          "at": 1798665442648,
+          "who": "client",
+          "text": "6"
+        },
+        {
+          "at": 1798665442699,
+          "who": "client",
+          "text": "7"
+        },
+        {
+          "at": 1798665442750,
+          "who": "client",
+          "text": "8"
+        },
+        {
+          "at": 1798665442801,
+          "who": "client",
+          "text": "9"
+        },
+        {
+          "at": 1798665442852,
+          "who": "client",
+          "text": "10"
+        },
+        {
+          "at": 1798665442903,
+          "who": "client",
+          "text": "11"
+        },
+        {
+          "at": 1798665442954,
+          "who": "client",
+          "text": "12"
+        },
+        {
+          "at": 1798665443005,
+          "who": "client",
+          "text": "13"
+        },
+        {
+          "at": 1798665443056,
+          "who": "client",
+          "text": "14"
+        },
+        {
+          "at": 1798665443107,
+          "who": "client",
+          "text": "15"
+        },
+        {
+          "at": 1798665443158,
+          "who": "client",
+          "text": "16"
+        },
+        {
+          "at": 1798665443209,
+          "who": "client",
+          "text": "17"
+        },
+        {
+          "at": 1798665443259,
+          "who": "client",
+          "text": "18"
+        },
+        {
+          "at": 1798665443310,
+          "who": "client",
+          "text": "19"
+        },
+        {
+          "at": 1798665443361,
+          "who": "client",
+          "text": "20"
+        },
+        {
+          "at": 1798665443412,
+          "who": "client",
+          "text": "21"
+        },
+        {
+          "at": 1798665443462,
+          "who": "client",
+          "text": "22"
+        },
+        {
+          "at": 1798665443514,
+          "who": "client",
+          "text": "23"
+        },
+        {
+          "at": 1798665443564,
+          "who": "client",
+          "text": "24"
+        },
+        {
+          "at": 1798665443616,
+          "who": "client",
+          "text": "25"
+        },
+        {
+          "at": 1798665443667,
+          "who": "client",
+          "text": "26"
+        },
+        {
+          "at": 1798665443718,
+          "who": "client",
+          "text": "27"
+        },
+        {
+          "at": 1798665443768,
+          "who": "client",
+          "text": "28"
+        },
+        {
+          "at": 1798665443819,
+          "who": "client",
+          "text": "29"
+        },
+        {
+          "at": 1798665443870,
+          "who": "client",
+          "text": "30"
+        },
+        {
+          "at": 1798665443921,
+          "who": "client",
+          "text": "31"
+        },
+        {
+          "at": 1798665443972,
+          "who": "client",
+          "text": "32"
+        },
+        {
+          "at": 1798665444023,
+          "who": "client",
+          "text": "33"
+        },
+        {
+          "at": 1798665444074,
+          "who": "client",
+          "text": "34"
+        },
+        {
+          "at": 1798665444125,
+          "who": "client",
+          "text": "35"
+        },
+        {
+          "at": 1798665444175,
+          "who": "client",
+          "text": "36"
+        },
+        {
+          "at": 1798665444226,
+          "who": "client",
+          "text": "37"
+        },
+        {
+          "at": 1798665444277,
+          "who": "client",
+          "text": "38"
+        },
+        {
+          "at": 1798665444328,
+          "who": "client",
+          "text": "39"
+        },
+        {
+          "at": 1798665444379,
+          "who": "client",
+          "text": "40"
+        },
+        {
+          "at": 1798665444430,
+          "who": "client",
+          "text": "41"
+        },
+        {
+          "at": 1798665444481,
+          "who": "client",
+          "text": "42"
+        },
+        {
+          "at": 1798665444532,
+          "who": "client",
+          "text": "43"
+        },
+        {
+          "at": 1798665444582,
+          "who": "client",
+          "text": "44"
+        },
+        {
+          "at": 1798665444633,
+          "who": "client",
+          "text": "45"
+        },
+        {
+          "at": 1798665444684,
+          "who": "client",
+          "text": "46"
+        },
+        {
+          "at": 1798665444735,
+          "who": "client",
+          "text": "47"
+        },
+        {
+          "at": 1798665444786,
+          "who": "client",
+          "text": "48"
+        },
+        {
+          "at": 1798665444837,
+          "who": "client",
+          "text": "49"
+        },
+        {
+          "at": 1798665444893,
+          "who": "client",
+          "text": "50"
+        },
+        {
+          "at": 1798665444960,
+          "who": "client",
+          "text": "51"
+        },
+        {
+          "at": 1798665445011,
+          "who": "client",
+          "text": "52"
+        },
+        {
+          "at": 1798665445062,
+          "who": "client",
+          "text": "53"
+        },
+        {
+          "at": 1798665445079,
+          "who": "keeper",
+          "text": "point redis-myamyrkg-2"
+        },
+        {
+          "at": 1798665445113,
+          "who": "client",
+          "text": "54"
+        },
+        {
+          "at": 1798665445164,
+          "who": "client",
+          "text": "55"
+        },
+        {
+          "at": 1798665445215,
+          "who": "client",
+          "text": "56"
+        },
+        {
+          "at": 1798665445266,
+          "who": "client",
+          "text": "57"
+        },
+        {
+          "at": 1798665445316,
+          "who": "client",
+          "text": "58"
+        },
+        {
+          "at": 1798665445367,
+          "who": "client",
+          "text": "59"
+        },
+        {
+          "at": 1798665445418,
+          "who": "client",
+          "text": "60"
+        },
+        {
+          "at": 1798665445469,
+          "who": "client",
+          "text": "61"
+        },
+        {
+          "at": 1798665445520,
+          "who": "client",
+          "text": "62"
+        },
+        {
+          "at": 1798665445570,
+          "who": "client",
+          "text": "63"
+        },
+        {
+          "at": 1798665445622,
+          "who": "client",
+          "text": "64"
+        },
+        {
+          "at": 1798665445672,
+          "who": "client",
+          "text": "65"
+        },
+        {
+          "at": 1798665445723,
+          "who": "client",
+          "text": "66"
+        },
+        {
+          "at": 1798665445774,
+          "who": "client",
+          "text": "67"
+        },
+        {
+          "at": 1798665445827,
+          "who": "client",
+          "text": "68"
+        },
+        {
+          "at": 1798665445878,
+          "who": "client",
+          "text": "69"
+        },
+        {
+          "at": 1798665445929,
+          "who": "client",
+          "text": "70"
+        },
+        {
+          "at": 1798665445980,
+          "who": "client",
+          "text": "71"
+        },
+        {
+          "at": 1798665446031,
+          "who": "client",
+          "text": "72"
+        },
+        {
+          "at": 1798665446082,
+          "who": "client",
+          "text": "73"
+        },
+        {
+          "at": 1798665446133,
+          "who": "client",
+          "text": "74"
+        },
+        {
+          "at": 1798665446185,
+          "who": "client",
+          "text": "75"
+        },
+        {
+          "at": 1798665446235,
+          "who": "client",
+          "text": "76"
+        },
+        {
+          "at": 1798665446287,
+          "who": "client",
+          "text": "77"
+        },
+        {
+          "at": 1798665446338,
+          "who": "client",
+          "text": "78"
+        },
+        {
+          "at": 1798665446388,
+          "who": "client",
+          "text": "79"
+        },
+        {
+          "at": 1798665446439,
+          "who": "client",
+          "text": "80"
+        },
+        {
+          "at": 1798665446491,
+          "who": "client",
+          "text": "81"
+        },
+        {
+          "at": 1798665446542,
+          "who": "client",
+          "text": "82"
+        },
+        {
+          "at": 1798665446593,
+          "who": "client",
+          "text": "83"
+        },
+        {
+          "at": 1798665446643,
+          "who": "client",
+          "text": "84"
+        },
+        {
+          "at": 1798665446694,
+          "who": "client",
+          "text": "85"
+        },
+        {
+          "at": 1798665446746,
+          "who": "client",
+          "text": "86"
+        },
+        {
+          "at": 1798665446797,
+          "who": "client",
+          "text": "87"
+        },
+        {
+          "at": 1798665446848,
+          "who": "client",
+          "text": "88"
+        },
+        {
+          "at": 1798665446899,
+          "who": "client",
+          "text": "89"
+        },
+        {
+          "at": 1798665446950,
+          "who": "client",
+          "text": "90"
+        },
+        {
+          "at": 1798665447002,
+          "who": "client",
+          "text": "91"
+        },
+        {
+          "at": 1798665447052,
+          "who": "client",
+          "text": "92"
+        },
+        {
+          "at": 1798665447103,
+          "who": "client",
+          "text": "93"
+        },
+        {
+          "at": 1798665447154,
+          "who": "client",
+          "text": "94"
+        },
+        {
+          "at": 1798665447205,
+          "who": "client",
+          "text": "95"
+        },
+        {
+          "at": 1798665447256,
+          "who": "client",
+          "text": "96"
+        },
+        {
+          "at": 1798665447307,
+          "who": "client",
+          "text": "97"
+        },
+        {
+          "at": 1798665447358,
+          "who": "client",
+          "text": "98"
+        },
+        {
+          "at": 1798665447408,
+          "who": "client",
+          "text": "99"
+        },
+        {
+          "at": 1798665447459,
+          "who": "client",
+          "text": "100"
+        },
+        {
+          "at": 1798665447510,
+          "who": "client",
+          "text": "101"
+        },
+        {
+          "at": 1798665447561,
+          "who": "client",
+          "text": "102"
+        },
+        {
+          "at": 1798665447612,
+          "who": "client",
+          "text": "103"
+        },
+        {
+          "at": 1798665447663,
+          "who": "client",
+          "text": "104"
+        },
+        {
+          "at": 1798665447714,
+          "who": "client",
+          "text": "105"
+        },
+        {
+          "at": 1798665447765,
+          "who": "client",
+          "text": "106"
+        },
+        {
+          "at": 1798665447815,
+          "who": "client",
+          "text": "107"
+        },
+        {
+          "at": 1798665447866,
+          "who": "client",
+          "text": "108"
+        },
+        {
+          "at": 1798665447917,
+          "who": "client",
+          "text": "109"
+        },
+        {
+          "at": 1798665447968,
+          "who": "client",
+          "text": "110"
+        },
+        {
+          "at": 1798665448019,
+          "who": "client",
+          "text": "111"
+        },
+        {
+          "at": 1798665448069,
+          "who": "client",
+          "text": "112"
+        },
+        {
+          "at": 1798665448121,
+          "who": "client",
+          "text": "113"
+        },
+        {
+          "at": 1798665448171,
+          "who": "client",
+          "text": "114"
+        },
+        {
+          "at": 1798665448222,
+          "who": "client",
+          "text": "115"
+        },
+        {
+          "at": 1798665448229,
+          "who": "operator",
+          "text": "echo c > /proc/sysrq-trigger"
+        },
+        {
+          "at": 1798665448274,
+          "who": "client",
+          "text": "116"
+        },
+        {
+          "at": 1798665448755,
+          "who": "keeper",
+          "text": "LOST: the machine does not answer"
+        },
+        {
+          "at": 1798665450166,
+          "who": "client",
+          "text": "117"
+        },
+        {
+          "at": 1798665450183,
+          "who": "keeper",
+          "text": "BACK from redis-myamyrkg-2, 3.9 s old: 871 bytes fed again, 347 compared, away for 1406 ms"
+        },
+        {
+          "at": 1798665450257,
+          "who": "client",
+          "text": "118"
+        },
+        {
+          "at": 1798665450310,
+          "who": "client",
+          "text": "119"
+        },
+        {
+          "at": 1798665450361,
+          "who": "client",
+          "text": "120"
+        },
+        {
+          "at": 1798665450374,
+          "who": "keeper",
+          "text": "point redis-myamyvo7-3"
+        },
+        {
+          "at": 1798665450412,
+          "who": "client",
+          "text": "121"
+        },
+        {
+          "at": 1798665450463,
+          "who": "client",
+          "text": "122"
+        },
+        {
+          "at": 1798665450514,
+          "who": "client",
+          "text": "123"
+        },
+        {
+          "at": 1798665450565,
+          "who": "client",
+          "text": "124"
+        },
+        {
+          "at": 1798665450615,
+          "who": "client",
+          "text": "125"
+        },
+        {
+          "at": 1798665450666,
+          "who": "client",
+          "text": "126"
+        },
+        {
+          "at": 1798665450717,
+          "who": "client",
+          "text": "127"
+        },
+        {
+          "at": 1798665450768,
+          "who": "client",
+          "text": "128"
+        },
+        {
+          "at": 1798665450819,
+          "who": "client",
+          "text": "129"
+        },
+        {
+          "at": 1798665450870,
+          "who": "client",
+          "text": "130"
+        },
+        {
+          "at": 1798665450921,
+          "who": "client",
+          "text": "131"
+        },
+        {
+          "at": 1798665450972,
+          "who": "client",
+          "text": "132"
+        },
+        {
+          "at": 1798665451022,
+          "who": "client",
+          "text": "133"
+        },
+        {
+          "at": 1798665451073,
+          "who": "client",
+          "text": "134"
+        },
+        {
+          "at": 1798665451124,
+          "who": "client",
+          "text": "135"
+        },
+        {
+          "at": 1798665451175,
+          "who": "client",
+          "text": "136"
+        },
+        {
+          "at": 1798665451227,
+          "who": "client",
+          "text": "137"
+        },
+        {
+          "at": 1798665451277,
+          "who": "client",
+          "text": "138"
+        },
+        {
+          "at": 1798665451328,
+          "who": "client",
+          "text": "139"
+        },
+        {
+          "at": 1798665451379,
+          "who": "client",
+          "text": "140"
+        },
+        {
+          "at": 1798665451430,
+          "who": "client",
+          "text": "141"
+        },
+        {
+          "at": 1798665451481,
+          "who": "client",
+          "text": "142"
+        },
+        {
+          "at": 1798665451531,
+          "who": "client",
+          "text": "143"
+        },
+        {
+          "at": 1798665451582,
+          "who": "client",
+          "text": "144"
+        },
+        {
+          "at": 1798665451633,
+          "who": "client",
+          "text": "145"
+        },
+        {
+          "at": 1798665451684,
+          "who": "client",
+          "text": "146"
+        },
+        {
+          "at": 1798665451735,
+          "who": "client",
+          "text": "147"
+        },
+        {
+          "at": 1798665451786,
+          "who": "client",
+          "text": "148"
+        },
+        {
+          "at": 1798665451837,
+          "who": "client",
+          "text": "149"
+        },
+        {
+          "at": 1798665451888,
+          "who": "client",
+          "text": "150"
+        },
+        {
+          "at": 1798665451939,
+          "who": "client",
+          "text": "151"
+        },
+        {
+          "at": 1798665451990,
+          "who": "client",
+          "text": "152"
+        },
+        {
+          "at": 1798665452041,
+          "who": "client",
+          "text": "153"
+        },
+        {
+          "at": 1798665452092,
+          "who": "client",
+          "text": "154"
+        },
+        {
+          "at": 1798665452143,
+          "who": "client",
+          "text": "155"
+        },
+        {
+          "at": 1798665452194,
+          "who": "client",
+          "text": "156"
+        },
+        {
+          "at": 1798665452245,
+          "who": "client",
+          "text": "157"
+        },
+        {
+          "at": 1798665452295,
+          "who": "client",
+          "text": "158"
+        },
+        {
+          "at": 1798665452346,
+          "who": "client",
+          "text": "159"
+        },
+        {
+          "at": 1798665452397,
+          "who": "client",
+          "text": "160"
+        },
+        {
+          "at": 1798665452448,
+          "who": "client",
+          "text": "161"
+        },
+        {
+          "at": 1798665452499,
+          "who": "client",
+          "text": "162"
+        },
+        {
+          "at": 1798665452550,
+          "who": "client",
+          "text": "163"
+        },
+        {
+          "at": 1798665452601,
+          "who": "client",
+          "text": "164"
+        },
+        {
+          "at": 1798665452652,
+          "who": "client",
+          "text": "165"
+        },
+        {
+          "at": 1798665452703,
+          "who": "client",
+          "text": "166"
+        },
+        {
+          "at": 1798665452754,
+          "who": "client",
+          "text": "167"
+        },
+        {
+          "at": 1798665452805,
+          "who": "client",
+          "text": "168"
+        },
+        {
+          "at": 1798665452856,
+          "who": "client",
+          "text": "169"
+        },
+        {
+          "at": 1798665452906,
+          "who": "client",
+          "text": "170"
+        },
+        {
+          "at": 1798665452957,
+          "who": "client",
+          "text": "171"
+        },
+        {
+          "at": 1798665453008,
+          "who": "client",
+          "text": "172"
+        },
+        {
+          "at": 1798665453059,
+          "who": "client",
+          "text": "173"
+        },
+        {
+          "at": 1798665453110,
+          "who": "client",
+          "text": "174"
+        },
+        {
+          "at": 1798665453161,
+          "who": "client",
+          "text": "175"
+        },
+        {
+          "at": 1798665453212,
+          "who": "client",
+          "text": "176"
+        },
+        {
+          "at": 1798665453263,
+          "who": "client",
+          "text": "177"
+        },
+        {
+          "at": 1798665453313,
+          "who": "client",
+          "text": "178"
+        },
+        {
+          "at": 1798665453364,
+          "who": "client",
+          "text": "179"
+        },
+        {
+          "at": 1798665453378,
+          "who": "operator",
+          "text": "kill -9 (the process that runs the machine)"
+        },
+        {
+          "at": 1798665453936,
+          "who": "keeper",
+          "text": "LOST: the machine does not answer"
+        },
+        {
+          "at": 1798665454231,
+          "who": "client",
+          "text": "180"
+        },
+        {
+          "at": 1798665454244,
+          "who": "keeper",
+          "text": "BACK from redis-myamyvo7-3, 3.7 s old: 819 bytes fed again, 372 compared, away for 291 ms"
+        },
+        {
+          "at": 1798665454314,
+          "who": "client",
+          "text": "181"
+        },
+        {
+          "at": 1798665454365,
+          "who": "client",
+          "text": "182"
+        },
+        {
+          "at": 1798665454416,
+          "who": "client",
+          "text": "183"
+        },
+        {
+          "at": 1798665454432,
+          "who": "keeper",
+          "text": "point redis-myamyyt1-4"
+        },
+        {
+          "at": 1798665454475,
+          "who": "client",
+          "text": "184"
+        },
+        {
+          "at": 1798665454526,
+          "who": "client",
+          "text": "185"
+        },
+        {
+          "at": 1798665454578,
+          "who": "client",
+          "text": "186"
+        },
+        {
+          "at": 1798665454629,
+          "who": "client",
+          "text": "187"
+        },
+        {
+          "at": 1798665454680,
+          "who": "client",
+          "text": "188"
+        },
+        {
+          "at": 1798665454731,
+          "who": "client",
+          "text": "189"
+        },
+        {
+          "at": 1798665454782,
+          "who": "client",
+          "text": "190"
+        },
+        {
+          "at": 1798665454834,
+          "who": "client",
+          "text": "191"
+        },
+        {
+          "at": 1798665454885,
+          "who": "client",
+          "text": "192"
+        },
+        {
+          "at": 1798665454936,
+          "who": "client",
+          "text": "193"
+        },
+        {
+          "at": 1798665454988,
+          "who": "client",
+          "text": "194"
+        },
+        {
+          "at": 1798665455038,
+          "who": "client",
+          "text": "195"
+        },
+        {
+          "at": 1798665455089,
+          "who": "client",
+          "text": "196"
+        },
+        {
+          "at": 1798665455140,
+          "who": "client",
+          "text": "197"
+        },
+        {
+          "at": 1798665455191,
+          "who": "client",
+          "text": "198"
+        },
+        {
+          "at": 1798665455242,
+          "who": "client",
+          "text": "199"
+        },
+        {
+          "at": 1798665455293,
+          "who": "client",
+          "text": "200"
+        },
+        {
+          "at": 1798665455344,
+          "who": "client",
+          "text": "201"
+        },
+        {
+          "at": 1798665455394,
+          "who": "client",
+          "text": "202"
+        },
+        {
+          "at": 1798665455445,
+          "who": "client",
+          "text": "203"
+        },
+        {
+          "at": 1798665455496,
+          "who": "client",
+          "text": "204"
+        },
+        {
+          "at": 1798665455547,
+          "who": "client",
+          "text": "205"
+        },
+        {
+          "at": 1798665455598,
+          "who": "client",
+          "text": "206"
+        },
+        {
+          "at": 1798665455649,
+          "who": "client",
+          "text": "207"
+        },
+        {
+          "at": 1798665455700,
+          "who": "client",
+          "text": "208"
+        },
+        {
+          "at": 1798665455751,
+          "who": "client",
+          "text": "209"
+        },
+        {
+          "at": 1798665455802,
+          "who": "client",
+          "text": "210"
+        },
+        {
+          "at": 1798665455853,
+          "who": "client",
+          "text": "211"
+        },
+        {
+          "at": 1798665455904,
+          "who": "client",
+          "text": "212"
+        },
+        {
+          "at": 1798665455956,
+          "who": "client",
+          "text": "213"
+        },
+        {
+          "at": 1798665456006,
+          "who": "client",
+          "text": "214"
+        },
+        {
+          "at": 1798665456056,
+          "who": "client",
+          "text": "215"
+        },
+        {
+          "at": 1798665456107,
+          "who": "client",
+          "text": "216"
+        },
+        {
+          "at": 1798665456158,
+          "who": "client",
+          "text": "217"
+        },
+        {
+          "at": 1798665456209,
+          "who": "client",
+          "text": "218"
+        },
+        {
+          "at": 1798665456261,
+          "who": "client",
+          "text": "219"
+        },
+        {
+          "at": 1798665456311,
+          "who": "client",
+          "text": "220"
+        },
+        {
+          "at": 1798665456362,
+          "who": "client",
+          "text": "221"
+        },
+        {
+          "at": 1798665456413,
+          "who": "client",
+          "text": "222"
+        },
+        {
+          "at": 1798665456464,
+          "who": "client",
+          "text": "223"
+        },
+        {
+          "at": 1798665456515,
+          "who": "client",
+          "text": "224"
+        },
+        {
+          "at": 1798665456566,
+          "who": "client",
+          "text": "225"
+        },
+        {
+          "at": 1798665456617,
+          "who": "client",
+          "text": "226"
+        },
+        {
+          "at": 1798665456668,
+          "who": "client",
+          "text": "227"
+        },
+        {
+          "at": 1798665456719,
+          "who": "client",
+          "text": "228"
+        },
+        {
+          "at": 1798665456770,
+          "who": "client",
+          "text": "229"
+        },
+        {
+          "at": 1798665456821,
+          "who": "client",
+          "text": "230"
+        },
+        {
+          "at": 1798665456872,
+          "who": "client",
+          "text": "231"
+        },
+        {
+          "at": 1798665456922,
+          "who": "client",
+          "text": "232"
+        },
+        {
+          "at": 1798665456974,
+          "who": "client",
+          "text": "233"
+        },
+        {
+          "at": 1798665457025,
+          "who": "client",
+          "text": "234"
+        },
+        {
+          "at": 1798665457076,
+          "who": "client",
+          "text": "235"
+        },
+        {
+          "at": 1798665457127,
+          "who": "client",
+          "text": "236"
+        },
+        {
+          "at": 1798665457178,
+          "who": "client",
+          "text": "237"
+        },
+        {
+          "at": 1798665457229,
+          "who": "client",
+          "text": "238"
+        },
+        {
+          "at": 1798665457280,
+          "who": "client",
+          "text": "239"
+        },
+        {
+          "at": 1798665457331,
+          "who": "client",
+          "text": "240"
+        },
+        {
+          "at": 1798665457382,
+          "who": "client",
+          "text": "241"
+        },
+        {
+          "at": 1798665457433,
+          "who": "client",
+          "text": "242"
+        },
+        {
+          "at": 1798665457438,
+          "who": "operator",
+          "text": "the machine is stopped by force and removed"
+        },
+        {
+          "at": 1798665457578,
+          "who": "keeper",
+          "text": "LOST: the machine was removed"
+        },
+        {
+          "at": 1798665457827,
+          "who": "client",
+          "text": "243"
+        },
+        {
+          "at": 1798665457842,
+          "who": "keeper",
+          "text": "BACK from redis-myamyyt1-4, 3.3 s old: 819 bytes fed again, 372 compared, away for 246 ms"
+        },
+        {
+          "at": 1798665457965,
+          "who": "client",
+          "text": "244"
+        },
+        {
+          "at": 1798665458016,
+          "who": "client",
+          "text": "245"
+        },
+        {
+          "at": 1798665458067,
+          "who": "client",
+          "text": "246"
+        },
+        {
+          "at": 1798665458091,
+          "who": "keeper",
+          "text": "point redis-myamz1l5-5"
+        },
+        {
+          "at": 1798665458122,
+          "who": "client",
+          "text": "247"
+        },
+        {
+          "at": 1798665458171,
+          "who": "client",
+          "text": "248"
+        },
+        {
+          "at": 1798665458222,
+          "who": "client",
+          "text": "249"
+        },
+        {
+          "at": 1798665458273,
+          "who": "client",
+          "text": "250"
+        },
+        {
+          "at": 1798665458324,
+          "who": "client",
+          "text": "251"
+        },
+        {
+          "at": 1798665458375,
+          "who": "client",
+          "text": "252"
+        },
+        {
+          "at": 1798665458426,
+          "who": "client",
+          "text": "253"
+        },
+        {
+          "at": 1798665458477,
+          "who": "client",
+          "text": "254"
+        },
+        {
+          "at": 1798665458529,
+          "who": "client",
+          "text": "255"
+        },
+        {
+          "at": 1798665458580,
+          "who": "client",
+          "text": "256"
+        },
+        {
+          "at": 1798665458631,
+          "who": "client",
+          "text": "257"
+        },
+        {
+          "at": 1798665458682,
+          "who": "client",
+          "text": "258"
+        },
+        {
+          "at": 1798665458732,
+          "who": "client",
+          "text": "259"
+        },
+        {
+          "at": 1798665458785,
+          "who": "client",
+          "text": "260"
+        },
+        {
+          "at": 1798665458834,
+          "who": "client",
+          "text": "261"
+        },
+        {
+          "at": 1798665458885,
+          "who": "client",
+          "text": "262"
+        },
+        {
+          "at": 1798665458936,
+          "who": "client",
+          "text": "263"
+        },
+        {
+          "at": 1798665458987,
+          "who": "client",
+          "text": "264"
+        },
+        {
+          "at": 1798665459038,
+          "who": "client",
+          "text": "265"
+        },
+        {
+          "at": 1798665459089,
+          "who": "client",
+          "text": "266"
+        },
+        {
+          "at": 1798665459139,
+          "who": "client",
+          "text": "267"
+        },
+        {
+          "at": 1798665459190,
+          "who": "client",
+          "text": "268"
+        },
+        {
+          "at": 1798665459241,
+          "who": "client",
+          "text": "269"
+        },
+        {
+          "at": 1798665459292,
+          "who": "client",
+          "text": "270"
+        },
+        {
+          "at": 1798665459343,
+          "who": "client",
+          "text": "271"
+        },
+        {
+          "at": 1798665459394,
+          "who": "client",
+          "text": "272"
+        },
+        {
+          "at": 1798665459445,
+          "who": "client",
+          "text": "273"
+        },
+        {
+          "at": 1798665459496,
+          "who": "client",
+          "text": "274"
+        },
+        {
+          "at": 1798665459547,
+          "who": "client",
+          "text": "275"
+        },
+        {
+          "at": 1798665459598,
+          "who": "client",
+          "text": "276"
+        },
+        {
+          "at": 1798665459649,
+          "who": "client",
+          "text": "277"
+        },
+        {
+          "at": 1798665459700,
+          "who": "client",
+          "text": "278"
+        },
+        {
+          "at": 1798665459751,
+          "who": "client",
+          "text": "279"
+        },
+        {
+          "at": 1798665459802,
+          "who": "client",
+          "text": "280"
+        },
+        {
+          "at": 1798665459853,
+          "who": "client",
+          "text": "281"
+        },
+        {
+          "at": 1798665459904,
+          "who": "client",
+          "text": "282"
+        },
+        {
+          "at": 1798665459955,
+          "who": "client",
+          "text": "283"
+        },
+        {
+          "at": 1798665460006,
+          "who": "client",
+          "text": "284"
+        },
+        {
+          "at": 1798665460057,
+          "who": "client",
+          "text": "285"
+        },
+        {
+          "at": 1798665460108,
+          "who": "client",
+          "text": "286"
+        },
+        {
+          "at": 1798665460159,
+          "who": "client",
+          "text": "287"
+        },
+        {
+          "at": 1798665460210,
+          "who": "client",
+          "text": "288"
+        },
+        {
+          "at": 1798665460260,
+          "who": "client",
+          "text": "289"
+        },
+        {
+          "at": 1798665460311,
+          "who": "client",
+          "text": "290"
+        },
+        {
+          "at": 1798665460362,
+          "who": "client",
+          "text": "291"
+        },
+        {
+          "at": 1798665460414,
+          "who": "client",
+          "text": "292"
+        },
+        {
+          "at": 1798665460464,
+          "who": "client",
+          "text": "293"
+        },
+        {
+          "at": 1798665460515,
+          "who": "client",
+          "text": "294"
+        },
+        {
+          "at": 1798665460566,
+          "who": "client",
+          "text": "295"
+        },
+        {
+          "at": 1798665460617,
+          "who": "client",
+          "text": "296"
+        },
+        {
+          "at": 1798665460668,
+          "who": "client",
+          "text": "297"
+        },
+        {
+          "at": 1798665460719,
+          "who": "client",
+          "text": "298"
+        },
+        {
+          "at": 1798665460770,
+          "who": "client",
+          "text": "299"
+        },
+        {
+          "at": 1798665460820,
+          "who": "client",
+          "text": "300"
+        },
+        {
+          "at": 1798665460871,
+          "who": "client",
+          "text": "301"
+        },
+        {
+          "at": 1798665460922,
+          "who": "client",
+          "text": "302"
+        },
+        {
+          "at": 1798665460973,
+          "who": "client",
+          "text": "303"
+        },
+        {
+          "at": 1798665461025,
+          "who": "client",
+          "text": "304"
+        },
+        {
+          "at": 1798665461076,
+          "who": "client",
+          "text": "305"
+        }
+      ]
+    },
+    {
+      "name": "a request that kills Redis, and its copy too",
+      "lines": [
+        {
+          "at": 1798665461128,
+          "who": "client",
+          "text": "306"
+        },
+        {
+          "at": 1798665461178,
+          "who": "client",
+          "text": "307"
+        },
+        {
+          "at": 1798665461229,
+          "who": "client",
+          "text": "308"
+        },
+        {
+          "at": 1798665461280,
+          "who": "client",
+          "text": "309"
+        },
+        {
+          "at": 1798665461331,
+          "who": "client",
+          "text": "310"
+        },
+        {
+          "at": 1798665461382,
+          "who": "client",
+          "text": "311"
+        },
+        {
+          "at": 1798665461432,
+          "who": "client",
+          "text": "312"
+        },
+        {
+          "at": 1798665461483,
+          "who": "client",
+          "text": "313"
+        },
+        {
+          "at": 1798665461534,
+          "who": "client",
+          "text": "314"
+        },
+        {
+          "at": 1798665461585,
+          "who": "client",
+          "text": "315"
+        },
+        {
+          "at": 1798665461635,
+          "who": "client",
+          "text": "316"
+        },
+        {
+          "at": 1798665461686,
+          "who": "client",
+          "text": "317"
+        },
+        {
+          "at": 1798665461737,
+          "who": "client",
+          "text": "318"
+        },
+        {
+          "at": 1798665461788,
+          "who": "client",
+          "text": "319"
+        },
+        {
+          "at": 1798665461839,
+          "who": "client",
+          "text": "320"
+        },
+        {
+          "at": 1798665461923,
+          "who": "client",
+          "text": "321"
+        },
+        {
+          "at": 1798665461970,
+          "who": "client",
+          "text": "322"
+        },
+        {
+          "at": 1798665462021,
+          "who": "client",
+          "text": "323"
+        },
+        {
+          "at": 1798665462072,
+          "who": "client",
+          "text": "324"
+        },
+        {
+          "at": 1798665462087,
+          "who": "keeper",
+          "text": "point redis-myamz4oi-6"
+        },
+        {
+          "at": 1798665462123,
+          "who": "client",
+          "text": "325"
+        },
+        {
+          "at": 1798665462174,
+          "who": "client",
+          "text": "326"
+        },
+        {
+          "at": 1798665462226,
+          "who": "client",
+          "text": "327"
+        },
+        {
+          "at": 1798665462276,
+          "who": "client",
+          "text": "328"
+        },
+        {
+          "at": 1798665462327,
+          "who": "client",
+          "text": "329"
+        },
+        {
+          "at": 1798665462378,
+          "who": "client",
+          "text": "330"
+        },
+        {
+          "at": 1798665462429,
+          "who": "client",
+          "text": "331"
+        },
+        {
+          "at": 1798665462481,
+          "who": "client",
+          "text": "332"
+        },
+        {
+          "at": 1798665462532,
+          "who": "client",
+          "text": "333"
+        },
+        {
+          "at": 1798665462583,
+          "who": "client",
+          "text": "334"
+        },
+        {
+          "at": 1798665462595,
+          "who": "stranger",
+          "text": "DEBUG SEGFAULT"
+        },
+        {
+          "at": 1798665462833,
+          "who": "keeper",
+          "text": "LOST: nothing listens in the machine any more"
+        },
+        {
+          "at": 1798665463177,
+          "who": "keeper",
+          "text": "BACK from redis-myamz4oi-6, 1.0 s old: 211 bytes fed again, 84 compared, away for 321 ms"
+        },
+        {
+          "at": 1798665463540,
+          "who": "keeper",
+          "text": "LOST: nothing listens in the machine any more"
+        },
+        {
+          "at": 1798665463545,
+          "who": "keeper",
+          "text": "TAKEN OUT: the machine died twice at the request from 10.64.0.3:41666 that begins \"DEBUG SEGFAULT\\r\\n\""
+        },
+        {
+          "at": 1798665463549,
+          "who": "stranger",
+          "text": "Connection reset by peer"
+        },
+        {
+          "at": 1798665463847,
+          "who": "client",
+          "text": "335"
+        },
+        {
+          "at": 1798665463869,
+          "who": "keeper",
+          "text": "BACK from redis-myamz4oi-6, 1.7 s old: 195 bytes fed again, 84 compared, away for 303 ms"
+        },
+        {
+          "at": 1798665463902,
+          "who": "client",
+          "text": "336"
+        },
+        {
+          "at": 1798665463959,
+          "who": "client",
+          "text": "337"
+        },
+        {
+          "at": 1798665464008,
+          "who": "client",
+          "text": "338"
+        },
+        {
+          "at": 1798665464060,
+          "who": "client",
+          "text": "339"
+        },
+        {
+          "at": 1798665464062,
+          "who": "keeper",
+          "text": "point redis-myamz68h-8"
+        },
+        {
+          "at": 1798665464111,
+          "who": "client",
+          "text": "340"
+        },
+        {
+          "at": 1798665464163,
+          "who": "client",
+          "text": "341"
+        },
+        {
+          "at": 1798665464214,
+          "who": "client",
+          "text": "342"
+        },
+        {
+          "at": 1798665464265,
+          "who": "client",
+          "text": "343"
+        },
+        {
+          "at": 1798665464317,
+          "who": "client",
+          "text": "344"
+        },
+        {
+          "at": 1798665464368,
+          "who": "client",
+          "text": "345"
+        },
+        {
+          "at": 1798665464419,
+          "who": "client",
+          "text": "346"
+        },
+        {
+          "at": 1798665464470,
+          "who": "client",
+          "text": "347"
+        },
+        {
+          "at": 1798665464521,
+          "who": "client",
+          "text": "348"
+        },
+        {
+          "at": 1798665464572,
+          "who": "client",
+          "text": "349"
+        },
+        {
+          "at": 1798665464623,
+          "who": "client",
+          "text": "350"
+        },
+        {
+          "at": 1798665464674,
+          "who": "client",
+          "text": "351"
+        },
+        {
+          "at": 1798665464725,
+          "who": "client",
+          "text": "352"
+        },
+        {
+          "at": 1798665464776,
+          "who": "client",
+          "text": "353"
+        },
+        {
+          "at": 1798665464827,
+          "who": "client",
+          "text": "354"
+        },
+        {
+          "at": 1798665464877,
+          "who": "client",
+          "text": "355"
+        },
+        {
+          "at": 1798665464928,
+          "who": "client",
+          "text": "356"
+        },
+        {
+          "at": 1798665464979,
+          "who": "client",
+          "text": "357"
+        },
+        {
+          "at": 1798665465030,
+          "who": "client",
+          "text": "358"
+        },
+        {
+          "at": 1798665465081,
+          "who": "client",
+          "text": "359"
+        },
+        {
+          "at": 1798665465131,
+          "who": "client",
+          "text": "360"
+        },
+        {
+          "at": 1798665465182,
+          "who": "client",
+          "text": "361"
+        },
+        {
+          "at": 1798665465233,
+          "who": "client",
+          "text": "362"
+        },
+        {
+          "at": 1798665465284,
+          "who": "client",
+          "text": "363"
+        },
+        {
+          "at": 1798665465334,
+          "who": "client",
+          "text": "364"
+        },
+        {
+          "at": 1798665465385,
+          "who": "client",
+          "text": "365"
+        },
+        {
+          "at": 1798665465436,
+          "who": "client",
+          "text": "366"
+        },
+        {
+          "at": 1798665465487,
+          "who": "client",
+          "text": "367"
+        },
+        {
+          "at": 1798665465538,
+          "who": "client",
+          "text": "368"
+        },
+        {
+          "at": 1798665465589,
+          "who": "client",
+          "text": "369"
+        },
+        {
+          "at": 1798665465640,
+          "who": "client",
+          "text": "370"
+        },
+        {
+          "at": 1798665465691,
+          "who": "client",
+          "text": "371"
+        },
+        {
+          "at": 1798665465742,
+          "who": "client",
+          "text": "372"
+        },
+        {
+          "at": 1798665465792,
+          "who": "client",
+          "text": "373"
+        },
+        {
+          "at": 1798665465843,
+          "who": "client",
+          "text": "374"
+        },
+        {
+          "at": 1798665465894,
+          "who": "client",
+          "text": "375"
+        },
+        {
+          "at": 1798665465945,
+          "who": "client",
+          "text": "376"
+        },
+        {
+          "at": 1798665465996,
+          "who": "client",
+          "text": "377"
+        },
+        {
+          "at": 1798665466047,
+          "who": "client",
+          "text": "378"
+        },
+        {
+          "at": 1798665466098,
+          "who": "client",
+          "text": "379"
+        },
+        {
+          "at": 1798665466149,
+          "who": "client",
+          "text": "380"
+        },
+        {
+          "at": 1798665466200,
+          "who": "client",
+          "text": "381"
+        },
+        {
+          "at": 1798665466251,
+          "who": "client",
+          "text": "382"
+        },
+        {
+          "at": 1798665466302,
+          "who": "client",
+          "text": "383"
+        },
+        {
+          "at": 1798665466353,
+          "who": "client",
+          "text": "384"
+        },
+        {
+          "at": 1798665466404,
+          "who": "client",
+          "text": "385"
+        },
+        {
+          "at": 1798665466455,
+          "who": "client",
+          "text": "386"
+        },
+        {
+          "at": 1798665466505,
+          "who": "client",
+          "text": "387"
+        },
+        {
+          "at": 1798665466556,
+          "who": "client",
+          "text": "388"
+        },
+        {
+          "at": 1798665466607,
+          "who": "client",
+          "text": "389"
+        },
+        {
+          "at": 1798665466657,
+          "who": "client",
+          "text": "390"
+        },
+        {
+          "at": 1798665466708,
+          "who": "client",
+          "text": "391"
+        },
+        {
+          "at": 1798665466759,
+          "who": "client",
+          "text": "392"
+        },
+        {
+          "at": 1798665466810,
+          "who": "client",
+          "text": "393"
+        },
+        {
+          "at": 1798665466862,
+          "who": "client",
+          "text": "394"
+        },
+        {
+          "at": 1798665466912,
+          "who": "client",
+          "text": "395"
+        },
+        {
+          "at": 1798665466963,
+          "who": "client",
+          "text": "396"
+        },
+        {
+          "at": 1798665467014,
+          "who": "client",
+          "text": "397"
+        },
+        {
+          "at": 1798665467064,
+          "who": "client",
+          "text": "398"
+        },
+        {
+          "at": 1798665467117,
+          "who": "client",
+          "text": "399"
+        },
+        {
+          "at": 1798665467167,
+          "who": "client",
+          "text": "400"
+        },
+        {
+          "at": 1798665467218,
+          "who": "client",
+          "text": "401"
+        },
+        {
+          "at": 1798665467269,
+          "who": "client",
+          "text": "402"
+        },
+        {
+          "at": 1798665467320,
+          "who": "client",
+          "text": "403"
+        },
+        {
+          "at": 1798665467371,
+          "who": "client",
+          "text": "404"
+        },
+        {
+          "at": 1798665467421,
+          "who": "client",
+          "text": "405"
+        },
+        {
+          "at": 1798665467472,
+          "who": "client",
+          "text": "406"
+        },
+        {
+          "at": 1798665467523,
+          "who": "client",
+          "text": "407"
+        },
+        {
+          "at": 1798665467574,
+          "who": "client",
+          "text": "408"
+        },
+        {
+          "at": 1798665467625,
+          "who": "client",
+          "text": "409"
+        },
+        {
+          "at": 1798665467675,
+          "who": "client",
+          "text": "410"
+        },
+        {
+          "at": 1798665467726,
+          "who": "client",
+          "text": "411"
+        },
+        {
+          "at": 1798665467777,
+          "who": "client",
+          "text": "412"
+        },
+        {
+          "at": 1798665467828,
+          "who": "client",
+          "text": "413"
+        },
+        {
+          "at": 1798665467872,
+          "who": "client",
+          "text": "413 numbers on one connection, 0 missing or given twice"
+        }
+      ]
+    },
+    {
+      "name": "a transaction in Postgres, open while its machine dies",
+      "lines": [
+        {
+          "at": 1798665494875,
+          "who": "keeper",
+          "text": "point postgres-myamzsa2-1"
+        },
+        {
+          "at": 1798665494887,
+          "who": "operator",
+          "text": "begin;"
+        },
+        {
+          "at": 1798665495011,
+          "who": "psql",
+          "text": "BEGIN"
+        },
+        {
+          "at": 1798665495728,
+          "who": "operator",
+          "text": "create temp table cart (item text, price int);"
+        },
+        {
+          "at": 1798665495841,
+          "who": "psql",
+          "text": "CREATE TABLE"
+        },
+        {
+          "at": 1798665496561,
+          "who": "operator",
+          "text": "insert into cart values ('book', 12), ('lamp', 30);"
+        },
+        {
+          "at": 1798665496616,
+          "who": "psql",
+          "text": "INSERT 0 2"
+        },
+        {
+          "at": 1798665496756,
+          "who": "keeper",
+          "text": "point postgres-myamzvdh-2"
+        },
+        {
+          "at": 1798665500641,
+          "who": "keeper",
+          "text": "point postgres-myamzygw-3"
+        },
+        {
+          "at": 1798665500642,
+          "who": "operator",
+          "text": "insert into cart values ('chair', 58);"
+        },
+        {
+          "at": 1798665500658,
+          "who": "psql",
+          "text": "INSERT 0 1"
+        },
+        {
+          "at": 1798665501376,
+          "who": "operator",
+          "text": "echo c > /proc/sysrq-trigger"
+        },
+        {
+          "at": 1798665501888,
+          "who": "keeper",
+          "text": "LOST: the machine does not answer"
+        },
+        {
+          "at": 1798665503347,
+          "who": "keeper",
+          "text": "BACK from postgres-myamzygw-3, 1.4 s old: 44 bytes fed again, 22 compared, away for 1435 ms"
+        },
+        {
+          "at": 1798665503594,
+          "who": "keeper",
+          "text": "point postgres-myan00ou-4"
+        },
+        {
+          "at": 1798665504050,
+          "who": "operator",
+          "text": "select count(*), sum(price) from cart;"
+        },
+        {
+          "at": 1798665504083,
+          "who": "psql",
+          "text": "3|100"
+        },
+        {
+          "at": 1798665504805,
+          "who": "operator",
+          "text": "commit;"
+        },
+        {
+          "at": 1798665504820,
+          "who": "psql",
+          "text": "COMMIT"
+        }
+      ]
+    },
+    {
+      "name": "FLUSHALL, and back to right before it",
+      "lines": [
+        {
+          "at": 1798665513485,
+          "who": "keeper",
+          "text": "point shop-myan07md-1"
+        },
+        {
+          "at": 1798665516523,
+          "who": "keeper",
+          "text": "point shop-myan0apr-2"
+        },
+        {
+          "at": 1798665516782,
+          "who": "operator",
+          "text": "redis-cli DBSIZE"
+        },
+        {
+          "at": 1798665516790,
+          "who": "redis",
+          "text": "3000"
+        },
+        {
+          "at": 1798665517690,
+          "who": "operator",
+          "text": "redis-cli FLUSHALL"
+        },
+        {
+          "at": 1798665517704,
+          "who": "redis",
+          "text": "OK"
+        },
+        {
+          "at": 1798665518604,
+          "who": "operator",
+          "text": "redis-cli DBSIZE"
+        },
+        {
+          "at": 1798665518612,
+          "who": "redis",
+          "text": "0"
+        },
+        {
+          "at": 1798665519513,
+          "who": "operator",
+          "text": "twincut rewind shop --before FLUSHALL"
+        },
+        {
+          "at": 1798665519535,
+          "who": "keeper",
+          "text": "LOST: it was lost before this keeper looked"
+        },
+        {
+          "at": 1798665520004,
+          "who": "keeper",
+          "text": "BACK from shop-myan0apr-2, 3.2 s old: 43016 bytes fed again, 5007 compared, away for 450 ms"
+        },
+        {
+          "at": 1798665520185,
+          "who": "keeper",
+          "text": "point shop-myan0djm-3"
+        },
+        {
+          "at": 1798665520707,
+          "who": "operator",
+          "text": "redis-cli DBSIZE"
+        },
+        {
+          "at": 1798665520717,
+          "who": "redis",
+          "text": "3000"
+        }
+      ]
+    }
+  ]
+}

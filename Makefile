@@ -4,7 +4,14 @@ MODE ?= local
 RUN_ID ?=
 EVIDENCE_DIR ?=
 
-.PHONY: bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence console-evidence audit cloud-inventory cloud-reap aws-inventory aws-reap
+.PHONY: gate test-gate bootstrap doctor lint typecheck test build test-local smoke matrix inventory reconcile ingest verify-data benchmark replay test-e2e verify-evidence console-evidence audit cloud-inventory cloud-reap aws-inventory aws-reap
+
+gate:
+	pnpm run gate
+
+test-gate:
+	cd gate && cargo test --release --locked && cargo build --release --locked
+	python3 gate/tests/net/run.py
 
 bootstrap:
 	pnpm install --frozen-lockfile

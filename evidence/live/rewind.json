@@ -1,0 +1,15 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "software": "redis 7.4, nothing on disk",
+  "verdict": {
+    "keys_before": 3000,
+    "keys_after_flushall": 1,
+    "keys_after_rewind": 3000,
+    "last_key": "3000",
+    "written_after_flushall": "0",
+    "took_ms": 747,
+    "newest_point": "redis-myamye2b-2",
+    "came_back_from": "redis-myamye2b-2"
+  }
+}

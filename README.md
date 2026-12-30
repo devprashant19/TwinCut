@@ -1,87 +1,180 @@
 # TwinCut
 
-**Crash-consistent point-in-time recovery rehearsal for distributed transactions using Virtax memory-bearing microVM forks.**
+A machine dies. An older copy of it takes over, and nobody who was talking to it notices.
 
-Two green VM health checks can hide a duplicate booking (`P2`) or a missing confirmed order (`A0`) whenever independent disk and memory checkpoints are mixed across nodes. TwinCut captures five quiescent source checkpoints (`P`, `A`, `R0`, `R1`, `R2`), restores isolated sibling pairs on private deny-all-egress networks, and evaluates four recovery policies (`fresh`, `stable`, `guard`, `witness`) against an independent safety classifier.
+You run Redis, Postgres or something of your own in one Virtax machine, and its server fails. The usual way back is the last point: every write since then is gone, and every connection breaks. TwinCut starts from the same point and brings it up to the last byte. Clients keep the connections they have. They see a pause of a second or two, and no error.
 
-## How Virtax Powers TwinCut
+The software in the machine is not changed and knows nothing of it. Nothing is installed in the machine.
+
+## What happened when we killed machines
+
+<!-- redis -->
+Redis with nothing on disk, eight clients under load, killed 12 times in turn by: kernel panic, hypervisor killed, removed, reset. Both columns start from points of the same kind, taken every four seconds.
+
+|  | TwinCut | An ordinary restore |
+| --- | ---: | ---: |
+| Times the machine was lost | 12 | 12 |
+| Writes that clients were told of | 68,535 | 158,982 |
+| of those, gone afterwards | **0** | 13,169 |
+| Counter values given to two clients | **0** | 13,169 |
+| Connections broken | **0** of 8 | all, each time |
+| Longest wait for an answer | 2.6 s | 2.0 s |
+
+The machine was away for 0.5 to 2.0 s, and the points it came back from were 1.4 to 4.1 s old. More was written in the other column because no gate stood in the way ([what it costs](#what-it-does-not-do)).
+<!-- /redis -->
+
+The same with other software:
+
+<!-- other -->
+- **A shop in Node.js that keeps its orders in memory and calls a payment service**: 6 losses, 1,796 orders confirmed, 1,796 cards charged, 0 charged twice, 0 orders gone.
+- **Postgres 17 under pgbench, eight clients in the middle of transactions**:
+
+|  | Losses | Transactions pgbench counted | Rows in the history table | Clients cut off | Transactions per second | without the gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `--turns strict` | 4 | 4,642 | 4,642 | 0 | 223 | 1,360 |
+| `--turns free` | 4 | 7,755 | 7,755 | 0 | 340 | 1,641 |
+
+A transaction that had made a temporary table before the first loss was still open after the last one, and committed.
+<!-- /other -->
+
+And with the parts of TwinCut itself:
+
+<!-- broken -->
+| What was killed | Clients | Writes told | Gone | Doubled | Longest wait |
+| --- | --- | ---: | ---: | ---: | ---: |
+| the copy dies while it is brought up to date | never connect again | 31,620 | 0 | 0 | 1.8 s |
+| a request crashes the software, and its copy too | never connect again | 31,959 | 0 | 0 | 1.5 s |
+| the keeper dies during a recovery, and another goes on | never connect again | 27,496 | 0 | 0 | 4.6 s |
+| the keeper dies together with the machine, and a second one stands by | never connect again | 29,699 | 0 | 0 | 2.8 s |
+| the gate's process dies | connect again | 33,163 | 0 | 0 | 0.7 s |
+| the gate's process and the machine die together | connect again | 31,484 | 0 | 0 | 1.9 s |
+| the gate's machine dies, with --sync | connect again | 15,423 | 0 | 0 | 6.8 s |
+<!-- /broken -->
+
+And back to a moment that no point holds:
+
+<!-- rewind -->
+- **Redis after `FLUSHALL`**: 3,000 keys, then 1 that was written since. After `twincut rewind`, 3,000 again, in 0.7 s.
+<!-- /rewind -->
+
+<!-- from -->
+Every figure on this page is from [run 52841072652](https://github.com/devprashant19/TwinCut/actions/runs/52841072652), on servers that were installed for it. What the Redis clients wrote down was judged by [`proof/check.py`](proof/check.py), which shares no code with the rest. [`live/report.ts`](live/report.ts) writes the figures here from the files in [`evidence/live`](evidence/live).
+<!-- /from -->
+
+## Try it
+
+On a machine of your cluster (`VIRTAX_API` and `VIRTAX_API_KEY` say which one):
+
+```sh
+pnpm install && pnpm --filter '@twincut/cli...' build && pnpm gate    # Node 22 and Rust
+pnpm twincut keep redis --port 6379
+```
+
+It prints an address. Clients connect there. Then kill the machine in any way you like. This is what `keep` said when a kernel was made to panic:
+
+<!-- said -->
+```
+point redis-myamyrkg-2
+LOST: the machine does not answer
+BACK from redis-myamyrkg-2, 3.9 s old: 871 bytes fed again, 347 compared, away for 1406 ms
+```
+<!-- /said -->
+
+If somebody deletes everything, go back to right before that request. This one breaks the connections, because clients were told of things that are gone now:
+
+```sh
+pnpm twincut rewind redis --before FLUSHALL
+```
+
+To repeat the runs above on a fresh server with `/dev/kvm` (the script installs Virtax, so do not use a server you care about):
+
+```sh
+./live/install.sh
+pnpm tsx live/rounds.ts 12      # also: plain.ts, orders.ts, postgres.ts, faults.ts, rewind.ts, speed.ts
+```
+
+Without Virtax, `python3 gate/tests/net/run.py` runs the gate against a small server on the TCP of your own kernel, in namespaces that need no root. It takes about three minutes.
+
+## How it works
 
 ```mermaid
 flowchart LR
-  Op["Operator / CLI / Web UI"] -->|OIDC + Idempotency-Key| GW["TLS Gateway (Caddy)"]
-  GW --> API["Fastify Control API"]
-  API --> PG[("PostgreSQL Journal")]
-  Runner["Single-Writer Runner"] -->|Lease + Generation| PG
-  Runner -->|gRPC + VIRTAX_API_KEY| VX["Virtax Control Plane"]
-  VX -->|"Memory + Disk Points (P,A,R0,R1,R2)"| S["Sender MicroVM"]
-  VX -->|"Isolated Trial Net (egress=false)"| R["Receiver MicroVM (SQLite)"]
-  S <-->|"Private HTTP + Nonce Bind"| R
+  C[Clients] <--> G
+  subgraph gate machine
+    G[Gate] --- L[(Log)]
+  end
+  G <--> M[Your machine]
+  G <--> S[Services it calls]
+  K[Keeper] -->|points, copies, events| V[Virtax]
+  K --> G
 ```
 
-- **Quiescent 5-point capture**: `P` (pending sender with volatile key `k`), `R0` (empty SQLite), `R1` (committed row + live dedupe cache after dropped reply), `A` (sender confirmed receipt), `R2` (durable row with cache evicted).
-- **Isolated sibling trials**: Every cell restores fresh siblings from copied disks onto a dedicated private network (`egress: false`), binds peer identity via nonce verification, persists raw `before`/`after` probes first, and classifies second.
-- **Workloads**:
-  - `booking-v1`: Synthetic seat reservation (`O17` / `B7`), 24-cell matrix (`16 PASS, 3 DUP, 2 MISSING, 3 BLOCK`).
-  - `retail-v1`: Deterministic replay of 5 pseudonymous lines (`L-0001`–`L-0005`) from Chen, D. (2015), *Online Retail*, UCI Machine Learning Repository (`DOI 10.24432/C5BW33`, CC BY 4.0).
+A **gate** stands in front of the machine and writes down every byte that goes in and out, in one order. A **keeper** takes a point every few seconds. When the machine is lost:
 
-## Tested Toolchain
+1. The keeper starts a copy from the newest point, at the same address. The copy's memory holds the connections as they were when the point was taken.
+2. The gate has to learn how far that was. It sends a byte outside the window on each connection, and the copy's kernel answers with the two numbers that say what it has received and what it has sent.
+3. The gate builds its own ends of those connections again from the numbers (`TCP_REPAIR`), and feeds the copy only what it has not seen.
+4. The copy says again what the machine said before. The gate compares each byte with the log and passes none of it on. An input is given only after all output that came before it.
+5. At the end of the log the copy is where the machine was. The gate joins it to the clients, who never lost their connections.
 
-- **Node.js**: `v22.15.1` (`pnpm 10.20.0`, TypeScript strict mode)
-- **Python**: `3.12.10` (`sqlite3` WAL mode, stdlib HTTP & control sockets)
-- **Virtax**: `v0.1.25` (`virtax@0.1.25` gRPC SDK + live `virtax-host-dkms` ABI 2 on Ubuntu 24.04 / Linux `7.0.0-1021-aws`)
-- **Terraform**: `nebius/nebius ~> 0.6.8` (`v0.6.103`) and `hashicorp/aws ~> 6.33` (`v6.75.0`)
+If one byte differs, the gate stops and tries an older point. It never passes on an answer that contradicts an earlier one.
 
-## Quick Local Reproduction
+Three problems took most of the work:
 
-```sh
-# 1. Install dependencies & verify environment
-pnpm install --frozen-lockfile
-pnpm exec tsx scripts/doctor.ts --mode local
+- **A crashed machine can look alive.** After a kernel panic Virtax has the machine running again in under a second, empty, at the same address. The gate knows a kernel by the secret in its TCP sequence numbers, and lets nothing new through before it has seen that the kernel is still the same one ([`pulse.rs`](gate/src/pulse.rs)).
+- **Calls to other services.** The copy makes its calls again. The gate answers those from the log, so a card is charged once.
+- **A request that kills the machine kills the copy too.** When a copy dies at the same place, the gate takes out the request it had last. Only the client that sent it loses its connection.
 
-# 2. Run full local test suite (lint, typecheck, Vitest, Python SQLite guests, build)
-pnpm run test:local && pnpm run build
+[How it works](docs/how-it-works.md) has the rest: where a point lies in the log, what the gate does when it is lost itself, and why each step is safe.
 
-# 3. Execute the 4-cell smoke rehearsal (P2 stable DUP, P2 guard PASS, A0 guard BLOCK, A1 stable PASS)
-pnpm exec tsx apps/cli/src/main.ts smoke --mode local
+## What it uses of Virtax
 
-# 4. Verify zero leaked resources
-pnpm exec tsx apps/cli/src/main.ts inventory --mode local
-```
+| | |
+| --- | --- |
+| Points of a running machine | Memory, disks and open sockets of one moment, without a stop. A disk backup has no sockets and no half-done requests, so none of this would work with one. |
+| Machines made from points | A copy from any kept point, at the address, network, egress rules and mounts of the lost one |
+| Disk copies | A point can be used again when a copy fails, because the copy never writes to the point's own disks |
+| Events, streamed exec, files | How the keeper hears of a loss, reads the gate's state as it changes, and installs the gate |
+| Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on. A second keeper can stand by |
 
-Or via GNU Make (`make` / `mingw32-make`):
+## What it does not do
 
-```sh
-make bootstrap
-make doctor MODE=local
-make test-local build
-make smoke MODE=local
-make inventory MODE=local
-```
+- **One request at a time.** So that a copy does the same as the machine did, the gate lets one client's request in and waits until its answer begins. That costs throughput:
 
-## Live Hybrid Nebius + AWS Execution
+<!-- cost -->
+| Requests per second | straight to Redis | through the gate | `--turns free` | `--sync` |
+| --- | ---: | ---: | ---: | ---: |
+| 1 connection | 5,661 | 2,333 | 2,302 | 393 |
+| 8 connections | 13,870 | 2,609 | 5,433 | 1,153 |
+| 50 connections | 14,937 | 2,570 | 7,597 | 961 |
+| 8 connections, 16 requests at a time | 203,046 | 34,043 | 56,022 | 18,265 |
 
-```sh
-make doctor MODE=live
-make smoke MODE=live
-make matrix MODE=live
-make reconcile RUN_ID=<uuid>
-```
+One connection waits 0.38 ms for an answer instead of 0.16 ms.
+<!-- /cost -->
 
-## Verification & Scope Status
+- `--turns free` lets requests race. The gate then refuses a recovery when the race ends another way. <!-- refusals -->
+In our test it came back 8 times out of 8: 98,132 writes told, 0 lost, 0 doubled.
+<!-- /refusals -->
+- **Output made of fresh randomness is refused**: TLS in the machine, session keys, random identifiers, if they are newer than the point. End TLS in front of the gate. `--excuse` names output that may differ, such as the `Date` of HTTP.
+- **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP is not covered.
+- **One machine with one network, made from a container image.**
+- **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
+- If the gate itself is lost, connections break, and the answers that were given are still true. With `--sync` this holds even when its whole machine dies, as long as its disk is there.
+- We ran all of this on clusters with one worker. A copy on another worker uses the same calls, and we have not tested it.
 
-- **Local Mode (`PASS`)**: All 24 matrix cells, shuffled order invariance, UCI `retail-v1` replay, Python SQLite guests, PostgreSQL relational journal/fencing, Fastify RBAC/SSE API, Next.js dashboard, and cleanup reconciliation pass locally.
-- **Live Hybrid Deployment (`PASS`)**: Verified end-to-end across a Nebius `eu-west1` management VM (`cpu-d3` `4vcpu-16gb`, Caddy TLS + Next.js + Fastify + PostgreSQL 16 + `serve-runner`) peered over an encrypted WireGuard tunnel (`10.99.0.1/24` <-> `10.99.0.2/24`) to an AWS `us-east-1` nested-KVM worker (`m8i-flex.2xlarge`, `virtax v0.1.25` bound strictly to `wg0`). All 72 scheduled live trials (`smoke`, `24` normal, `24` shuffled, `10` paired, `10` UCI `retail-v1`), cold-boot negative control, RBAC/SSE/cancel/backup-restore/restart drills, and post-evaluation cloud teardown (`0` remaining TwinCut resources) passed.
-- **Pure-Nebius Nested KVM Limitation**: Standard Nebius `cpu-d3` hypervisors in `eu-west1` do not expose nested AMD SVM (`/dev/kvm` absent), so pure-Nebius worker placement remains blocked until provider nested virtualization is enabled; `enable_worker = false` in [infra/terraform/nebius](infra/terraform/nebius/variables.tf) pairs Nebius management with [infra/terraform/aws-worker](infra/terraform/aws-worker/main.tf).
+## What is in here
 
-## Documentation
+| | |
+| --- | --- |
+| [`gate/`](gate) | The gate, in Rust. `libc` is its only dependency. |
+| [`packages/keeper/`](packages/keeper) | The keeper, a library over the Virtax SDK |
+| [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `rewind`, `start-over`, `unkeep` |
+| [`live/`](live) | The tests on Virtax. [They run on every push](.github/workflows/live.yml). |
+| [`proof/`](proof) | The clients that write down what they are told, and the checker |
+| [`docs/experiment.md`](docs/experiment.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments, with its runner, API and console |
 
-- [Host & Virtax Preflight](docs/host.md)
-- [Deployment & Rollback](docs/deploy.md)
-- [Threat Model](docs/threat-model.md)
-- [Incident Response Runbook](docs/runbooks/incident-response.md)
-- [UCI Retail Attribution & Filtering](docs/retail-data.md)
-- [170s Demo Guide](docs/demo.md)
+The gate's decisions are in [`core.rs`](gate/src/core.rs), which does no input or output. [`model.rs`](gate/tests/model.rs) runs it in some hundreds of random worlds with thousands of deaths, and checks that every client was told the truth. [`run.py`](gate/tests/net/run.py) then does it with real sockets.
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+Apache License 2.0, see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

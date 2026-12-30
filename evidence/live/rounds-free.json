@@ -1,0 +1,184 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "turns": "free",
+  "software": "redis 7.4, nothing on disk",
+  "asked_for": 8,
+  "recovered": 8,
+  "rounds": [
+    {
+      "how": "kernel panic",
+      "noticed_ms": 611,
+      "back_ms": 2745,
+      "point_age_ms": 3832,
+      "refused_first": 0,
+      "fed_again": 203220,
+      "compared": 240267,
+      "excused": 0,
+      "probe_ms": 5,
+      "replay_ms": 681,
+      "down_ms": 2108,
+      "took": {
+        "told": 7,
+        "cleared": 1185,
+        "copied": 1185,
+        "started": 1420,
+        "caught_up": 2135
+      }
+    },
+    {
+      "how": "hypervisor killed",
+      "noticed_ms": 562,
+      "back_ms": 1632,
+      "point_age_ms": 4110,
+      "refused_first": 0,
+      "fed_again": 224845,
+      "compared": 472095,
+      "excused": 0,
+      "probe_ms": 5,
+      "replay_ms": 784,
+      "down_ms": 1035,
+      "took": {
+        "told": 7,
+        "cleared": 26,
+        "copied": 26,
+        "started": 246,
+        "caught_up": 1070
+      }
+    },
+    {
+      "how": "removed",
+      "noticed_ms": 181,
+      "back_ms": 533,
+      "point_age_ms": 496,
+      "refused_first": 0,
+      "fed_again": 14819,
+      "compared": 29400,
+      "excused": 0,
+      "probe_ms": 10,
+      "replay_ms": 56,
+      "down_ms": 343,
+      "took": {
+        "told": 5,
+        "cleared": 21,
+        "copied": 21,
+        "started": 269,
+        "caught_up": 353
+      }
+    },
+    {
+      "how": "reset",
+      "noticed_ms": 576,
+      "back_ms": 2741,
+      "point_age_ms": 2194,
+      "refused_first": 0,
+      "fed_again": 96587,
+      "compared": 382953,
+      "excused": 0,
+      "probe_ms": 4,
+      "replay_ms": 324,
+      "down_ms": 2142,
+      "took": {
+        "told": 9,
+        "cleared": 1548,
+        "copied": 1548,
+        "started": 1813,
+        "caught_up": 2165
+      }
+    },
+    {
+      "how": "kernel panic",
+      "noticed_ms": 563,
+      "back_ms": 2162,
+      "point_age_ms": 922,
+      "refused_first": 0,
+      "fed_again": 16325,
+      "compared": 60658,
+      "excused": 0,
+      "probe_ms": 5,
+      "replay_ms": 74,
+      "down_ms": 1571,
+      "took": {
+        "told": 11,
+        "cleared": 1201,
+        "copied": 1201,
+        "started": 1493,
+        "caught_up": 1599
+      }
+    },
+    {
+      "how": "hypervisor killed",
+      "noticed_ms": 580,
+      "back_ms": 1294,
+      "point_age_ms": 2190,
+      "refused_first": 0,
+      "fed_again": 88566,
+      "compared": 453924,
+      "excused": 0,
+      "probe_ms": 9,
+      "replay_ms": 291,
+      "down_ms": 693,
+      "took": {
+        "told": 4,
+        "cleared": 151,
+        "copied": 151,
+        "started": 388,
+        "caught_up": 713
+      }
+    },
+    {
+      "how": "removed",
+      "noticed_ms": 151,
+      "back_ms": 932,
+      "point_age_ms": 2492,
+      "refused_first": 0,
+      "fed_again": 138396,
+      "compared": 767414,
+      "excused": 0,
+      "probe_ms": 3,
+      "replay_ms": 456,
+      "down_ms": 757,
+      "took": {
+        "told": 6,
+        "cleared": 22,
+        "copied": 22,
+        "started": 299,
+        "caught_up": 780
+      }
+    },
+    {
+      "how": "reset",
+      "noticed_ms": 513,
+      "back_ms": 2380,
+      "point_age_ms": 1846,
+      "refused_first": 0,
+      "fed_again": 78081,
+      "compared": 557713,
+      "excused": 0,
+      "probe_ms": 7,
+      "replay_ms": 259,
+      "down_ms": 1835,
+      "took": {
+        "told": 9,
+        "cleared": 1296,
+        "copied": 1296,
+        "started": 1566,
+        "caught_up": 1866
+      }
+    }
+  ],
+  "verdict": {
+    "ok": true,
+    "answers": 107947,
+    "acknowledged_writes": 98132,
+    "lost": 0,
+    "forgotten": 0,
+    "unanswered": 0,
+    "doubled": 0,
+    "connections": 8,
+    "broken": 0,
+    "wrong": {},
+    "longest_silence_s": 2.658,
+    "answers_per_second": 1497
+  }
+}

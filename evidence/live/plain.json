@@ -1,0 +1,23 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "software": "redis 7.4, nothing on disk",
+  "rounds": 12,
+  "verdict": {
+    "ok": false,
+    "answers": 174955,
+    "acknowledged_writes": 158982,
+    "lost": 0,
+    "forgotten": 13169,
+    "unanswered": 88,
+    "doubled": 13169,
+    "connections": 8,
+    "broken": 0,
+    "wrong": {
+      "back in time": 13169,
+      "list": 88
+    },
+    "longest_silence_s": 2.031,
+    "answers_per_second": 1617
+  }
+}

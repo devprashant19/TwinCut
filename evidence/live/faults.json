@@ -1,0 +1,133 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "software": "redis 7.4, nothing on disk",
+  "results": [
+    {
+      "fault": "the copy dies while it is brought up to date",
+      "clients": "never connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 34781,
+        "acknowledged_writes": 31620,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 0,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 1.793,
+        "answers_per_second": 1389
+      }
+    },
+    {
+      "fault": "a request crashes the software, and its copy too",
+      "clients": "never connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 35158,
+        "acknowledged_writes": 31959,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 0,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 1.495,
+        "answers_per_second": 1404
+      }
+    },
+    {
+      "fault": "the keeper dies during a recovery, and another goes on",
+      "clients": "never connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 30248,
+        "acknowledged_writes": 27496,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 0,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 4.602,
+        "answers_per_second": 1208
+      }
+    },
+    {
+      "fault": "the keeper dies together with the machine, and a second one stands by",
+      "clients": "never connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 32668,
+        "acknowledged_writes": 29699,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 0,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 2.833,
+        "answers_per_second": 1305
+      }
+    },
+    {
+      "fault": "the gate's process dies",
+      "clients": "connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 36487,
+        "acknowledged_writes": 33163,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 8,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 0.661,
+        "answers_per_second": 1457
+      }
+    },
+    {
+      "fault": "the gate's process and the machine die together",
+      "clients": "connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 34639,
+        "acknowledged_writes": 31484,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 8,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 1.889,
+        "answers_per_second": 1384
+      }
+    },
+    {
+      "fault": "the gate's machine dies, with --sync",
+      "clients": "connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 16975,
+        "acknowledged_writes": 15423,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 8,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "wrong": {},
+        "longest_silence_s": 6.836,
+        "answers_per_second": 677
+      }
+    }
+  ]
+}

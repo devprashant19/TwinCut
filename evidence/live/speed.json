@@ -1,0 +1,135 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "machine": "one CPU each, all on one worker",
+  "rows": [
+    {
+      "way": "direct",
+      "connections": 1,
+      "pipeline": 1,
+      "requests_per_second": 5660.91,
+      "p50_ms": 0.159,
+      "p99_ms": 0.367
+    },
+    {
+      "way": "direct",
+      "connections": 8,
+      "pipeline": 1,
+      "requests_per_second": 13869.62,
+      "p50_ms": 0.415,
+      "p99_ms": 0.871
+    },
+    {
+      "way": "direct",
+      "connections": 50,
+      "pipeline": 1,
+      "requests_per_second": 14936.52,
+      "p50_ms": 1.951,
+      "p99_ms": 4.031
+    },
+    {
+      "way": "direct",
+      "connections": 8,
+      "pipeline": 16,
+      "requests_per_second": 203045.69,
+      "p50_ms": 0.575,
+      "p99_ms": 0.951
+    },
+    {
+      "way": "strict",
+      "connections": 1,
+      "pipeline": 1,
+      "requests_per_second": 2333.18,
+      "p50_ms": 0.383,
+      "p99_ms": 0.943
+    },
+    {
+      "way": "strict",
+      "connections": 8,
+      "pipeline": 1,
+      "requests_per_second": 2608.75,
+      "p50_ms": 2.767,
+      "p99_ms": 6.791
+    },
+    {
+      "way": "strict",
+      "connections": 50,
+      "pipeline": 1,
+      "requests_per_second": 2570.36,
+      "p50_ms": 18.191,
+      "p99_ms": 33.663
+    },
+    {
+      "way": "strict",
+      "connections": 8,
+      "pipeline": 16,
+      "requests_per_second": 34042.55,
+      "p50_ms": 3.055,
+      "p99_ms": 12.295
+    },
+    {
+      "way": "free",
+      "connections": 1,
+      "pipeline": 1,
+      "requests_per_second": 2302.29,
+      "p50_ms": 0.375,
+      "p99_ms": 1.007
+    },
+    {
+      "way": "free",
+      "connections": 8,
+      "pipeline": 1,
+      "requests_per_second": 5432.57,
+      "p50_ms": 1.255,
+      "p99_ms": 3.223
+    },
+    {
+      "way": "free",
+      "connections": 50,
+      "pipeline": 1,
+      "requests_per_second": 7597.34,
+      "p50_ms": 5.927,
+      "p99_ms": 11.735
+    },
+    {
+      "way": "free",
+      "connections": 8,
+      "pipeline": 16,
+      "requests_per_second": 56022.41,
+      "p50_ms": 1.519,
+      "p99_ms": 12.527
+    },
+    {
+      "way": "strict-sync",
+      "connections": 1,
+      "pipeline": 1,
+      "requests_per_second": 393.43,
+      "p50_ms": 2.335,
+      "p99_ms": 6.479
+    },
+    {
+      "way": "strict-sync",
+      "connections": 8,
+      "pipeline": 1,
+      "requests_per_second": 1153.2,
+      "p50_ms": 6.319,
+      "p99_ms": 15.735
+    },
+    {
+      "way": "strict-sync",
+      "connections": 50,
+      "pipeline": 1,
+      "requests_per_second": 961.08,
+      "p50_ms": 47.615,
+      "p99_ms": 199.295
+    },
+    {
+      "way": "strict-sync",
+      "connections": 8,
+      "pipeline": 16,
+      "requests_per_second": 18264.84,
+      "p50_ms": 6.607,
+      "p99_ms": 14.695
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
+  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "software": "postgres 17, pgbench -N -M prepared -c 8",
+  "turns": "free",
+  "transactions_per_second": {
+    "direct": 1640.946307,
+    "gated": 340.300027
+  },
+  "rounds": [
+    {
+      "how": "kernel panic",
+      "point_age_ms": 4352,
+      "fed_again": 321746,
+      "compared": 239403,
+      "excused": 0,
+      "probe_ms": 5,
+      "replay_ms": 2782,
+      "down_ms": 4911
+    },
+    {
+      "how": "hypervisor killed",
+      "point_age_ms": 4225,
+      "fed_again": 418575,
+      "compared": 311516,
+      "excused": 0,
+      "probe_ms": 4,
+      "replay_ms": 3187,
+      "down_ms": 3738
+    },
+    {
+      "how": "removed",
+      "point_age_ms": 1712,
+      "fed_again": 83554,
+      "compared": 61946,
+      "excused": 0,
+      "probe_ms": 7,
+      "replay_ms": 965,
+      "down_ms": 1751
+    },
+    {
+      "how": "reset",
+      "point_age_ms": 1457,
+      "fed_again": 31026,
+      "compared": 22940,
+      "excused": 0,
+      "probe_ms": 7,
+      "replay_ms": 440,
+      "down_ms": 2366
+    }
+  ],
+  "verdict": {
+    "pgbench_counted": 7755,
+    "history_holds": 7755,
+    "failed": 0,
+    "clients_aborted": 0,
+    "accounts_match_history": true,
+    "open_transaction_told": [
+      "41",
+      "42"
+    ]
+  }
+}
