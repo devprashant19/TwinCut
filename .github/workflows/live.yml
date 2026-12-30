@@ -1,17 +1,24 @@
 name: Live Virtax
 
+# Each job installs Virtax on its runner, loses machines on it, and checks what clients were told.
 on:
   workflow_dispatch:
   push:
-    branches: [stitch]
+    branches: [main, stitch]
+    paths: [gate/**, packages/keeper/**, live/**, proof/**, .github/workflows/live.yml]
 
 permissions:
   contents: read
 
 jobs:
   live:
+    name: ${{ matrix.test }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [rounds 12, rounds 8 free, plain 4, orders 6, postgres 4, faults, speed]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,26 +35,14 @@ jobs:
           df -h / | tail -1
       - name: Install a one-node cluster on this runner
         run: ./live/install.sh
-      - name: Lose Redis again and again under load
-        run: pnpm tsx live/rounds.ts 8
-      - name: The same with requests that may race
-        if: always()
-        run: pnpm tsx live/rounds.ts 8 free
-      - name: The same without TwinCut
-        if: always()
-        run: pnpm tsx live/plain.ts 4
-      - name: Lose a shop that charges its orders elsewhere
-        if: always()
-        run: pnpm tsx live/orders.ts 6
-      - name: Lose parts of TwinCut itself
-        if: always()
-        run: pnpm tsx live/faults.ts
-      - name: What the gate costs
-        if: always()
-        run: pnpm tsx live/speed.ts
+      - name: Run it
+        run: |
+          set -- ${{ matrix.test }}
+          name=$1; shift
+          pnpm tsx "live/$name.ts" "$@"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: evidence
+          name: evidence ${{ matrix.test }}
           path: evidence/live
           if-no-files-found: ignore
