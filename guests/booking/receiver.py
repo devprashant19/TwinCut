@@ -212,6 +212,42 @@ class ReceiverState:
                 observed_sequence=max(0, self.last_sequence),
                 error_code="HISTORY_MISMATCH",
             )
+        cmd = str(req["command"])
+        payload = req["payload"]
+        if cmd == "adopt-trial":
+            src = payload.get("sourceTrialId")
+            if self.trial_id == req["trialId"]:
+                return make_response(
+                    ok=True,
+                    actor="receiver",
+                    phase=self.current_phase(),
+                    observed_sequence=max(0, self.last_sequence),
+                    result={"adopted": False, "trialId": self.trial_id},
+                )
+            if (
+                isinstance(src, str)
+                and self.trial_id.startswith("src-")
+                and src == self.trial_id
+            ):
+                self.trial_id = str(req["trialId"])
+                self.last_sequence = 0
+                self.completed_sequences.clear()
+                if payload.get("hardened") is True:
+                    self.hardened = True
+                return make_response(
+                    ok=True,
+                    actor="receiver",
+                    phase=self.current_phase(),
+                    observed_sequence=0,
+                    result={"adopted": True, "trialId": self.trial_id},
+                )
+            return make_response(
+                ok=False,
+                actor="receiver",
+                phase=self.current_phase(),
+                observed_sequence=max(0, self.last_sequence),
+                error_code="TRIAL_MISMATCH",
+            )
         if req["trialId"] != self.trial_id:
             return make_response(
                 ok=False,
@@ -221,7 +257,6 @@ class ReceiverState:
                 error_code="TRIAL_MISMATCH",
             )
         seq = int(req["sequence"])
-        cmd = str(req["command"])
 
         if seq in self.completed_sequences and cmd != "inspect":
             return self.completed_sequences[seq]
@@ -324,14 +359,14 @@ def make_http_handler(state: ReceiverState, expected_trial_id: str) -> type[Base
                 self._send_json(400, {"errorCode": "INVALID_JSON"})
                 return
 
-            if not isinstance(body, dict) or body.get("trialId") != expected_trial_id:
+            if not isinstance(body, dict) or body.get("trialId") != state.trial_id:
                 self._send_json(403, {"errorCode": "TRIAL_MISMATCH"})
                 return
 
             if self.path == "/nonce":
                 self._send_json(
                     200,
-                    {"ok": True, "nonce": body.get("nonce"), "trialId": expected_trial_id},
+                    {"ok": True, "nonce": body.get("nonce"), "trialId": state.trial_id},
                 )
                 return
 

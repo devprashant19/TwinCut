@@ -234,6 +234,42 @@ export async function executeIsolatedTrial(
       await deps.journal.updateTrialState({ trialId, status: "GATED" });
     }
 
+    // Bind restored live microVMs from source history capture to this isolated trial ID
+    const sourceTrialId = `src-${historyId.slice(0, 8)}`;
+    await deps.provider.execControl(
+      {
+        machineId: receiver.id,
+        actor: "receiver",
+        request: {
+          schemaVersion: "v1",
+          historyId,
+          trialId,
+          sequence: 0,
+          command: "adopt-trial",
+          payload: {
+            sourceTrialId,
+            ...(params.hardenedConcurrent ? { hardened: true } : {}),
+          },
+        },
+      },
+      { ownership: opOwnership("adopt-trial-r", "receiver") },
+    );
+    await deps.provider.execControl(
+      {
+        machineId: sender.id,
+        actor: "sender",
+        request: {
+          schemaVersion: "v1",
+          historyId,
+          trialId,
+          sequence: 0,
+          command: "adopt-trial",
+          payload: { sourceTrialId },
+        },
+      },
+      { ownership: opOwnership("adopt-trial-s", "sender") },
+    );
+
     // Bind sender to new receiver private identity + nonce verification
     const { result: bindResp, span: bindSpan } = await withStageSpan("peer_bind", deps.metrics, () =>
       deps.provider.execControl(

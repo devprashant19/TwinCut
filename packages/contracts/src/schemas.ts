@@ -82,6 +82,7 @@ export const GuestCommandNameSchema = z.enum([
   "evict-cache",
   "run-policy",
   "gate",
+  "adopt-trial",
   "shutdown",
 ]);
 export type GuestCommandName = z.infer<typeof GuestCommandNameSchema>;

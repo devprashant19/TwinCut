@@ -100,6 +100,40 @@ class SenderState:
                 observed_sequence=max(0, self.last_sequence),
                 error_code="HISTORY_MISMATCH",
             )
+        cmd = str(req["command"])
+        payload = req["payload"]
+        if cmd == "adopt-trial":
+            src = payload.get("sourceTrialId")
+            if self.trial_id == req["trialId"]:
+                return make_response(
+                    ok=True,
+                    actor="sender",
+                    phase=self.phase,
+                    observed_sequence=max(0, self.last_sequence),
+                    result={"adopted": False, "trialId": self.trial_id},
+                )
+            if (
+                isinstance(src, str)
+                and self.trial_id.startswith("src-")
+                and src == self.trial_id
+            ):
+                self.trial_id = str(req["trialId"])
+                self.last_sequence = 0
+                self.completed_sequences.clear()
+                return make_response(
+                    ok=True,
+                    actor="sender",
+                    phase=self.phase,
+                    observed_sequence=0,
+                    result={"adopted": True, "trialId": self.trial_id},
+                )
+            return make_response(
+                ok=False,
+                actor="sender",
+                phase=self.phase,
+                observed_sequence=max(0, self.last_sequence),
+                error_code="TRIAL_MISMATCH",
+            )
         if req["trialId"] != self.trial_id:
             return make_response(
                 ok=False,
@@ -110,8 +144,6 @@ class SenderState:
             )
 
         seq = int(req["sequence"])
-        cmd = str(req["command"])
-        payload = req["payload"]
 
         if seq in self.completed_sequences and cmd != "inspect":
             return self.completed_sequences[seq]

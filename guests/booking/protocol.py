@@ -18,6 +18,7 @@ ALLOWED_COMMANDS = frozenset({
     "evict-cache",
     "run-policy",
     "gate",
+    "adopt-trial",
     "shutdown",
 })
 
