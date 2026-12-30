@@ -20,5 +20,7 @@ jobs:
           df -h / | tail -1
       - name: Install a one-node cluster on this runner
         run: ./live/install.sh
+      - name: See how each kind of death looks
+        run: ./live/deaths/run.sh
       - name: Stitch an old copy of Redis into a live connection
         run: ./live/spike/run.sh
