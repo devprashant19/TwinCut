@@ -12,5 +12,4 @@ RUN groupadd -r twincut && useradd -r -g twincut -d /var/lib/twincut twincut \
 WORKDIR /opt/twincut
 COPY guests/booking /opt/twincut/guests/booking
 
-USER twincut
-CMD ["python3", "-m", "guests.booking.sender"]
+CMD ["python3", "-m", "guests.booking.entrypoint"]

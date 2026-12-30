@@ -61,6 +61,7 @@ services:
 
   runner:
     image: ${TWINCUT_RUNNER_IMAGE:?TWINCUT_RUNNER_IMAGE required}
+    command: ["node", "apps/cli/dist/main.js", "serve-runner"]
     restart: unless-stopped
     read_only: true
     tmpfs:

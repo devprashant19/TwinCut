@@ -560,6 +560,9 @@ def main() -> int:
     parser.add_argument("--intent", default="O17")
     parser.add_argument("--payload", default="B7")
     parser.add_argument("--expected-marker", default=None)
+    parser.add_argument("--stock-code", default=None)
+    parser.add_argument("--quantity", type=int, default=None)
+    parser.add_argument("--unit-price-gbp", default=None)
     args = parser.parse_args()
 
     state, ctl_thread = run_sender(
@@ -569,6 +572,9 @@ def main() -> int:
         intent=args.intent,
         payload=args.payload,
         expected_marker=args.expected_marker,
+        stock_code=args.stock_code,
+        quantity=args.quantity,
+        unit_price_gbp=args.unit_price_gbp,
     )
 
     def _stop(_sig: int, _frame: Any) -> None:

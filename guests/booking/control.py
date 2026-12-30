@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 
 from guests.booking.protocol import (
     connect_control_socket,
@@ -14,11 +15,18 @@ from guests.booking.protocol import (
 )
 
 
-def invoke_control(endpoint: str, request_obj: dict) -> dict:
+def invoke_control(endpoint: str, request_obj: dict, wait_seconds: float = 5.0) -> dict:
     req = validate_request(request_obj)
-    with connect_control_socket(endpoint) as sock:
-        send_framed_json(sock, req)
-        return recv_framed_json(sock)
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            with connect_control_socket(endpoint) as sock:
+                send_framed_json(sock, req)
+                return recv_framed_json(sock)
+        except (FileNotFoundError, ConnectionRefusedError, OSError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
 
 
 def main() -> int:

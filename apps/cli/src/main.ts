@@ -26,7 +26,7 @@ function argVal(args: string[], flag: string): string | undefined {
 
 function printUsage(): void {
   console.log(
-    "TwinCut CLI v1 — commands: validate-run <file.json>, smoke, matrix, inventory, reconcile, ingest, verify-data, benchmark, replay",
+    "TwinCut CLI v1 — commands: validate-run <file.json>, smoke, matrix, inventory, reconcile, ingest, verify-data, benchmark, replay, serve-runner",
   );
 }
 
@@ -50,9 +50,10 @@ async function main(): Promise<number> {
   const logger = new StructuredLogger("cli");
   const metrics = new MetricsRegistry();
 
+  const cfgRole = command === "serve-runner" ? "runner" : "cli";
   let cfg;
   try {
-    cfg = parseRuntimeConfig({ ...process.env, TWINCUT_MODE: mode }, "cli");
+    cfg = parseRuntimeConfig({ ...process.env, TWINCUT_MODE: mode }, cfgRole);
   } catch (err) {
     logger.error("invalid_runtime_config", {
       errorCode: "CONFIG_ERROR",
@@ -77,6 +78,12 @@ async function main(): Promise<number> {
       return CliExitCode.CONFIG_ERROR;
     }
     logger.info("valid_run_fixture", { scenario: parsed.data.scenario });
+    return CliExitCode.OK;
+  }
+
+  if (command === "serve-runner") {
+    const { runRunnerDaemon } = await import("@twincut/runner");
+    await runRunnerDaemon({ config: cfg, logger, metrics });
     return CliExitCode.OK;
   }
 
@@ -135,20 +142,54 @@ async function main(): Promise<number> {
 
       const seedStr = argVal(rest, "--seed");
       const shuffleSeed = seedStr ? Number(seedStr) : undefined;
+      const scenarioArg = (argVal(rest, "--scenario") ?? "booking-v1") as "booking-v1" | "retail-v1";
+      const lineAliasArg = argVal(rest, "--line-alias");
+      let fixtureDigest = "booking-v1-control";
+      let intent: string | undefined;
+      let expectedPayload: string | undefined;
+      let lineAlias: string | undefined;
+      let stockCode: string | undefined;
+      let quantity: number | undefined;
+      let unitPriceGbp: string | undefined;
+
+      if (scenarioArg === "retail-v1") {
+        const { loadRetailManifest } = await import("@twincut/runner");
+        const manifest = loadRetailManifest();
+        const chosen = lineAliasArg
+          ? manifest.selectedLines.find((l) => l.lineAlias === lineAliasArg)
+          : manifest.selectedLines[0];
+        if (!chosen) {
+          logger.error("missing_retail_line", { errorCode: "CONFIG_ERROR", lineAlias: lineAliasArg });
+          return CliExitCode.CONFIG_ERROR;
+        }
+        fixtureDigest = manifest.datasetDigest;
+        intent = chosen.lineId;
+        expectedPayload = chosen.canonicalPayload;
+        lineAlias = chosen.lineAlias;
+        stockCode = chosen.stockCode;
+        quantity = chosen.quantity;
+        unitPriceGbp = chosen.unitPriceGbp;
+      }
 
       const result = await runTwinCutSuite(
         { provider, journal: null, logger, metrics, harness },
         {
           runId,
           mode: cfg.TWINCUT_MODE,
-          scenario: "booking-v1",
-          fixtureDigest: "booking-v1-control",
+          scenario: scenarioArg,
+          fixtureDigest,
           fixtureImage: cfg.FIXTURE_IMAGE,
           cluster,
           pairs,
           policies,
           explicitCells,
           shuffleSeed,
+          intent,
+          expectedPayload,
+          lineAlias,
+          stockCode,
+          quantity,
+          unitPriceGbp,
         },
       );
 

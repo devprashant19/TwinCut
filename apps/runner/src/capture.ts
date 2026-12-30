@@ -84,6 +84,13 @@ export async function captureFivePointHistory(
         imageRef: params.fixtureImage,
         networkId: net.id,
         dataDiskSizeBytes: 64 * 1024 * 1024,
+        env: {
+          TWINCUT_ACTOR: "receiver",
+          TWINCUT_HISTORY_ID: historyId,
+          TWINCUT_TRIAL_ID: sourceTrialId,
+          TWINCUT_HTTP_PORT: "8081",
+          TWINCUT_DB_PATH: "/var/lib/twincut/receiver.sqlite",
+        },
       },
       { ownership: opOwnership("boot-src-receiver", "receiver") },
     );
@@ -104,6 +111,16 @@ export async function captureFivePointHistory(
         name: `src-sender-${historyId.slice(0, 8)}`,
         imageRef: params.fixtureImage,
         networkId: net.id,
+        env: {
+          TWINCUT_ACTOR: "sender",
+          TWINCUT_HISTORY_ID: historyId,
+          TWINCUT_TRIAL_ID: sourceTrialId,
+          TWINCUT_INTENT: params.intent,
+          TWINCUT_PAYLOAD: params.payload,
+          ...(params.stockCode ? { TWINCUT_STOCK_CODE: params.stockCode } : {}),
+          ...(params.quantity !== undefined ? { TWINCUT_QUANTITY: String(params.quantity) } : {}),
+          ...(params.unitPriceGbp ? { TWINCUT_UNIT_PRICE_GBP: params.unitPriceGbp } : {}),
+        },
       },
       { ownership: opOwnership("boot-src-sender", "sender") },
     );
