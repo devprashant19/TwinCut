@@ -35,6 +35,8 @@ services:
     tmpfs:
       - /tmp
     environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
       TWINCUT_MODE: ${TWINCUT_MODE:?TWINCUT_MODE required}
       DATABASE_URL: ${API_DATABASE_URL:?API_DATABASE_URL required}
       APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN required}
@@ -93,6 +95,8 @@ services:
     tmpfs:
       - /tmp
     environment:
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
       TWINCUT_MODE: ${TWINCUT_MODE:?TWINCUT_MODE required}
       APP_ORIGIN: ${APP_ORIGIN:?APP_ORIGIN required}
       API_INTERNAL_URL: http://api:8080
