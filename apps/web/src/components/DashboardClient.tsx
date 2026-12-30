@@ -284,7 +284,9 @@ export function DashboardClient({
           <span className="tc-pill" data-testid="conn-badge">
             Stream: {connStatus} ({liveEventCount})
           </span>
-          <span className="tc-pill">Updated: {liveRuns[0]?.updated_at ?? fixture.lastUpdateUtc}</span>
+          <span className="tc-pill">
+            Updated: {typeof liveRuns[0]?.updated_at === "string" ? liveRuns[0].updated_at : fixture.lastUpdateUtc}
+          </span>
           <label className="tc-pill">
             Role:{" "}
             <select

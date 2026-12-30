@@ -82,6 +82,10 @@ describe("Phase 01 contracts, startup modes, and log redaction", () => {
     expect(serialized).not.toContain("op@example.com");
     expect(serialized).not.toContain(canary);
     expect(redactObject({ VIRTAX_API_KEY: "secret" }).VIRTAX_API_KEY).toBe("[REDACTED]");
+    const sampleDate = new Date("2026-12-30T15:00:00.000Z");
+    expect(redactObject({ updated_at: sampleDate })).toEqual({
+      updated_at: "2026-12-30T15:00:00.000Z",
+    });
   });
 
   it("rejects duplicate pairs in run request and causes CLI validate-run to exit nonzero", () => {

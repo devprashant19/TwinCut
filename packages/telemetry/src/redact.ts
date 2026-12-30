@@ -25,6 +25,9 @@ export function redactObject<T>(value: T, extraSecrets: readonly string[] = []):
   if (typeof value === "string") {
     return redactString(value, extraSecrets) as T;
   }
+  if (value instanceof Date) {
+    return value.toISOString() as T;
+  }
   if (Array.isArray(value)) {
     return value.map((item) => redactObject(item, extraSecrets)) as T;
   }
