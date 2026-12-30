@@ -383,3 +383,66 @@ fn a_copy_remembers_what_it_ended_before_its_point_and_since() {
     let why = crossing(&mut c, "q").unwrap_err();
     assert!(why.contains("came and went"), "{why}");
 }
+
+/// Two clients, a point, and a request of the second one that takes the machine a while to die of. The
+/// first client asks something meanwhile.
+fn dying_slowly() -> (Core, Id, Id) {
+    let mut c = core();
+    let (a, s) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, s, b"BOOM\n");
+    c.tick(200);
+    ask(&mut c, a, b"q\n");
+    c.lost();
+    assert_eq!(c.cut, None, "once is not enough");
+    c.tick(1_000);
+    back(&mut c, "p", false, &[(a, 0, 0), (s, 0, 0)]);
+    // The copy has both requests before it, and takes the other one first.
+    c.near_bytes(a, b"r\n");
+    drain(&mut c);
+    assert_eq!(c.state, State::Live);
+    (c, a, s)
+}
+
+#[test]
+fn a_request_that_kills_slowly_is_found_by_what_waited_at_each_death() {
+    let (mut c, a, s) = dying_slowly();
+    c.tick(1_200);
+    ask(&mut c, a, b"q2\n");
+    // A point of a machine that is dying is no way back.
+    point(&mut c, "dying");
+    c.lost();
+    assert_eq!(c.cut, Some((s, b"BOOM\n".to_vec())));
+    assert_eq!(c.points.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["p"]);
+}
+
+#[test]
+fn a_request_that_waits_long_is_not_blamed_when_the_machine_lived_on() {
+    let (mut c, a, _) = dying_slowly();
+    c.tick(9_000);
+    ask(&mut c, a, b"q2\n");
+    c.near_bytes(a, b"r\n");
+    c.lost();
+    assert_eq!(c.cut, None, "it said something new, and it did not die at once");
+}
+
+#[test]
+fn a_request_that_waited_before_all_this_is_blamed_last() {
+    let mut c = core();
+    let (w, a) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, w, b"wait for a job\n");
+    c.tick(200);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r\n");
+    for death in 1..=3 {
+        ask(&mut c, a, b"q\n");
+        c.lost();
+        // Two deaths may be chance. At the third one nothing else is left that waited each time.
+        assert_eq!(c.cut, (death > 2).then(|| (w, b"wait for a job\n".to_vec())), "death {death}");
+        c.restored("p", false, &[(w, Answer::Holds { read: 0, written: 0 }), (a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
+        c.go_on();
+        (0..=death).for_each(|_| c.near_bytes(a, b"r\n"));
+        assert_eq!(c.state, State::Live);
+    }
+}

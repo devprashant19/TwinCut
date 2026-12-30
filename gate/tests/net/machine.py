@@ -49,7 +49,7 @@ class Conn:
         if c.fin: s.shutdown(1)
         return c
 
-data, conns, payers, service = {}, [], [], None
+data, conns, payers, service, doom = {}, [], [], None, None
 odd = "--odd" in sys.argv
 def parse(b):
     if not b.startswith(b"*"): return None, b
@@ -65,7 +65,7 @@ def parse(b):
     return parts, b[at:]
 def bulk(x): return b"$%d\r\n%s\r\n" % (len(x), x.encode())
 def handle(c, w):
-    global service
+    global service, doom
     op, k = w[0].upper(), w[1] if len(w) > 1 else None
     if op == "INCR": data[k] = data.get(k, 0) + (2 if odd and data.get(k, 0) > 50 else 1); return b":%d\r\n" % data[k]
     if op == "RPUSH": data.setdefault(k, []).append(w[2]); return b":%d\r\n" % len(data[k])
@@ -80,6 +80,7 @@ def handle(c, w):
             s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         payers.append(c); service.outb += f"charge {k}\n".encode(); return b""
     if op == "BOOM": os._exit(1)
+    if op == "DOOM": doom = time.time() + int(k) / 1000; return b""
     if op == "SLEEP": time.sleep(int(k) / 1000); return b"+OK\r\n"
     if op == "LINES": return b"".join(b"%015d\n" % i for i in range(int(k)))
     if op == "HANGUPS":
@@ -94,13 +95,13 @@ def save(*_):
     # A machine's memory holds those as well that its kernel let in and the program has not seen yet.
     while select.select([l], [], [], 0)[0]: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
     saved = [c.save() for c in conns]
-    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None), open(name + ".part", "wb"))
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time()), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 if "--from" in sys.argv:
-    data, saved, p, i = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
-    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None
+    data, saved, p, i, left = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
+    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
 while "--one-by-one" in sys.argv:
     s, _ = l.accept(); b, q = b"", None
@@ -110,6 +111,7 @@ while "--one-by-one" in sys.argv:
 l.setblocking(False)
 while True:
     if want: want.clear(); save()
+    if doom and time.time() > doom: os._exit(1)
     r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .05)
     if l in r:
         s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))

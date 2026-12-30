@@ -123,7 +123,7 @@ Three problems took most of the work:
 
 - **A crashed machine can look alive.** After a kernel panic Virtax has the machine running again in under a second, empty, at the same address. The gate knows a kernel by the secret in its TCP sequence numbers, and lets nothing new through before it has seen that the kernel is still the same one ([`pulse.rs`](gate/src/pulse.rs)).
 - **Calls to other services.** The copy makes its calls again. The gate answers those from the log, so a card is charged once.
-- **A request that kills the machine kills the copy too.** When a copy dies at the same place, the gate takes out the request it had last. Only the client that sent it loses its connection.
+- **A request that kills the machine kills the copy too.** When the copy dies as well, the gate looks for the request that waited for its answer both times, and takes it out. Only the client that sent it loses its connection.
 
 [How it works](docs/how-it-works.md) has the rest: where a point lies in the log, what the gate does when it is lost itself, and why each step is safe.
 

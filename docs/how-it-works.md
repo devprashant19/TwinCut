@@ -96,15 +96,19 @@ If the machine is lost between the question and the answer, the answer is waited
 
 ## A request that kills the machine
 
-Bringing a copy up to date gives it the request that the machine died of, and it dies too. The gate notices when a copy dies soon after it caught up and has said nothing new. It then looks for the first unanswered request after the last thing that the machine began to say, takes it out of the log, puts a break of that connection in its place, and lets go of points that may hold the request.
+Bringing a copy up to date gives it the request that the machine died of, and it dies too. So at each death the gate notes which requests waited for an answer. When the machine dies again soon after it was brought up to date, the first request that waited both times, and came after all that the machine had begun to say before the first death, is taken out of the log. A break of that connection takes its place, and points that may hold the request are let go.
+
+It is not enough to ask what came in last. Redis takes a tenth of a second to die of a request, and by then the gate has given it the next one. A copy finds both before it, and may answer the other one first.
+
+A server with several threads may even go on answering others while it dies. Then nothing is found at the second death. If the machine dies at once a third time, the gate takes the newest of the requests that waited every time.
 
 Is that allowed? The client of that request was told nothing, and now hears that its connection broke. The software did nothing after it that anyone saw. If that were wrong, a later byte would differ, and rule 3 would stop the gate.
 
 A copy that dies before it has caught up counts as well. One that never started does not.
 
-It is not done when the machine called a service, answered someone else or sent a message to anyone after the request: that may have been because of it. Then the keeper goes on trying, and `twincut start-over` is the way out.
+It is not done when the machine called a service or sent a message that nobody asked for after the request: that may have been because of it. Then the keeper goes on trying, and `twincut start-over` is the way out.
 
-The rest of an answer that had begun earlier does not count as such a sign. The gate takes output for the rest of an answer if it follows within 100 ms. When a machine dies a third time at the same place, slower output passes for it too. If that guess is wrong, the copy will not say what the log holds, and is refused.
+The rest of an answer that had begun earlier does not count as such a sign. The gate takes output for the rest of an answer if it follows within 100 ms. At the third death in a row, slower output passes for it too. If that guess is wrong, the copy will not say what the log holds, and is refused.
 
 The gate cannot tell this from two losses from outside within thirty seconds with the same request open both times. That client loses its connection too, and its request was not carried out.
 

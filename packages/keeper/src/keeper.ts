@@ -42,6 +42,9 @@ interface Copies {
 
 const WAIT = { wait: true } as const;
 
+/** A machine that lived this long after it came back is not dying of what it was fed. */
+const PROVEN_MS = 30_000;
+
 /** Keeps one machine: takes points of it, sees when it is lost, and brings it back behind its connections. */
 export class Keeper {
   private readonly every: number;
@@ -53,6 +56,8 @@ export class Keeper {
   private nextPoint = 0;
   private lastPoint = 0;
   private taken = 0;
+  /** The point that the machine last came back from, and until when it is kept beside the newest ones. */
+  private proven = { point: "", until: 0 };
   private readonly id = randomUUID().slice(0, 8);
   private running = false;
   /** Whoever asks for the machine to be brought back while that is under way waits for the same thing. */
@@ -308,6 +313,8 @@ export class Keeper {
     const { points } = await this.gate.status();
     const names = points.filter((p) => p.ready).map((p) => p.name);
     const wanted = new Set(names.slice(-this.keep));
+    // The machine may be dying again, and then the points taken since are of a dying machine.
+    if (Date.now() < this.proven.until) wanted.add(this.proven.point);
     for (const name of names) if (!wanted.has(name)) await this.gate.command("forget", name);
     for (const point of await this.points()) {
       if (!wanted.has(point.name ?? "")) await this.client.point.remove(point).catch(() => undefined);
@@ -367,11 +374,10 @@ export class Keeper {
     const { points, cut } = await this.gate.command("lost", this.id);
     if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
-    const stored = new Map((await this.points()).map((p) => [p.name, p]));
-    const usable = points.flatMap(({ name, ready }) => (ready && stored.get(name) ? [stored.get(name)!] : [])).reverse();
-    const attempts = [...usable.map((point) => ({ point, paced: false })), ...usable.slice(0, 1).map((point) => ({ point, paced: true }))];
+    let attempts = await this.attempts(points);
     let last = "there is no point to go back to";
-    for (const { point, paced } of attempts) {
+    for (let next = attempts.shift(); next; next = attempts.shift()) {
+      const { point, paced } = next;
       const name = point.name ?? "";
       try {
         const disks = this.copies(point);
@@ -395,6 +401,7 @@ export class Keeper {
           const age = lostAt - takenAt(name);
           this.tell({ what: "recovered", recovery: { why, point: name, paced, age, took: clock.laps, gate: status.recovery } });
           this.nextPoint = Date.now();
+          this.proven = { point: name, until: this.nextPoint + PROVEN_MS };
           await this.sweep();
           return true;
         }
@@ -403,10 +410,22 @@ export class Keeper {
         last = reason(error);
       }
       this.tell({ what: "refused", point: name, paced, why: last });
-      await this.gate.command("lost", this.id);
+      const again = await this.gate.command("lost", this.id);
+      if (again.cut) {
+        // The copies died of a request, and it is gone now. Every point that is left is worth a try again.
+        this.tell({ what: "cut", why: again.cut });
+        attempts = await this.attempts(again.points);
+      }
     }
     this.tell({ what: "given-up", why: last });
     return false;
+  }
+
+  /** From the newest point to the oldest, and then the newest again at the pace of the original. */
+  private async attempts(points: GateStatus["points"]): Promise<{ point: OciPoint; paced: boolean }[]> {
+    const stored = new Map((await this.points()).map((p) => [p.name, p]));
+    const usable = points.flatMap(({ name, ready }) => (ready && stored.get(name) ? [stored.get(name)!] : [])).reverse();
+    return [...usable.map((point) => ({ point, paced: false })), ...usable.slice(0, 1).map((point) => ({ point, paced: true }))];
   }
 
   /** Removes whatever runs in the machine's place. Its disks stay. */

@@ -12,6 +12,9 @@ class FakeGate {
   refuses = new Set<string>();
   /** A request that this gate takes out at the next loss. */
   cut: string | null = null;
+  /** Told how often the machine was lost so far. */
+  atLoss: (losses: number) => void = () => undefined;
+  private losses = 0;
   /** How long it takes a copy to answer, in milliseconds. */
   slow = 0;
   private holder: string | null = null;
@@ -55,6 +58,7 @@ class FakeGate {
       case "lost":
         if (point && point !== (this.keeper ??= point)) return `keeper ${this.keeper} is at work`;
         this.state = "lost";
+        this.atLoss(++this.losses);
         return undefined;
       case "rewind":
         this.state = "lost";
@@ -157,13 +161,42 @@ describe("keeper", () => {
 
   it("says which request was taken out, before it brings the machine back", async () => {
     const keeper = await protect();
-    gate.cut = "the machine died twice at the request from 10.0.0.9:4000";
+    gate.cut = "the machine died each time it had the request from 10.0.0.9:4000";
     await during(keeper, async () => {
       gate.state = "suspect";
       await until(() => named("recovered").length === 1);
     });
     expect(events.map((e) => e.what)).toEqual(expect.arrayContaining(["lost", "cut", "recovered"]));
     expect(named("cut")).toMatchObject([{ why: gate.cut }]);
+  });
+
+  it("tries every point again once a request was taken out that its copies died of", async () => {
+    const keeper = await protect();
+    const [point] = gate.points as [string];
+    gate.refuses = new Set([point, `${point} paced`]);
+    gate.atLoss = (losses) => {
+      gate.cut = losses === 3 ? "the machine died each time it had the request from 10.0.0.9:4000" : null;
+      if (gate.cut) gate.refuses.clear();
+    };
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+    });
+    expect(gate.heard.filter((h) => h.startsWith("restored"))).toEqual([`restored ${point}`, `restored ${point} paced`, `restored ${point}`]);
+    expect(named("cut")).toHaveLength(1);
+    expect(named("given-up")).toHaveLength(0);
+  });
+
+  it("keeps the point it came back from while the machine may be dying again", async () => {
+    const keeper = await protect();
+    const [good] = gate.points as [string];
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1 && gate.points.length > 1);
+    });
+    for (let i = 0; i < 3; i++) await keeper.takePoint();
+    expect(gate.points).toHaveLength(3);
+    expect(gate.points[0]).toBe(good);
   });
 
   it.each(["at work", "alone"])("goes back to before a request when the keeper is %s", async (way) => {

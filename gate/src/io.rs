@@ -987,7 +987,7 @@ impl Gate {
         self.core.lost();
         self.cut = self.core.cut.as_ref().map(|(id, begins)| {
             let from = self.far.get(id).and_then(|s| sys::name(s.fd.as_raw_fd(), true).ok()).map_or("a client".into(), |a| a.to_string());
-            format!("the machine died twice at the request from {from} that begins \"{}\"", begins.escape_ascii())
+            format!("the machine died each time it had the request from {from} that begins \"{}\"", begins.escape_ascii())
         });
         self.closing.clear();
         self.times = Times { lost: self.now(), ..Times::default() };

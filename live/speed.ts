@@ -13,6 +13,7 @@ try {
   const image = "docker.io/library/redis:7.4-alpine";
   const people = await cloud.machine("people", image, ["sleep", "infinity"]);
   const measure = async (way: string, address: string) => {
+    await cloud.sh(people, `until redis-cli -h ${address} ping; do sleep 0.1; done`, 60);
     for (const [connections, pipeline] of [[1, 1], [8, 1], [50, 1], [8, 16]] as const) {
       // A run first that does not count, so that every way starts warm.
       const { out, err } = await cloud.sh(people, `for n in 5000 40000; do redis-benchmark -h ${address} -c ${connections} -P ${pipeline} -n $n -t incr --csv | tail -1; done`, 300);

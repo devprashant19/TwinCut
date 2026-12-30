@@ -194,6 +194,19 @@ def deadly(l):
     try: assert False, s.recv(10)
     except ConnectionResetError: pass
     v = good(l.verdict(), l); assert hear(talk("INCR", "own")) == b":2\r\n"; return f"{v['acknowledged_writes']} writes; {cuts[1]}"
+def doomed(l):
+    "the same, but the machine takes a while to die of it, answers others meanwhile, and points are taken of it"
+    a, s = talk("INCR", "a"), talk("INCR", "own"); hear(a); hear(s); p, told, cuts = l.point(), 1, []; talk("DOOM", 400, s=s)
+    while not any(cuts):
+        assert len(cuts) < 4, cuts; time.sleep(.15); talk("INCR", "a", s=a); told += 1; assert hear(a) == b":%d\r\n" % told
+        if cuts: l.point()
+        end = time.time() + 10
+        while l.ctl("status")["state"] != "suspect": assert time.time() < end, l.ctl("status"); time.sleep(.02)
+        l.die(); r = l.ctl("lost"); cuts.append(r["cut"]); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    assert "DOOM" in cuts[-1], cuts
+    try: assert False, s.recv(10)
+    except ConnectionResetError: pass
+    time.sleep(.6); talk("INCR", "a", s=a); assert hear(a) == b":%d\r\n" % (told + 1); return f"found at death {len(cuts)}: {cuts[-1]}"
 def rewound(l):
     "back to right before a request, between two points; and the log on disk says so too"
     s = talk("SET", "early", "1"); hear(s); [hear(talk("INCR", "a", s=s)) for _ in range(5)]; p = l.point(); [hear(talk("INCR", "a", s=s)) for _ in range(3)]
@@ -335,7 +348,7 @@ def late_network(l):
     "a copy whose network takes a second longer is waited for, also when no connection is open"
     p = l.point(); assert ask("INCR", "a") == b":1\r\n"; l.die(); l.back(p); sh("ip -n box link set m0 down"); l.ctl("restored", p); time.sleep(1.2); assert (r := l.ctl("status"))["state"] == "replaying", r; sh("ip -n box link set m0 up"); r = l.settle(); assert r["state"] == "live", r; assert ask("INCR", "a") == b":2\r\n"; return "after 1.2 s"
 
-TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
+TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
 failed = 0
