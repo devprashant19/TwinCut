@@ -82,6 +82,12 @@ def handle(c, w):
     if op == "BOOM": os._exit(1)
     if op == "DOOM": doom = time.time() + int(k) / 1000; return b""
     if op == "SLEEP": time.sleep(int(k) / 1000); return b"+OK\r\n"
+    if op == "NOTE": data[k] = data.get(k, 0) + 1; return b""
+    if op == "NEVER": return b""
+    if op == "LAST": data[k] = 10 if odd else 1; c.outb += str(data[k]).encode(); return None
+    if op == "FLOOD":
+        if service is None: s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
+        service.outb += b"flood\n"; return b"+OK\r\n"
     if op == "LINES": return b"".join(b"%015d\n" % i for i in range(int(k)))
     if op == "HANGUPS":
         for _ in range(int(k)):

@@ -37,6 +37,10 @@ class Lab:
     def one(self, s):
         f = s.makefile("rb")
         for line in f:
+            if line.startswith(b"flood"):
+                try: [s.sendall(bytes(1 << 20)) for _ in range(600)]
+                except OSError: pass
+                return
             self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
     def start(self, *a):
         p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a")); time.sleep(.25); return p
@@ -50,10 +54,10 @@ class Lab:
     def ctl(self, *w):
         r = subprocess.run([GATE, "ctl", "--control", self.dir + "/ctl", *w], capture_output=True, text=True); return json.loads(r.stdout or '{"error":"%s"}' % r.stderr.strip())
     def point(self, wait=.0):
-        self.n += 1; p = f"p{self.n}"; assert "error" not in self.ctl("mark-begin", p); time.sleep(wait)
+        self.n += 1; p = f"p{self.n}"; assert "error" not in self.ctl("mark-begin", p); wait = wait if callable(wait) else lambda s=wait: time.sleep(s); wait()
         open(self.dir + "/save-as", "w").write(p); os.kill(self.machine.pid, signal.SIGUSR1)
         while not os.path.exists(f"{self.dir}/{p}"): time.sleep(.005)
-        time.sleep(wait); self.ctl("mark-end", p); return p
+        wait(); self.ctl("mark-end", p); return p
     def die(self):
         # Its network goes first, so that its kernel cannot say goodbye.
         sh("ip -n gate link del g1"); self.machine.kill(); self.machine.wait(); sh("ip netns del box")
@@ -148,9 +152,10 @@ def crowded(l):
         try:
             while not stop.is_set(): s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close(); ended.append(1)
         except (EOFError, OSError): pass
-    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]; end = time.time() + 30
-    while len(ended) < 600: assert time.time() < end, len(ended); time.sleep(.02)
-    p = l.point(.15); time.sleep(.3); l.die(); s = l.recover(p); stop.set(); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
+    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]
+    def more(n, end):
+        while len(ended) < n: assert time.time() < end, len(ended); time.sleep(.01)
+    more(600, time.time() + 30); p = l.point(lambda: more(len(ended) + 30, time.time() + 10)); time.sleep(.3); l.die(); s = l.recover(p); stop.set(); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
 def odd(l):
     "a machine that answers differently is refused, and nobody hears it"
     l.clients("--rate", "50", seconds=3); time.sleep(.3); p = l.point(); time.sleep(1); l.die(); s = l.recover(p, "--odd"); assert s["state"] == "refused", s; why = s["why"]
@@ -185,7 +190,7 @@ def short(l):
     assert sorted(seen) == list(range(1, len(seen) + 1)), "a number is missing or doubled"; return f"{len(seen)} connections"
 def deadly(l):
     "a request that kills the machine kills its copy too, and is then taken out: only its own connection breaks"
-    l.clients(seconds=5); time.sleep(.6); p = l.point(); time.sleep(.5); s = talk("INCR", "own"); hear(s); talk("BOOM", s=s); cuts = []
+    w = talk("NEVER"); time.sleep(4.5); l.clients(seconds=5); time.sleep(.6); p = l.point(); time.sleep(.5); s = talk("INCR", "own"); hear(s); talk("BOOM", s=s); cuts = []
     for _ in range(2):
         end = time.time() + 10
         while l.ctl("status")["state"] != "suspect": assert time.time() < end, l.ctl("status"); time.sleep(.02)
@@ -193,6 +198,10 @@ def deadly(l):
     assert cuts[0] is None and "BOOM" in cuts[1], cuts; r = l.settle(); assert r["state"] == "live", r
     try: assert False, s.recv(10)
     except ConnectionResetError: pass
+    # The one that has waited since before all this still does.
+    w.settimeout(.2)
+    try: assert False, w.recv(10)
+    except TimeoutError: pass
     v = good(l.verdict(), l); assert hear(talk("INCR", "own")) == b":2\r\n"; return f"{v['acknowledged_writes']} writes; {cuts[1]}"
 def doomed(l):
     "the same, but the machine takes a while to die of it, answers others meanwhile, and points are taken of it"
@@ -326,8 +335,23 @@ def set_big(n, s=None):
     t = threading.Thread(target=send, daemon=True); t.start(); return lambda: (t.join(30), got)[1]
 def dead_upload(l):
     "clients send more than the log holds to a machine that is dead, before anyone has said so: its point stays"
+    # With the buffers of a small machine, the gate has more to send than its kernel takes at once.
+    small = "sysctl -qw net.ipv4.tcp_rmem='4096 131072 6291456'"; sh(f"ip netns exec gate {small}; ip netns exec box {small}")
     s = talk("INCR", "a"); hear(s); p = l.point(); l.die(); a, b = set_big(20_000_000, s), set_big(20_000_000); time.sleep(1.5); r = l.ctl("status"); assert [q["name"] for q in r["points"]] == [p], r; m = rss(l)
     r = l.recover(p); assert r["state"] == "live", r; got = a() + b(); assert got == [b"+OK\r\n"] * 2, (got, l.ctl("status")); assert m < 30, m; return f"{m} MB in memory"
+def noted(l):
+    "a request whose only answer was the end of its connection stays, whatever happens after it"
+    p = l.point(); s = talk("NOTE", "n"); s.shutdown(1); assert s.recv(10) == b""; s.close(); time.sleep(.3); assert l.ctl("status")["state"] == "live"; cuts = []
+    for _ in range(3): l.die(); cuts.append(l.ctl("lost")["cut"]); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r; time.sleep(.3)
+    a = hear(talk("GET", "n"), b"\r\n1\r\n"); assert a == b"$1\r\n1\r\n" and not any(cuts), (a, cuts); return "3 losses"
+def longer(l):
+    "a copy that says more than the machine did before it ended the connection is refused"
+    p = l.point(); t = talk("LAST", "k"); assert t.recv(10) == b"1" and t.recv(10) == b""; time.sleep(.3); l.die(); r = l.recover(p, "--odd"); assert r["state"] == "refused" and "goes on with" in r["why"], r; return r["why"]
+def flood(l):
+    "a service sends much to a machine that is gone: that stays with the service"
+    s = talk("INCR", "k"); hear(s); p = l.point(); talk("FLOOD", "1", s=s); hear(s); time.sleep(.05); l.die(); l.ctl("lost"); peak = 0
+    for _ in range(100): time.sleep(.02); peak = max(peak, rss(l))
+    assert peak < 60, peak; return f"{peak} MB in memory"
 def slow_reader(l):
     "a client sends faster than the machine reads: the rest stays with the client"
     s = talk("INCR", "a"); hear(s); talk("SLEEP", 2000, s=s); time.sleep(.1); a = set_big(40_000_000); time.sleep(1.5); m = rss(l); got = a(); assert got == [b"+OK\r\n"] and m < 30, (got, m, l.ctl("status")); return f"{m} MB in memory"
@@ -350,7 +374,7 @@ def late_network(l):
 
 TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
-             long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
+             long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

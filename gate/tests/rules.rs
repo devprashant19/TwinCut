@@ -80,7 +80,7 @@ fn a_request_that_someone_else_heard_of_stays_after_two_losses() {
     c.near_bytes(listener, b"hi\n");
     for _ in 0..2 {
         c.lost();
-        assert_eq!(c.cut, None);
+        assert_eq!(c.cut, []);
         back(&mut c, "p", false, &[(listener, 10, 3), (x, 0, 0)]);
         c.near_bytes(listener, b"hi\n");
         assert_eq!(c.state, State::Live);
@@ -187,7 +187,7 @@ fn a_request_that_kills_each_copy_before_it_caught_up_is_taken_out_of_an_old_log
     // Someone comes after it, so no copy that dies of it has caught up by then.
     client(&mut c);
     c.lost();
-    assert_eq!(c.cut, None, "once is not enough");
+    assert_eq!(c.cut, [], "once is not enough");
     c.tick(start + 1_000);
     c.restored("p", false, &[(a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
     c.doubt();
@@ -195,7 +195,7 @@ fn a_request_that_kills_each_copy_before_it_caught_up_is_taken_out_of_an_old_log
     c.near_bytes(a, b"r\n");
     c.fall("the machine started again".into());
     c.lost();
-    assert_eq!(c.cut, Some((a, b"BOOM\n".to_vec())));
+    assert_eq!(c.cut, [(a, b"BOOM\n".to_vec())]);
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn a_copy_that_never_ran_is_no_death() {
     ask(&mut c, a, b"q\n");
     for _ in 0..4 {
         c.lost();
-        assert_eq!(c.cut, None);
+        assert_eq!(c.cut, []);
     }
 }
 
@@ -394,7 +394,7 @@ fn dying_slowly() -> (Core, Id, Id) {
     c.tick(200);
     ask(&mut c, a, b"q\n");
     c.lost();
-    assert_eq!(c.cut, None, "once is not enough");
+    assert_eq!(c.cut, [], "once is not enough");
     c.tick(1_000);
     back(&mut c, "p", false, &[(a, 0, 0), (s, 0, 0)]);
     // The copy has both requests before it, and takes the other one first.
@@ -412,7 +412,7 @@ fn a_request_that_kills_slowly_is_found_by_what_waited_at_each_death() {
     // A point of a machine that is dying is no way back.
     point(&mut c, "dying");
     c.lost();
-    assert_eq!(c.cut, Some((s, b"BOOM\n".to_vec())));
+    assert_eq!(c.cut, [(s, b"BOOM\n".to_vec())]);
     assert_eq!(c.points.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["p"]);
 }
 
@@ -423,7 +423,7 @@ fn a_request_that_waits_long_is_not_blamed_when_the_machine_lived_on() {
     ask(&mut c, a, b"q2\n");
     c.near_bytes(a, b"r\n");
     c.lost();
-    assert_eq!(c.cut, None, "it said something new, and it did not die at once");
+    assert_eq!(c.cut, [], "it said something new, and it did not die at once");
 }
 
 #[test]
@@ -439,10 +439,177 @@ fn a_request_that_waited_before_all_this_is_blamed_last() {
         ask(&mut c, a, b"q\n");
         c.lost();
         // Two deaths may be chance. At the third one nothing else is left that waited each time.
-        assert_eq!(c.cut, (death > 2).then(|| (w, b"wait for a job\n".to_vec())), "death {death}");
+        assert_eq!(c.cut, Vec::from_iter((death > 2).then(|| (w, b"wait for a job\n".to_vec()))), "death {death}");
         c.restored("p", false, &[(w, Answer::Holds { read: 0, written: 0 }), (a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
         c.go_on();
         (0..=death).for_each(|_| c.near_bytes(a, b"r\n"));
+        assert_eq!(c.state, if death > 2 { State::Replaying } else { State::Live });
+    }
+    // Nobody hears of it before the copy has lived on without that request.
+    assert!(!drain(&mut c).contains(&Action::ResetFar(w)));
+    c.tick(c.next_tick().expect("it waits for that"));
+    assert_eq!(c.state, State::Live);
+    assert!(drain(&mut c).contains(&Action::ResetFar(w)));
+}
+
+#[test]
+fn a_request_that_an_answer_depended_on_is_put_back() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, a, b"start a job\n");
+    c.lost();
+    c.tick(1_000);
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.tick(1_500);
+    ask(&mut c, b, b"jobs?\n");
+    c.near_bytes(b, b"1\n");
+    c.tick(2_500);
+    c.lost();
+    assert_eq!(c.cut, [(a, b"start a job\n".to_vec())]);
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_bytes(b, b"0\n");
+    assert!(matches!(c.state, State::Refused(_)), "without the job the copy counts none");
+    c.lost();
+    assert_eq!(c.cut, []);
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_bytes(b, b"1\n");
+    assert_eq!(c.state, State::Live);
+    assert_eq!(c.conns[&a].fed, 12, "the job is back");
+}
+
+#[test]
+fn one_that_waits_for_a_job_is_not_blamed_for_what_another_one_sent() {
+    let mut c = core();
+    let (w, s) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, w, b"wait for a job\n");
+    c.tick(10_000);
+    ask(&mut c, s, b"BOOM\n");
+    c.lost();
+    assert_eq!(c.cut, [], "once is not enough");
+    back(&mut c, "p", false, &[(w, 0, 0), (s, 0, 0)]);
+    c.tick(10_200);
+    c.lost();
+    assert_eq!(c.cut, [(s, b"BOOM\n".to_vec())]);
+}
+
+#[test]
+fn two_requests_that_kill_are_both_taken_out() {
+    let mut c = core();
+    let (a, b, w) = (client(&mut c), client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    for id in [w, a, b] {
+        ask(&mut c, id, if id == w { b"wait\n" } else { b"BOOM\n" });
+        c.tick(c.now() + 200);
+    }
+    let mut left_out = Vec::new();
+    for _ in 0..12 {
+        c.lost();
+        left_out = c.cut.iter().map(|(id, _)| *id).collect();
+        back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0), (w, 0, 0)]);
+        if left_out.contains(&a) && left_out.contains(&b) {
+            break;
+        }
+        c.tick(c.now() + 200);
+    }
+    assert!(left_out.contains(&a) && left_out.contains(&b), "{left_out:?}");
+    c.tick(c.now() + 2_000);
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_request_that_kills_is_found_behind_another_one_of_the_same_client() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"get\n");
+    ask(&mut c, a, b"BOOM\n");
+    c.near_bytes(a, b"r\n");
+    drain(&mut c);
+    for _ in 0..4 {
+        c.lost();
+        back(&mut c, "p", false, &[(a, 0, 0)]);
+        if c.is_trying() {
+            // What the client was told since is not forgotten.
+            assert_eq!(c.state, State::Replaying);
+            c.near_bytes(a, b"r\n");
+            c.tick(c.now() + 2_000);
+            assert_eq!(c.state, State::Live);
+            assert!(drain(&mut c).contains(&Action::ResetFar(a)));
+            assert_eq!(c.conns[&a].input.end(), 4, "only the second one is gone");
+            return;
+        }
+        c.near_bytes(a, b"r\n");
         assert_eq!(c.state, State::Live);
     }
+    panic!("it was never found");
+}
+
+#[test]
+fn a_request_whose_answer_was_that_the_connection_ended_stays() {
+    let mut c = core();
+    point(&mut c, "p");
+    let a = client(&mut c);
+    ask(&mut c, a, b"metric 1\n");
+    c.near_ended(a);
+    c.far_ended(a);
+    c.near_closed(a);
+    for _ in 0..4 {
+        c.lost();
+        assert_eq!(c.cut, [], "its client saw a clean end");
+        let asked = c.to_ask("p").unwrap();
+        c.restored("p", false, &asked.into_iter().map(|id| (id, Answer::Unknown)).collect()).unwrap();
+        c.go_on();
+        c.near_connected(a);
+        c.near_ended(a);
+        c.near_closed(a);
+        assert_eq!(c.state, State::Live);
+    }
+}
+
+#[test]
+fn a_copy_that_goes_on_where_the_answer_ended_is_refused() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"incr\n");
+    c.near_bytes(a, b"1");
+    c.near_ended(a);
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"10");
+    assert!(matches!(&c.state, State::Refused(why) if why.contains("goes on with \"0\"")), "{:?}", c.state);
+}
+
+#[test]
+fn a_service_keeps_what_it_says_while_there_is_no_machine() {
+    let mut c = core();
+    let s = c.near_opened(9);
+    c.near_bytes(s, b"GET /big\n");
+    c.far_connected(s);
+    point(&mut c, "p");
+    c.lost();
+    drain(&mut c);
+    c.far_ready(s);
+    assert_eq!(drain(&mut c), []);
+    back(&mut c, "p", false, &[(s, 0, 9)]);
+    c.far_ready(s);
+    c.lost();
+    back(&mut c, "p", false, &[(s, 0, 9)]);
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn going_back_keeps_what_came_in_one_piece_with_the_mistake() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"set k 1\nflushall\n");
+    c.near_bytes(a, b"ok\nok\n");
+    c.rewind(b"flushall").unwrap();
+    assert_eq!(c.conns[&a].input.copy(0, 8), b"set k 1\n");
+    assert_eq!((c.conns[&a].input.end(), c.end()), (8, 2));
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    assert_eq!((c.state.clone(), c.conns[&a].fed), (State::Live, 8));
 }

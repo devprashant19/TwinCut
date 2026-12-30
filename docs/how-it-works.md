@@ -24,7 +24,7 @@ Three rules hold at every step:
 
 1. **An input is given only after every output before it was said again.** So the copy cannot see a request sooner than the machine did.
 2. **Nothing new leaves before the whole log was said again.** What a copy says past the end of the log is kept back until then.
-3. **The first byte that differs stops the gate.** A client never gets an answer from a copy that remembers something else.
+3. **The first byte that differs stops the gate**, and so does one more than the machine said before it ended a connection. A client never gets an answer from a copy that said something else than before.
 
 Rule 3 is what makes the rest safe to try. If any assumption on this page is wrong for some software, the copy says something else and is refused.
 
@@ -44,7 +44,7 @@ The gate sends one byte that lies a billion places before the window and gets th
 
 A reset as the answer means that the copy does not know the connection. That is right if it was opened after the point or had ended before it. If neither is so, this point is not used.
 
-One case needs more care: a client that came and went while the point was being taken. Was it after the point, so that its request has to be given again, or before, so that giving it again would count it twice? A kernel remembers a connection that it ended for a minute, so one it does not know came later. But it remembers only so many. The gate counts what the machine has ended in the last minute, also what a copy ended once more in a replay, and when that is more than the kernel is sure to hold, such a point is refused.
+One case needs more care: a client that came and went while the point was being taken. Was it after the point, so that its request has to be given again, or before, so that giving it again would count it twice? The side that ends a connection first remembers it for a minute. During a capture that is the machine, because the gate holds the ends of clients back. So a connection that the copy does not know came later. But it remembers only so many. The gate counts what the machine has ended in the last minute, also what a copy ended once more in a replay, and when that is more than the kernel is sure to hold, such a point is refused. An end that the gate has seen is always in the log before the point becomes ready.
 
 ## Joining
 
@@ -96,25 +96,31 @@ If the machine is lost between the question and the answer, the answer is waited
 
 ## A request that kills the machine
 
-Bringing a copy up to date gives it the request that the machine died of, and it dies too. So at each death the gate notes which requests waited for an answer. When the machine dies again soon after it was brought up to date, the first request that waited both times, and came after all that the machine had begun to say before the first death, is taken out of the log. A break of that connection takes its place, and points that may hold the request are let go.
+Bringing a copy up to date gives it the request that the machine died of, and it dies too. That request has to go, and nobody says which one it is.
 
-It is not enough to ask what came in last. Redis takes a tenth of a second to die of a request, and by then the gate has given it the next one. A copy finds both before it, and may answer the other one first.
+At each death the gate notes which requests waited for an answer. When the machine dies again soon after it was brought up to date, the gate leaves one of them out of the log. A break of that connection takes its place, and points that may hold the request are set aside. But this is only a **trial**. The next copy has to say every byte that anyone was ever told, as always. Then it has to live for two seconds more, and until then nothing new leaves and nobody hears of anything. If it does both, the request is gone, and its client hears that its connection broke. If the copy says something else or dies again, the request is put back in its place, and another one is tried.
 
-A server with several threads may even go on answering others while it dies. Then nothing is found at the second death. If the machine dies at once a third time, the gate takes the newest of the requests that waited every time.
+So the gate may guess wrong without doing harm. A request that anyone heard of cannot go: a job that was started and then counted for someone else, a message that was passed on to a listener, a call to a service. The copy without it would not say what the log holds.
 
-Is that allowed? The client of that request was told nothing, and now hears that its connection broke. The software did nothing after it that anyone saw. If that were wrong, a later byte would differ, and rule 3 would stop the gate.
+What it tries first:
 
-A copy that dies before it has caught up counts as well. One that never started does not.
+- **At the second death**, only the first request that waited both times, was new when the machine first died, and came after all that the machine had begun to say by then. If there is none, nothing is left out, since two losses may be chance.
+- **From the third death on**, any that waited each time: new ones first, from the oldest, then those that had waited for long. A worker that waits for a job has its request open at every death, and is not what the machine dies of.
+- **After four in vain**, all of them at once, because two clients may have sent the same thing.
 
-It is not done when the machine called a service or sent a message that nobody asked for after the request: that may have been because of it. Then the keeper goes on trying, and `twincut start-over` is the way out.
+It is not enough to take what came in last. Redis takes a tenth of a second to die of a request, and by then the gate has given it the next one. A copy finds both before it, and may answer the other one first.
 
-The rest of an answer that had begun earlier does not count as such a sign. The gate takes output for the rest of an answer if it follows within 100 ms. At the third death in a row, slower output passes for it too. If that guess is wrong, the copy will not say what the log holds, and is refused.
+A connection that the machine ended is an answer as well. Some protocols have no other. And a request that came in behind another one of the same client is looked at too, once the first was answered.
 
-The gate cannot tell this from two losses from outside within thirty seconds with the same request open both times. That client loses its connection too, and its request was not carried out.
+A copy that dies before it has caught up counts as a death. One that never started does not, and neither does one that was refused for what it said.
+
+The gate cannot tell a request that kills from one that was open during two losses from outside, a few seconds apart. The client of that one loses its connection, and its request was not carried out. In the simulated world, which has far more losses than any cluster, that happens to about one in fifty of the requests that are taken out.
+
+If nothing helps, the keeper tries the points it has and gives up. `twincut start-over` is the way out then.
 
 ## Going back to a request
 
-A point is a moment every few seconds. A point and the log together are every moment since. `twincut rewind redis --before FLUSHALL` ends the log right before the last request that holds those bytes, and brings a copy up to that end. Every byte is compared on the way, as in any recovery.
+A point is a moment every few seconds. A point and the log together are every moment since. `twincut rewind redis --before FLUSHALL` ends the log right before the last place where a client said those bytes, and brings a copy up to that end. What came before them in the same piece stays. Every byte is compared on the way, as in any recovery.
 
 Clients were told of what came after, so their connections break. Services keep what they were asked in the meantime. It reaches back as far as the oldest kept point.
 
@@ -122,7 +128,7 @@ Clients were told of what came after, so their connections break. Services keep 
 
 The log from the oldest point on is held in the gate's memory, up to `--hold` MiB. The keeper sets that to a quarter of the gate's machine, so 128 MiB of 512. When the log is longer, the gate gives up points, the oldest first, and at last the only one. The keeper takes the next point early once half the room is used, at most once a second. So a machine that moves less than about 64 MB in a second always has a point. One that moves much more may have none, and is lost if it dies then.
 
-What is on its way is held besides the log. When either side of a connection is 1 MiB behind, the gate stops reading from the other side.
+What is on its way is held besides the log. When either side of a connection is 1 MiB behind, the gate stops reading from the other side. That holds for what a copy says beyond the log, too. While there is no machine, nothing is read from clients or services.
 
 ## When the gate is lost
 
@@ -144,7 +150,7 @@ It tries the newest point, then the older ones, then the newest one again at the
 
 ## How this is tested
 
-- [`model.rs`](../gate/tests/model.rs) runs the decisions against a simulated world: a server with shared state, clients, a payment service, points at any moment, deaths at any moment, requests that kill the server. It keeps its own books of what each client was told. `SEEDS=5000 cargo test --release` runs more of it.
+- [`model.rs`](../gate/tests/model.rs) runs the decisions against a simulated world: a server with shared state, clients, a payment service, points at any moment, deaths at any moment, requests that kill the server, and others that wait for something that never comes. It keeps its own books of what each client was told. `SEEDS=5000 cargo test --release` runs more of it.
 - [`run.py`](../gate/tests/net/run.py) runs the program with real sockets in network namespaces. The stand-in for a machine can save its memory and connections and start again from them.
 - [`live/`](../live) does it on Virtax with Redis, Postgres and Node.js, and kills machines in four ways: kernel panic, reset, the hypervisor's process killed, the machine removed.
 - [`proof/check.py`](../proof/check.py) reads what the clients wrote down and says whether one server, asked every question once, could have given those answers.

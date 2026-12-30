@@ -219,6 +219,13 @@ const MOST_REMEMBERED: usize = 500;
 /// A copy that lived longer than this did not die of what it was fed.
 const SOON_MS: u64 = 30_000;
 
+/// A request that came in this long before a death is a likely reason for it.
+const FRESH_MS: u64 = 5_000;
+
+/// This many requests are left out one at a time. If the machine still dies, it may be more than one of
+/// those that wait, and then all of them are left out at once.
+const MOST_TRIALS: usize = 4;
+
 /// One that did not even live this long died of it, also when it said something new before that.
 const AT_ONCE_MS: u64 = 2_000;
 
@@ -281,9 +288,35 @@ impl std::str::FromStr for Excuse {
 struct Suspect {
     /// How many deaths in a row that was.
     times: u32,
+    /// Whether it was new at the first of them.
+    fresh: bool,
     /// Where the machine had last begun to say something at the first of them, and to answer someone.
     word: Lsn,
     answer: Lsn,
+}
+
+/// Requests that are left out of the log, to see whether a copy can do without them. It has to say
+/// every byte that anyone was ever told, and to stay alive after that. Only then are they gone, and
+/// their clients hear of it. Otherwise they are put back.
+struct Trial {
+    out: Vec<LeftOut>,
+    /// The points that may hold one of them.
+    points: Vec<Point>,
+    /// Whether a copy was tried already.
+    ran: bool,
+    /// Since when it has said all that it should.
+    whole: Option<u64>,
+}
+
+/// One of them, and what was in its place.
+struct LeftOut {
+    id: Id,
+    lsn: Lsn,
+    input: Vec<u8>,
+    in_end: Option<Lsn>,
+    closed: Option<Lsn>,
+    end_held: bool,
+    records: Vec<(Lsn, Kind)>,
 }
 
 struct Turn {
@@ -336,10 +369,15 @@ pub struct Core {
     /// When the last replay was over.
     caught_up: u64,
     suspects: BTreeMap<(Lsn, Id), Suspect>,
+    trial: Option<Trial>,
+    /// Those that were left out in vain since the machine began to die, and whether that was for what
+    /// the copy said, or because it died all the same.
+    tried: BTreeMap<(Lsn, Id), bool>,
+    tried_all: bool,
     /// Where the machine had last begun to say something when it last died.
     last_word: Lsn,
-    /// The request that was taken out of the log at the last loss: whose, and how it begins.
-    pub cut: Option<(Id, Vec<u8>)>,
+    /// The requests that the next copy has to do without: whose, and how each begins.
+    pub cut: Vec<(Id, Vec<u8>)>,
     /// Whether the machine may be gone. What clients ask then stays with them.
     paused: bool,
     actions: Vec<Action>,
@@ -376,7 +414,10 @@ impl Core {
             caught_up: 0,
             suspects: BTreeMap::new(),
             last_word: 0,
-            cut: None,
+            cut: Vec::new(),
+            trial: None,
+            tried: BTreeMap::new(),
+            tried_all: false,
             paused: false,
             actions: Vec::new(),
             entries: Vec::new(),
@@ -409,8 +450,14 @@ impl Core {
     }
 
     pub fn held_bytes(&self) -> u64 {
-        let bytes: u64 = self.conns.values().map(|c| c.input.end() - c.input.base() + c.output.end() - c.output.base()).sum();
+        let of = |c: &Conn| c.input.end() - c.input.base() + c.output.end() - c.output.base() + c.early.len() as u64;
+        let bytes: u64 = self.conns.values().map(of).sum();
         bytes + self.log.len() as u64 * RECORD_BYTES
+    }
+
+    /// How much a copy said on this connection beyond the log. Nobody gets that before it is believed.
+    pub fn unbelieved(&self, id: Id) -> usize {
+        self.conns.get(&id).map_or(0, |c| c.early.len())
     }
 
     /// Gives up points, the oldest first, while the log is longer than it may be. Without any point the
@@ -710,6 +757,15 @@ impl Core {
             );
             return self.refuse(why);
         }
+        if old < bytes.len() && c.out_end.is_some() {
+            let more = bytes[old..].len().min(24);
+            let why = format!(
+                "connection {id}: the machine ended it after {} bytes before, and now goes on with \"{}\"",
+                c.output.end(),
+                bytes[old..old + more].escape_ascii()
+            );
+            return self.refuse(why);
+        }
         c.written += bytes.len() as u64;
         self.counts.compared += old as u64;
         self.progress = self.now;
@@ -876,7 +932,9 @@ impl Core {
 
     /// Drops what no kept point can need.
     fn trim(&mut self) {
+        let out = self.trial.iter().flat_map(|t| &t.out).map(|o| o.lsn);
         let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor).min(self.cursor);
+        let low = out.fold(low, Lsn::min);
         let need = self.drop_records(low);
         self.conns.retain(|id, c| {
             let (input, output) = need.get(id).copied().unwrap_or_default();
@@ -916,109 +974,203 @@ impl Core {
             State::Refused(_) if self.fell => Some((self.cursor, 0)),
             State::Refused(_) | State::Lost => None,
         };
+        self.let_go();
+        let failed = self.trial.as_ref().is_some_and(|t| t.ran);
+        if failed {
+            self.put_back(died.is_none());
+        }
+        if self.trial.is_none() && (failed || died.is_some()) {
+            let (reached, lived) = died.unwrap_or((self.cursor, 0));
+            self.look_for_poison(reached, lived, died.is_some());
+        }
+    }
+
+    fn let_go(&mut self) {
         self.state = State::Lost;
-        self.cut = None;
+        self.cut.clear();
         for p in self.points.extract_if(.., |p| p.end.is_none()) {
             self.entries.push(Entry::Forget { name: p.name, first: self.first });
         }
         self.release_ends();
         self.put_down();
-        if let Some((reached, lived)) = died {
-            self.look_for_poison(reached, lived);
-        }
     }
 
-    /// Takes a request out of the log if the machine died of it twice, as far as can be told: it waited for
-    /// an answer both times, and the second time the machine did not live long. The client is told that
-    /// its connection broke, which is all that can be said about a request without an answer.
-    fn look_for_poison(&mut self, reached: Lsn, lived: u64) {
+    /// Looks for a request that the machine dies of, and leaves the likeliest one out for the next copy.
+    /// It waited for its answer at each death in a row. Which one it is of several is a guess, but not
+    /// one that can do harm: see [`Trial`].
+    fn look_for_poison(&mut self, reached: Lsn, lived: u64, died: bool) {
         // Where the machine last began to say something, and since when each client waits for an answer.
         // The rest of an answer that began earlier is no sign of what it did with a later request. What
         // nobody asked for may be due to any earlier one, such as a message to someone who only listens.
         // A call to a service always is due to one.
-        let (mut last_word, mut last_answer, mut last_unasked, mut last_call) = (self.first, self.first, self.first, self.first);
-        let mut open: BTreeMap<Id, Option<Lsn>> = BTreeMap::new();
+        let (mut last_word, mut last_answer, mut last_unasked) = (self.first, self.first, self.first);
+        #[derive(Default)]
+        struct Asks {
+            since: Option<(Lsn, u64)>,
+            latest: Option<(Lsn, u64)>,
+            /// It came in before the last answer began, and after what that was the answer to.
+            behind: Option<(Lsn, u64)>,
+        }
+        let mut open: BTreeMap<Id, Asks> = BTreeMap::new();
         let mut answering: BTreeMap<Id, u64> = BTreeMap::new();
         for (lsn, r) in self.records() {
-            let since = open.entry(r.id).or_default();
+            let asks = open.entry(r.id).or_default();
             let service = self.conns.get(&r.id).is_some_and(|c| c.side == Side::Service);
             match r.kind {
-                Kind::In { .. } => _ = since.get_or_insert(lsn),
-                Kind::Open | Kind::Out { .. } if service => {
-                    (last_word, last_answer, last_unasked, last_call) = (lsn + 1, lsn + 1, lsn + 1, lsn + 1);
+                Kind::In { .. } => {
+                    asks.since.get_or_insert((lsn, r.at));
+                    asks.latest = Some((lsn, r.at));
                 }
-                Kind::Out { .. } => {
+                Kind::Open | Kind::Out { .. } if service => (last_word, last_answer, last_unasked) = (lsn + 1, lsn + 1, lsn + 1),
+                // To end a connection is an answer too.
+                Kind::Out { .. } | Kind::OutEnd => {
                     let goes_on = answering.get(&r.id).is_some_and(|last| r.at < last + SAME_ANSWER_MS);
-                    let begins = since.take().is_some();
-                    if begins {
+                    let begins = asks.since.take();
+                    if begins.is_some() {
+                        asks.behind = asks.latest.filter(|l| begins.is_some_and(|b| b.0 < l.0));
                         (last_word, last_answer) = (lsn + 1, lsn + 1);
                     } else if !goes_on {
                         (last_word, last_unasked) = (lsn + 1, lsn + 1);
                     }
-                    if begins || goes_on {
+                    if begins.is_some() || goes_on {
                         answering.insert(r.id, r.at);
                     }
                 }
                 _ => {}
             }
         }
-        let asks = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.reset.is_none());
-        let waiting = open.into_iter().filter(|(id, _)| asks(id)).filter_map(|(id, since)| Some((since?, id)));
         // A copy may take requests that waited together in another order, and answer some before it dies.
         let again = lived < AT_ONCE_MS || (lived < SOON_MS && self.last_word == last_word);
-        let before = if again { std::mem::take(&mut self.suspects) } else { BTreeMap::new() };
-        let first = Suspect { times: 0, word: last_word, answer: last_answer };
-        // One that this copy was not given yet says nothing about its death.
-        self.suspects = waiting
-            .map(|at| (at, before.get(&at).copied().unwrap_or(first)))
-            .map(|(at, s)| (at, Suspect { times: s.times + u32::from(at.0 < reached), ..s }))
-            .filter(|(_, s)| s.times > 0)
-            .collect();
+        if !again {
+            self.suspects.clear();
+            self.tried.clear();
+            self.tried_all = false;
+        }
         self.last_word = last_word;
-        // The request that is taken out must not have made the machine say anything, or its copy would
-        // not say what is in the log. At the third death in a row an answer that goes on slowly has to be
-        // told from a message by guess: if the guess is wrong, the copy will not say what it should, and
-        // is refused.
-        let guilty = |((at, _), s): &(&(Lsn, Id), &Suspect)| match s.times {
-            1 => false,
-            2 => *at >= s.word.max(last_unasked),
-            _ => *at >= s.answer.max(last_call),
-        };
-        // If it dies at once each time and that finds nobody, others were answered while it was dying. It
-        // is then the newest of those that waited every time.
-        let stubborn = |(at, s): &(&(Lsn, Id), &Suspect)| lived < AT_ONCE_MS && s.times > 2 && at.0 >= last_unasked;
-        let found = self.suspects.iter().find(guilty).or_else(|| self.suspects.iter().rfind(stubborn));
-        let Some((lsn, id)) = found.map(|(at, _)| *at) else { return };
+        let before = std::mem::take(&mut self.suspects);
         // A point that may hold the request would bring it back.
-        if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
-            return;
+        let oldest = self.points.iter().filter_map(|p| p.end).min().unwrap_or(Lsn::MAX);
+        let waits = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.reset.is_none() && c.out_end.is_none());
+        for (id, asks) in open.iter().filter(|(id, _)| waits(id)) {
+            for (at, came) in asks.since.into_iter().chain(asks.behind).filter(|(at, _)| *at >= oldest) {
+                let first = Suspect { times: 0, fresh: self.now < came + FRESH_MS, word: last_word, answer: last_answer };
+                let mut s = before.get(&(at, *id)).copied().unwrap_or(first);
+                // One that this copy was not given yet says nothing about its death.
+                s.times += u32::from(died && at < reached);
+                if s.times > 0 {
+                    self.suspects.insert((at, *id), s);
+                }
+            }
+        }
+        // At the second death only one that is likely in every way. From the third on it may be any, and
+        // the machine may have said something since that is not due to it.
+        let likely = |((at, id), s): &(&(Lsn, Id), &Suspect)| match s.times {
+            1 => false,
+            2 => s.fresh && *at >= s.word.max(last_unasked) && open[id].since.is_some_and(|since| since.0 == *at),
+            _ => true,
+        };
+        let left = || self.suspects.iter().filter(likely).filter(|(at, _)| !self.tried.contains_key(at));
+        // Others may have come in while it was dying, and some may have waited for long. If all did, the
+        // machine dies slowly, and the last one is as good as any.
+        let fresh = || left().filter(|(_, s)| s.fresh);
+        let one = fresh().find(|(at, s)| at.0 >= s.answer).or_else(|| fresh().next()).or_else(|| left().next_back()).map(|(at, _)| *at);
+        let out = match one.filter(|_| self.tried.len() < MOST_TRIALS) {
+            Some(one) => vec![one],
+            None if self.tried_all || self.tried.is_empty() => return,
+            // Without those that it cannot do without.
+            None => {
+                self.tried_all = true;
+                self.suspects.iter().filter(likely).map(|(at, _)| *at).filter(|at| self.tried.get(at) != Some(&true)).collect()
+            }
+        };
+        if out.len() > 1 || one.is_some_and(|one| out == [one]) {
+            self.leave_out(&out);
+        }
+    }
+
+    /// Whether something was left out for the next copy, or for the one that runs, and is not gone yet.
+    pub fn is_trying(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    fn leave_out(&mut self, which: &[(Lsn, Id)]) {
+        let points = self.points.clone();
+        let mut out: Vec<LeftOut> = Vec::new();
+        for (lsn, id) in which {
+            // An earlier one of the same connection takes this one along.
+            if !out.iter().any(|o| o.id == *id) {
+                out.push(self.cut_from(*id, *lsn));
+            }
+        }
+        self.cut = out.iter().map(|o| (o.id, o.input[..o.input.len().min(64)].to_vec())).collect();
+        let points = points.into_iter().filter(|p| !self.points.iter().any(|kept| kept.name == p.name)).collect();
+        self.trial = Some(Trial { out, points, ran: false, whole: None });
+    }
+
+    /// The copy could not do without them.
+    fn put_back(&mut self, needed: bool) {
+        let Some(t) = self.trial.take() else { return };
+        if let [only] = &t.out[..] {
+            self.tried.insert((only.lsn, only.id), needed);
+        }
+        for o in t.out {
+            for (lsn, kind) in o.records {
+                self.log[(lsn - self.first) as usize].kind = kind;
+            }
+            let c = self.conn(o.id);
+            c.input.push(&o.input);
+            (c.in_end, c.closed, c.end_held, c.reset, c.near) = (o.in_end, o.closed, o.end_held, None, Near::None);
+        }
+        self.points.extend(t.points);
+    }
+
+    /// Whether the copy that has caught up may be believed. If something was left out for it, it has to
+    /// stay alive for a while first.
+    fn is_proven(&mut self) -> bool {
+        let Some(t) = &mut self.trial else { return true };
+        if self.now < *t.whole.get_or_insert(self.now) + AT_ONCE_MS {
+            return false;
+        }
+        for LeftOut { id, lsn, .. } in self.trial.take().expect("just seen").out {
+            self.entries.push(Entry::Cut { id, lsn });
+            self.actions.push(Action::ResetFar(id));
+            self.end_turn(id);
         }
         self.suspects.clear();
-        self.cut = Some((id, self.cut_from(id, lsn)));
-        self.entries.push(Entry::Cut { id, lsn });
-        self.actions.push(Action::ResetFar(id));
-        self.end_turn(id);
+        self.tried.clear();
+        self.tried_all = false;
+        true
     }
 
-    /// Puts a break in the place of an input, and nothing in the place of what followed it.
-    fn cut_from(&mut self, id: Id, lsn: Lsn) -> Vec<u8> {
+    /// Puts a break in the place of an input, and nothing in the place of what followed it. What the
+    /// machine said since stays, before the break, so that a copy has to say it as well.
+    fn cut_from(&mut self, id: Id, lsn: Lsn) -> LeftOut {
         self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
-        let i = (lsn - self.first) as usize;
-        let c = self.conns.get_mut(&id).expect("a connection in the log");
-        let Kind::In { from, to } = self.log[i].kind else { return Vec::new() };
-        let begins = c.input.copy(from, to.min(from + 64));
-        c.input.cut(from);
-        for end in [&mut c.in_end, &mut c.out_end, &mut c.closed] {
-            end.take_if(|at| *at >= lsn);
+        let first = self.first;
+        let of = |(_, r): &(usize, &mut Record)| r.id == id;
+        let mut places: Vec<_> = self.log.iter_mut().enumerate().skip((lsn - first) as usize).filter(of).collect();
+        let records: Vec<(Lsn, Kind)> = places.iter().map(|(i, r)| (first + *i as u64, r.kind)).collect();
+        let said = records.iter().map(|(_, kind)| *kind).filter(|kind| matches!(kind, Kind::Out { .. }));
+        let mut instead = said.chain([Kind::Reset]).chain(std::iter::repeat(Kind::Void));
+        let mut reset = lsn;
+        for (i, r) in &mut places {
+            r.kind = instead.next().expect("it goes on for ever");
+            if r.kind == Kind::Reset {
+                reset = first + *i as u64;
+            }
         }
-        (c.end_held, c.reset) = (false, Some(lsn));
-        self.log.iter_mut().skip(i).filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
-        self.log[i].kind = Kind::Reset;
-        begins
+        let c = self.conns.get_mut(&id).expect("a connection in the log");
+        let Some((_, Kind::In { from, .. })) = records.first().copied() else { unreachable!("only an input is left out") };
+        let input = c.input.copy(from, c.input.end());
+        c.input.cut(from);
+        let later = |end: &mut Option<Lsn>| end.take_if(|at| *at >= lsn);
+        let o = LeftOut { id, lsn, input, in_end: later(&mut c.in_end), closed: later(&mut c.closed), end_held: c.end_held, records };
+        (c.end_held, c.reset) = (false, Some(reset));
+        o
     }
 
-    /// Where the last request came in that holds `text`.
-    fn find(&self, text: &[u8]) -> Option<Lsn> {
+    /// Where the last request came in that holds `text`, and where on its connection the text begins.
+    fn find(&self, text: &[u8]) -> Option<(Lsn, u64)> {
         let holds = |c: &Conn| {
             let bytes = c.input.copy(c.input.base(), c.input.end());
             bytes.windows(text.len()).rposition(|w| w == text).map(|i| c.input.base() + i as u64)
@@ -1026,19 +1178,27 @@ impl Core {
         let clients = self.conns.iter().filter(|(_, c)| c.side == Side::Client);
         let found: BTreeMap<Id, u64> = clients.filter_map(|(id, c)| Some((*id, holds(c)?))).collect();
         let it = |r: &Record| matches!((r.kind, found.get(&r.id)), (Kind::In { from, to }, Some(at)) if (from..to).contains(at));
-        self.log.iter().rposition(it).map(|i| self.first + i as u64)
+        let i = self.log.iter().rposition(it)?;
+        Some((self.first + i as u64, found[&self.log[i].id]))
     }
 
-    /// Ends the log right before the last request that holds `text`, as if nothing had happened since.
-    /// The machine is lost, and a copy of it will stop there. Everyone was told of a future that is
+    /// Ends the log right before the last place where a client said `text`, as if nothing had happened since.
+    /// What came in before it stays, also if it came in one piece with it. The machine is lost, and a copy of it will stop there. Everyone was told of a future that is
     /// gone now, so all connections break.
     pub fn rewind(&mut self, text: &[u8]) -> Result<(), String> {
-        let lsn = Some(text).filter(|t| !t.is_empty()).and_then(|t| self.find(t)).ok_or("no request in the log holds that")?;
+        if self.state == State::Replaying && self.is_trying() {
+            return Err("a copy is being tried without a request, so ask again in a moment".into());
+        }
+        self.put_back(false);
+        let (lsn, begins) = Some(text).filter(|t| !t.is_empty()).and_then(|t| self.find(t)).ok_or("no request in the log holds that")?;
         if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
             return Err("every point is newer than that request".into());
         }
-        self.lost();
+        self.let_go();
         self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
+        let Record { id, at, kind } = self.log[(lsn - self.first) as usize];
+        let Kind::In { from, .. } = kind else { unreachable!("it was found in an input") };
+        let stays = self.conns[&id].input.copy(from, begins);
         for r in self.log.drain((lsn - self.first) as usize..).rev() {
             let Some(c) = self.conns.get_mut(&r.id) else { continue };
             match r.kind {
@@ -1046,6 +1206,10 @@ impl Core {
                 Kind::Out { from, .. } => c.output.cut(from),
                 _ => {}
             }
+        }
+        if !stays.is_empty() {
+            self.conn(id).input.push(&stays);
+            self.log.push_back(Record { id, at, kind: Kind::In { from, to: begins } });
         }
         self.actions.extend(self.conns.keys().map(|id| Action::ResetFar(*id)));
         self.conns.retain(|_, c| c.opened < lsn);
@@ -1057,8 +1221,10 @@ impl Core {
             (c.far_up, c.far_gone, c.far_wanted) = (false, true, true);
         }
         self.cursor = self.cursor.min(lsn);
-        (self.turn, self.cut) = (None, None);
+        self.turn = None;
         self.suspects.clear();
+        self.tried.clear();
+        self.tried_all = false;
         Ok(())
     }
 
@@ -1202,6 +1368,9 @@ impl Core {
         self.pace = paced.then(|| self.now - self.log.get((p.low - self.first) as usize).map_or(self.now, |r| r.at));
         self.state = State::Replaying;
         self.progress = self.now;
+        if let Some(t) = &mut self.trial {
+            (t.ran, t.whole) = (true, None);
+        }
         Ok(())
     }
 
@@ -1242,7 +1411,8 @@ impl Core {
             if waits && now < t.since + SERVICE_PATIENCE_MS { t.until = now + patience } else { self.turn = None }
         }
         let due = self.pace.and_then(|pace| self.at_cursor().map(|r| r.at + pace)).unwrap_or(0);
-        if self.state == State::Replaying && now > self.progress.max(due) + self.stall {
+        let waits_for_it = self.trial.as_ref().is_some_and(|t| t.whole.is_some());
+        if self.state == State::Replaying && !waits_for_it && now > self.progress.max(due) + self.stall {
             let at = self.at_cursor().map_or("the end".into(), |r| format!("connection {}, {:?}", r.id, r.kind));
             return self.fall(format!("the machine said nothing for {} ms at {at}", self.stall));
         }
@@ -1254,7 +1424,8 @@ impl Core {
         let turn = self.turn.as_ref().filter(|_| self.state == State::Live && !self.waiting.is_empty()).map(|t| t.until);
         let paced = self.pace.filter(|_| self.state == State::Replaying).and_then(|pace| self.at_cursor().map(|r| r.at + pace));
         let paced = paced.filter(|at| *at > self.now);
-        turn.into_iter().chain(paced).min()
+        let proven = self.trial.as_ref().and_then(|t| t.whole).filter(|_| self.state == State::Replaying).map(|at| at + AT_ONCE_MS);
+        turn.into_iter().chain(paced).chain(proven).min()
     }
 
     // --- Inside ---
@@ -1321,11 +1492,12 @@ impl Core {
         loop {
             let turn = self.turn.as_ref().map(|t| t.id);
             let strict = matches!(self.turns, Turns::Strict { .. });
-            // A service's answer never waits: the request that has the turn may need it. And the rest of
-            // that request does not wait for its own turn.
+            // A service's answer waits for nobody's turn: the request that has it may need the answer. And
+            // the rest of that request does not wait for its own turn. But while there is no machine,
+            // everything stays with whoever sends it.
             let may_speak = |id: &Id| match self.conns.get(id) {
                 Some(c) if c.side == Side::Client => live && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
-                _ => true,
+                _ => live,
             };
             let Some(i) = self.waiting.iter().position(may_speak) else { return };
             let id = self.waiting.remove(i).expect("just found");
@@ -1345,7 +1517,7 @@ impl Core {
     fn advance(&mut self) {
         while matches!(self.state, State::Live | State::Replaying) {
             let Some(r) = self.at_cursor() else {
-                if self.state == State::Live || !self.vouched {
+                if self.state == State::Live || !self.vouched || !self.is_proven() {
                     break;
                 }
                 self.state = State::Live;

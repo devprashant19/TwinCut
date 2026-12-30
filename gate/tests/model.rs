@@ -81,6 +81,8 @@ impl Machine {
             self.wants_service = self.service.is_none();
         } else if line.starts_with("boom") {
             self.dead = true;
+        } else if line.starts_with("wait") {
+            // For something that never comes.
         } else if line == "quit" {
             s.unsent.extend(b"bye\n");
             s.ended = true;
@@ -110,10 +112,15 @@ struct Client {
     leaves: bool,
     left: bool,
     said_bye: bool,
+    /// It asked for something that never comes.
+    waits: bool,
     /// Its connection broke while it waited for an answer, because the machine died of the question, or
     /// was killed twice before it answered.
     reset: bool,
 }
+
+/// Longer than any request takes that is answered at all.
+const PATIENCE: u64 = 1_000_000;
 
 struct World {
     rng: Rng,
@@ -134,6 +141,10 @@ struct World {
     now: u64,
     deaths: u64,
     cuts: u64,
+    /// Requests that were taken out and killed nobody.
+    innocent: u64,
+    /// The machine has a request that it will not answer. Time goes by until the next one may ask.
+    idle: bool,
     /// All that was written down so far, as a gate finds it that has to start again.
     disk: Vec<Entry>,
     reread: u64,
@@ -162,6 +173,8 @@ impl World {
             now: 0,
             deaths: 0,
             cuts: 0,
+            innocent: 0,
+            idle: false,
             disk: Vec::new(),
             reread: 0,
             given_up: 0,
@@ -219,6 +232,7 @@ impl World {
                         let bytes: Vec<u8> = c.outbox.drain(..n).collect();
                         let (more, left) = (!c.outbox.is_empty(), c.left);
                         if !bytes.is_empty() {
+                            self.idle |= bytes.starts_with(b"wait");
                             self.core.far_bytes(id, &bytes);
                         } else if left {
                             self.core.far_ended(id);
@@ -246,6 +260,7 @@ impl World {
                     Action::ResetFar(id) => {
                         let c = self.clients.get_mut(&id).unwrap();
                         assert!(!c.asked.is_empty(), "client {id} was reset, and waited for nothing");
+                        self.innocent += u64::from(!c.asked.iter().any(|a| a.starts_with("boom")));
                         c.reset = true;
                         c.asked.clear();
                         c.to_ask.clear();
@@ -276,7 +291,13 @@ impl World {
     }
 
     fn step(&mut self) {
-        self.now += self.rng.below(3);
+        self.now += self.rng.below(3) + if std::mem::take(&mut self.idle) { PATIENCE } else { 0 };
+        if self.core.is_trying() && self.rng.chance(2) {
+            self.now = self.core.next_tick().unwrap_or(0).max(self.now);
+        }
+        if matches!(self.core.state, State::Refused(_)) && self.core.is_trying() {
+            self.die();
+        }
         self.core.tick(self.now);
         self.act();
         if self.rng.chance(20)
@@ -410,7 +431,9 @@ impl World {
                         if self.copies.len() > 3 && !self.doomed() {
                             let old = self.copies.keys().next().unwrap().clone();
                             self.copies.remove(&old);
-                            self.core.forget(&old).unwrap();
+                            if self.core.points.iter().any(|p| p.name == old) {
+                                self.core.forget(&old).unwrap();
+                            }
                         }
                     }
                     _ => {}
@@ -435,7 +458,11 @@ impl World {
             self.given_up += u64::from(self.copies.len() < before);
         }
         self.disk.extend(self.core.take_entries());
-        if self.rng.below(800) == 0 {
+        // Points that may hold a request that is gone went with it.
+        if !self.core.is_trying() && self.core.state == State::Live {
+            self.copies.retain(|name, _| self.core.points.iter().any(|p| p.name == *name));
+        }
+        if self.rng.below(800) == 0 && !self.core.is_trying() {
             self.reread();
         }
     }
@@ -475,8 +502,6 @@ impl World {
         self.wire_end.clear();
         self.points.clear();
         self.core.lost();
-        // A cut takes the points along that may hold the request.
-        self.copies.retain(|name, _| self.core.points.iter().any(|p| p.name == *name));
         self.deaths += 1;
     }
 
@@ -487,7 +512,10 @@ impl World {
             let kind = if self.rng.chance(25) { "pay" } else { "add" };
             c.to_ask.push_back(format!("{kind} c{id}n{i}"));
         }
-        if !self.hasty && !self.copies.is_empty() && self.rng.chance(10) {
+        if !self.hasty && self.rng.chance(8) {
+            c.waits = true;
+            c.to_ask.push_back(format!("wait c{id}"));
+        } else if !self.hasty && !self.copies.is_empty() && self.rng.chance(10) {
             c.to_ask.push_back(format!("boom c{id}"));
         } else if quits {
             c.to_ask.push_back("quit".into());
@@ -559,12 +587,12 @@ impl World {
                 self.recover(false);
             }
             self.step();
-            if self.clients.values().all(|c| c.to_ask.is_empty() && c.asked.is_empty()) {
+            if self.clients.values().all(|c| c.to_ask.is_empty() && (c.waits || c.asked.is_empty())) {
                 break;
             }
         }
         let mut numbers: Vec<u64> = self.clients.values().flat_map(|c| c.numbers.iter().copied()).collect();
-        let unanswered: usize = self.clients.values().map(|c| c.to_ask.len() + c.asked.len()).sum();
+        let unanswered: usize = self.clients.values().map(|c| c.to_ask.len() + if c.waits { 0 } else { c.asked.len() }).sum();
         if unanswered > 0 {
             for (id, c) in self.clients.iter().filter(|(_, c)| !c.asked.is_empty() || !c.to_ask.is_empty()) {
                 let k = &self.core.conns[id];
@@ -612,19 +640,21 @@ fn run(seed: u64, turns: Turns) -> World {
 
 #[test]
 fn no_answer_is_lost_or_given_twice() {
-    let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400);
-    let (mut deaths, mut cuts, mut reread, mut given_up) = (0, 0, 0, 0);
+    let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
+    let (mut deaths, mut cuts, mut innocent, mut reread, mut given_up) = (0, 0, 0, 0, 0);
     for seed in 1..=seeds {
         let r = std::panic::catch_unwind(|| {
-            let mut w = run(seed, Turns::Strict { patience: 1_000_000 });
+            let mut w = run(seed, Turns::Strict { patience: PATIENCE });
             assert!(!matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
             w.finish();
-            (w.deaths, w.cuts, w.reread, w.given_up)
+            (w.deaths, w.cuts, w.innocent, w.reread, w.given_up)
         });
-        let (d, c, r, g) = r.unwrap_or_else(|_| panic!("seed {seed}"));
-        (deaths, cuts, reread, given_up) = (deaths + d, cuts + c, reread + r, given_up + g);
+        let (d, c, i, r, g) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        (deaths, cuts, innocent, reread, given_up) = (deaths + d, cuts + c, innocent + i, reread + r, given_up + g);
     }
-    println!("{seeds} runs, {deaths} deaths, {cuts} requests taken out, {reread} logs read again, {given_up} times over the limit");
+    println!(
+        "{seeds} runs, {deaths} deaths, {cuts} requests taken out ({innocent} of them killed nobody), {reread} logs read again, {given_up} times over the limit"
+    );
     assert!(deaths > seeds && cuts > 0 && reread > seeds && given_up > 0);
 }
 

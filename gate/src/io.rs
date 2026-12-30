@@ -78,6 +78,13 @@ impl Sock {
         }
     }
 
+    /// Whether it is time to stop reading from this one, or to go on, now that so much of what it said is
+    /// still on its way.
+    fn is_turned_by(&mut self, unread: usize) -> bool {
+        let paused = unread > if self.paused { MOST_UNREAD / 2 } else { MOST_UNREAD };
+        std::mem::replace(&mut self.paused, paused) != paused
+    }
+
     fn events(&self) -> i32 {
         let read = if self.reading && !self.paused && !self.connecting { libc::EPOLLIN } else { 0 };
         let write = if self.connecting || !self.out.is_empty() { libc::EPOLLOUT } else { 0 };
@@ -91,6 +98,9 @@ const SILENT: &str = "the machine does not answer";
 /// So nobody hears of an end before there was no other for this long, or before the longer time went by.
 const QUIET: Duration = Duration::from_millis(10);
 const LONG: Duration = Duration::from_millis(100);
+
+/// The look that a point waits for begins once all ends that were seen before it are written down.
+const NOT_YET: u64 = u64::MAX;
 
 const NEAR: u64 = 1 << 56;
 const FAR: u64 = 2 << 56;
@@ -344,6 +354,9 @@ impl Gate {
                     for (id, how) in std::mem::take(&mut self.leaving) {
                         self.claim(id, how);
                     }
+                    for (from, ..) in self.marks.iter_mut().filter(|(from, ..)| *from == NOT_YET) {
+                        *from = self.pulse.look();
+                    }
                 } else {
                     wait = wait.min(left.as_millis() as u64 + 1);
                 }
@@ -517,7 +530,7 @@ impl Gate {
             if result.is_ok() {
                 self.ends_at.insert(name, self.ends.clone());
             }
-            self.answer(&stream, result)?;
+            self.answer(&stream, result, true)?;
         }
         Ok(())
     }
@@ -661,9 +674,7 @@ impl Gate {
         }
         if what & libc::EPOLLOUT != 0 {
             s.flush();
-            if s.out.len() < MOST_UNREAD / 2 {
-                self.go_on_far(id);
-            }
+            self.pace_far(id);
         }
         let over = libc::EPOLLERR | libc::EPOLLHUP;
         match self.near.get(&id) {
@@ -690,6 +701,7 @@ impl Gate {
             }
             Ok(n) => {
                 self.core.near_bytes(id, &self.buffer[..n]);
+                self.pace_near(id);
                 true
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => false,
@@ -769,36 +781,44 @@ impl Gate {
 
     /// The machine may write again once a slow reader has caught up.
     fn after_far_flush(&mut self, id: Id) {
-        let unread = self.far.get(&id).map_or(0, |s| s.out.len());
-        if unread < MOST_UNREAD / 2 {
-            self.go_on_near(id);
-        }
+        self.pace_near(id);
         self.close_far_if_over(id);
     }
 
-    fn go_on_near(&mut self, id: Id) {
-        if let Some(n) = self.near.get_mut(&id).filter(|n| n.paused) {
-            n.paused = false;
+    /// Reads from the machine only while whoever gets that keeps up. It has to be asked again whenever
+    /// that changes: once nothing is left to send, no event would come any more to say so.
+    fn pace_near(&mut self, id: Id) {
+        // What a copy says again is only compared, so it does not matter who is behind with it.
+        let behind = self.far.get(&id).filter(|_| self.core.state == State::Live).map_or(0, |s| s.out.len());
+        let unread = behind + self.core.unbelieved(id);
+        if let Some(n) = self.near.get_mut(&id)
+            && n.is_turned_by(unread)
+        {
             self.watch_near(id);
         }
     }
 
-    fn go_on_far(&mut self, id: Id) {
-        if let Some(f) = self.far.get_mut(&id).filter(|f| f.paused) {
-            f.paused = false;
+    /// The same for what the machine is to get.
+    fn pace_far(&mut self, id: Id) {
+        let unread = self.near.get(&id).map_or(0, |s| s.out.len());
+        if let Some(f) = self.far.get_mut(&id)
+            && f.is_turned_by(unread)
+        {
             self.watch_far(id);
         }
     }
 
     fn drop_near(&mut self, id: Id) -> Option<Sock> {
-        self.go_on_far(id);
-        self.near.remove(&id)
+        let s = self.near.remove(&id);
+        self.pace_far(id);
+        s
     }
 
     /// Nobody reads what the machine still says here, so it does not have to wait for that.
     fn drop_far(&mut self, id: Id) -> Option<Sock> {
-        self.go_on_near(id);
-        self.far.remove(&id)
+        let s = self.far.remove(&id);
+        self.pace_near(id);
+        s
     }
 
     fn close_far_if_over(&mut self, id: Id) {
@@ -833,6 +853,8 @@ impl Gate {
             self.write_down()?;
             if self.core.state == State::Live && self.times.live < self.times.answered {
                 self.times.live = self.now();
+                // What the copy said beyond the log is on its way now.
+                self.near.keys().copied().collect::<Vec<_>>().into_iter().for_each(|id| self.pace_near(id));
             }
             let actions = self.core.take_actions();
             if actions.is_empty() {
@@ -881,12 +903,8 @@ impl Gate {
                 if let Some(s) = self.near.get_mut(&id) {
                     s.out.extend(bytes);
                     s.flush();
-                    let full = s.out.len() > MOST_UNREAD;
                     self.watch_near(id);
-                    if let Some(f) = self.far.get_mut(&id).filter(|_| full) {
-                        f.paused = true;
-                        self.watch_far(id);
-                    }
+                    self.pace_far(id);
                 }
             }
             Action::EndNear(id) => {
@@ -927,12 +945,8 @@ impl Gate {
                 if let Some(s) = self.far.get_mut(&id) {
                     s.out.extend(bytes);
                     s.flush();
-                    let full = s.out.len() > MOST_UNREAD;
                     self.watch_far(id);
-                    if let Some(n) = self.near.get_mut(&id).filter(|_| full) {
-                        n.paused = true;
-                        self.watch_near(id);
-                    }
+                    self.pace_near(id);
                 }
             }
             Action::EndFar(id) => {
@@ -985,9 +999,11 @@ impl Gate {
         self.up = false;
         self.service_listeners.clear();
         self.core.lost();
-        self.cut = self.core.cut.as_ref().map(|(id, begins)| {
+        self.cut = self.core.cut.first().map(|(id, begins)| {
             let from = self.far.get(id).and_then(|s| sys::name(s.fd.as_raw_fd(), true).ok()).map_or("a client".into(), |a| a.to_string());
-            format!("the machine died each time it had the request from {from} that begins \"{}\"", begins.escape_ascii())
+            let more = self.core.cut.len() - 1;
+            let more = if more > 0 { format!(", and {more} more") } else { String::new() };
+            format!("the machine died each time it had the request from {from} that begins \"{}\"{more}", begins.escape_ascii())
         });
         self.closing.clear();
         self.times = Times { lost: self.now(), ..Times::default() };
@@ -1110,19 +1126,23 @@ impl Gate {
         let command = control::read(&stream);
         let quit = matches!(command, Ok(Command::Quit));
         if let Ok(Command::MarkEnd(name)) = command {
-            // Whether it is a point of this machine shows only in a look that begins now.
-            self.marks.push((self.pulse.look(), stream, name));
+            // Whether it is a point of this machine shows only in a look that begins now. And the point knows which
+            // connections had ended, so the log has to have those before it.
+            let from = if self.leaving.is_empty() { self.pulse.look() } else { NOT_YET };
+            self.marks.push((from, stream, name));
             return Ok(false);
         }
+        // A question changes nothing that the disk has to know, and comes often.
+        let asks = matches!(command, Ok(Command::Status | Command::Hold(_) | Command::Release(_)));
         let result = command.and_then(|c| self.obey(c));
-        self.answer(&stream, result)?;
+        self.answer(&stream, result, !asks)?;
         Ok(quit)
     }
 
-    fn answer(&mut self, stream: &UnixStream, result: Result<(), String>) -> std::io::Result<()> {
+    fn answer(&mut self, stream: &UnixStream, result: Result<(), String>, settled: bool) -> std::io::Result<()> {
         self.carry_out()?;
         // A point may be removed once the gate was told of a newer one, so the disk has to know that one.
-        self.journal.as_ref().map_or(Ok(()), Journal::settle)?;
+        self.journal.as_ref().filter(|_| settled).map_or(Ok(()), Journal::settle)?;
         control::answer(stream, result.map(|()| self.status()));
         Ok(())
     }
@@ -1253,5 +1273,18 @@ impl Gate {
             t.live.saturating_sub(t.answered),
             t.live.saturating_sub(t.lost),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_stays_paused_once_all_that_was_said_is_on_its_way() {
+        let (one, _other) = UnixStream::pair().unwrap();
+        let mut s = Sock::new(one.into(), false);
+        let turns = [0, MOST_UNREAD, MOST_UNREAD + 1, MOST_UNREAD * 3 / 4, 0].map(|unread| (s.is_turned_by(unread), s.paused));
+        assert_eq!(turns, [(false, false), (false, false), (true, true), (false, true), (true, false)]);
     }
 }
