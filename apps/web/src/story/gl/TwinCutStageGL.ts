@@ -132,14 +132,21 @@ export class TwinCutStageGL {
   private smoothPY = 0;
   private reducedMotion: boolean;
   private destroyed = false;
+  /** The most points for each pixel of the page. All of it glows, so more than this is hard to see. */
+  private sharpness = 1.5;
+  private lastTick = 0;
+  private slow = 0;
+  private horizonMesh?: THREE.Mesh;
+  private warpLines?: THREE.LineSegments;
 
   constructor(canvas: HTMLCanvasElement, reducedMotion = false) {
     this.reducedMotion = reducedMotion;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.sharpness);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    // The canvas gets a finished picture, so smooth edges would cost much and change nothing.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
     this.renderer.setSize(w, h, false);
     this.renderer.setPixelRatio(dpr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -627,9 +634,9 @@ export class TwinCutStageGL {
         gl_FragColor=vec4(c,f*.75*uAlpha);
       }`,
     });
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(0, -40.5, -18);
-    this.scene.add(m);
+    this.horizonMesh = new THREE.Mesh(geo, mat);
+    this.horizonMesh.position.set(0, -40.5, -18);
+    this.scene.add(this.horizonMesh);
   }
 
   private buildWarp(): void {
@@ -665,7 +672,22 @@ export class TwinCutStageGL {
         gl_FragColor=vec4(c,.45*uAlpha);
       }`,
     });
-    this.scene.add(new THREE.LineSegments(geo, mat));
+    this.warpLines = new THREE.LineSegments(geo, mat);
+    this.scene.add(this.warpLines);
+  }
+
+  /** On a computer that is too slow for it, the picture gets coarser rather than the page rough. */
+  private keepUp(now: number): void {
+    const took = now - this.lastTick;
+    this.lastTick = now;
+    // Longer than that is no slow frame. The page was out of sight.
+    if (took > 250) return;
+    this.slow = Math.max(0, this.slow + (took > 21 ? 1 : -0.34));
+    if (this.slow > 24 && this.sharpness > 0.75) {
+      this.slow = 0;
+      this.sharpness = Math.max(0.75, Math.min(this.sharpness, window.devicePixelRatio || 1) - 0.25);
+      this.onResize();
+    }
   }
 
   private onPointerMove = (e: PointerEvent): void => {
@@ -677,11 +699,12 @@ export class TwinCutStageGL {
     if (this.destroyed) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.sharpness);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.renderer.setPixelRatio(dpr);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
     this.bloomPass.setSize(w, h);
     this.particleUniforms.uRatio.value = dpr;
@@ -692,6 +715,7 @@ export class TwinCutStageGL {
   private tick = (): void => {
     if (this.destroyed) return;
     this.rafId = requestAnimationFrame(this.tick);
+    this.keepUp(performance.now());
     const t = this.reducedMotion ? 0 : (performance.now() - this.startMs) * 0.001;
 
     this.smoothPX += (this.pointerX - this.smoothPX) * 0.045;
@@ -743,6 +767,8 @@ export class TwinCutStageGL {
     if (this.glassMesh) this.glassMesh.visible = s.sweep < 0.95;
     this.tunnelGroup.visible = s.tunnel > 0.02;
     this.uSplineGroup.visible = s.uSplines > 0.02;
+    if (this.horizonMesh) this.horizonMesh.visible = s.horizon > 0.005;
+    if (this.warpLines) this.warpLines.visible = s.warp > 0.005;
     for (const ln of this.floorLines) {
       const m = ln.material as THREE.LineBasicMaterial;
       m.opacity = 0.28 * s.tunnel;

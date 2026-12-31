@@ -7,7 +7,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import { ArrowRight, ArrowUp, Check, ChevronDown, Copy, Play, Terminal } from "lucide-react";
 import { TwinCutStageGL } from "./gl/TwinCutStageGL";
-import { StoryChrome } from "./chrome/StoryChrome";
+import { StoryChrome, type StoryChromeHandle } from "./chrome/StoryChrome";
 import { TwinCutOscilloscope } from "../components/fx/TwinCutOscilloscope";
 import { FailoverLabView } from "../components/consoles/FailoverLabView";
 import { LiveReplayView } from "../components/consoles/LiveReplayView";
@@ -17,9 +17,17 @@ import { getRecordedRun } from "../lib/evidence";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const REST_STOPS = [
-  0, 0.072, 0.1, 0.138, 0.2, 0.235, 0.278, 0.305, 0.335, 0.39, 0.47, 0.57, 0.67, 0.76, 0.85, 0.925, 1.0,
+/** Where a scene is there in full. Between two of these, one fades into the next. */
+const RESTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0.03], [0.071, 0.078], [0.103, 0.114], [0.139, 0.152], [0.2, 0.243], [0.273, 0.282], [0.305, 0.314], [0.337, 0.342],
+  [0.386, 0.43], [0.456, 0.515], [0.548, 0.615], [0.648, 0.705], [0.738, 0.795], [0.828, 0.88], [0.912, 0.942], [0.974, 1],
 ];
+
+/** How long the page has to be still before it goes on to a scene that is only half there. */
+const STILL_MS = 160;
+
+/** Where each scene ends. */
+const SCENE_ENDS = [0.045, 0.17, 0.26, 0.355, 0.438, 0.53, 0.63, 0.72, 0.81, 0.895, 0.956];
 
 const FAQS = [
   {
@@ -70,7 +78,12 @@ export function StoryShowcase() {
   const cursorRef = useRef<HTMLDivElement | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
 
-  const [progress, setProgress] = useState(0);
+  const chromeRef = useRef<StoryChromeHandle | null>(null);
+
+  // The page is drawn anew only when one of these changes, and not each time that it moves.
+  const [scene, setScene] = useState(0);
+  const [activeStepNum, setStepNum] = useState("01");
+  const [archChapter, setChapter] = useState("01");
   const [openFaq, setOpenFaq] = useState<number>(0);
 
   const jumpTo = useCallback((ratio: number) => {
@@ -125,9 +138,25 @@ export function StoryShowcase() {
       };
     }
 
-    const lenis = new Lenis({ lerp: 0.07, wheelMultiplier: 0.85, smoothWheel: true });
+    const lenis = new Lenis({ lerp: 0.1, smoothWheel: true });
     lenisRef.current = lenis;
     lenis.on("scroll", ScrollTrigger.update);
+
+    // Once the page is still in the middle of a change, it goes on the way it went. The wheel ends that at any time.
+    let still = 0;
+    const settle = () => {
+      const p = lenis.limit > 0 ? lenis.scroll / lenis.limit : 0;
+      const next = RESTS.findIndex(([, end]) => p <= end);
+      const rest = RESTS[next];
+      if (!rest || p >= rest[0]) return;
+      const to = lenis.direction < 0 ? RESTS[next - 1]![1] : rest[0];
+      lenis.scrollTo(to * lenis.limit, { duration: 0.9, easing: (t) => 0.5 - Math.cos(Math.PI * t) / 2 });
+    };
+    const wait = () => {
+      window.clearTimeout(still);
+      still = window.setTimeout(() => (lenis.isScrolling ? wait() : settle()), STILL_MS);
+    };
+    lenis.on("scroll", wait);
     const tickerFn = (time: number) => lenis.raf(time * 1000);
     gsap.ticker.add(tickerFn);
     gsap.ticker.lagSmoothing(0);
@@ -151,13 +180,13 @@ export function StoryShowcase() {
         "s12-faq",
       ];
 
+      const sceneEls = scenes.map(sceneSel);
+      let active = -1;
       const setActive = (idx: number) => {
-        scenes.forEach((name, i) => {
-          const el = sceneSel(name);
-          if (!el) return;
-          if (i === idx) el.classList.add("is-active");
-          else el.classList.remove("is-active");
-        });
+        if (idx === active) return;
+        active = idx;
+        sceneEls.forEach((el, i) => el?.classList.toggle("is-active", i === idx));
+        setScene(idx);
       };
       setActive(0);
 
@@ -261,43 +290,16 @@ export function StoryShowcase() {
         trigger: trackRef.current,
         start: "top top",
         end: "bottom bottom",
-        scrub: 0.6,
+        // The scroll is smooth already. To smooth it twice only makes it late.
+        scrub: true,
         animation: tl,
-        snap: {
-          snapTo: REST_STOPS,
-          duration: { min: 0.25, max: 0.7 },
-          delay: 0.08,
-          ease: "power2.inOut",
-        },
         onUpdate(self) {
           const p = self.progress;
-          setProgress(p);
-          const pct = p * 100;
-          const idx =
-            pct < 4.5
-              ? 0
-              : pct < 17
-                ? 1
-                : pct < 26
-                  ? 2
-                  : pct < 35.5
-                    ? 3
-                    : pct < 43.8
-                      ? 4
-                      : pct < 53
-                        ? 5
-                        : pct < 63
-                          ? 6
-                          : pct < 72
-                            ? 7
-                            : pct < 81
-                              ? 8
-                              : pct < 89.5
-                                ? 9
-                                : pct < 95.6
-                                  ? 10
-                                  : 11;
-          setActive(idx);
+          chromeRef.current?.show(p);
+          setStepNum(p < 0.29 ? "01" : p < 0.32 ? "02" : "03");
+          setChapter(p < 0.38 ? "01" : p < 0.4 ? "02" : p < 0.42 ? "03" : "04");
+          const ends = SCENE_ENDS.findIndex((end) => p < end);
+          setActive(ends < 0 ? SCENE_ENDS.length : ends);
         },
       });
 
@@ -306,6 +308,7 @@ export function StoryShowcase() {
 
     return () => {
       cancelAnimationFrame(cursorRaf);
+      window.clearTimeout(still);
       const cClean = (cursorEl as (HTMLDivElement & { _clean?: () => void }) | null)?._clean;
       cClean?.();
       ctx.revert();
@@ -323,9 +326,6 @@ export function StoryShowcase() {
     block: recordedMatrix.cells.filter((c) => c.observed === "BLOCK").length,
   };
 
-  const activeStepNum = progress < 0.29 ? "01" : progress < 0.32 ? "02" : "03";
-  const archChapter = progress < 0.38 ? "01" : progress < 0.4 ? "02" : progress < 0.42 ? "03" : "04";
-
   const fullAgeMs = LIVE_EVIDENCE.fullStrict.rounds.reduce((sum, r) => sum + r.point_age_ms, 0);
   const fullReplayMs = LIVE_EVIDENCE.fullStrict.rounds.reduce((sum, r) => sum + r.replay_ms, 0);
   const fullCatchupX = fullReplayMs > 0 ? (fullAgeMs / fullReplayMs).toFixed(2) : "2.41";
@@ -341,7 +341,7 @@ export function StoryShowcase() {
       <div className="story-vignette" aria-hidden="true" />
       <div ref={cursorRef} className="s-cursor" aria-hidden="true" />
 
-      <StoryChrome progress={progress} onJump={jumpTo} />
+      <StoryChrome ref={chromeRef} onJump={jumpTo} />
 
       <div ref={trackRef} className="story-track">
         <div className="story-stage">
@@ -557,7 +557,7 @@ Rule 3 stopped divergence`}</pre>
                   </div>
                   <div className="steps-chips">
                     <span className="steps-chip">gate/src/core.rs</span>
-                    <span className="steps-chip">--every 4000</span>
+                    <span className="steps-chip">--every 4</span>
                     <span className="steps-chip">mark-begin / low-mark</span>
                   </div>
                 </article>
@@ -751,7 +751,7 @@ Rule 3 stopped divergence`}</pre>
                   <i className="pg-dot" style={{ background: "#39ff88" }} />
                   <span className="pg-url">twincut.local/live</span>
                 </div>
-                <div className="pg-inner"><LiveReplayView compact /></div>
+                <div className="pg-inner"><LiveReplayView compact seen={scene === 7} /></div>
               </div>
             </div>
           </section>
@@ -794,7 +794,7 @@ Rule 3 stopped divergence`}</pre>
                   Open Fullscreen Simulator <ArrowRight size={14} />
                 </Link>
               </div>
-              <TwinCutOscilloscope compact />
+              <TwinCutOscilloscope compact seen={scene === 9} />
             </div>
           </section>
 
@@ -820,9 +820,9 @@ Rule 3 stopped divergence`}</pre>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", background: "rgba(2,8,10,0.65)", padding: "10px 14px", borderRadius: 10, border: "1px solid var(--s-glass-line)" }}>
                     <code style={{ border: 0, background: "transparent", padding: 0 }}>
-                      twincut keep my-redis --port 6379 --turns strict --every 4000
+                      twincut keep my-redis --port 6379 --turns strict --every 4
                     </code>
-                    <CopyButton text="twincut keep my-redis --port 6379 --turns strict --every 4000" />
+                    <CopyButton text="twincut keep my-redis --port 6379 --turns strict --every 4" />
                   </div>
                 </div>
 

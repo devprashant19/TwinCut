@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useImperativeHandle, useRef, useState, type Ref } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { TwinCutMark } from "../../components/fx/TwinCutMark";
@@ -20,24 +20,34 @@ export const STORY_NAV_TARGETS: StoryNavTarget[] = [
   { id: "demo", label: "Live Demo", at: 0.85 },
 ];
 
-export function StoryChrome({
-  progress,
-  onJump,
-}: {
-  progress: number;
-  onJump: (ratio: number) => void;
-}) {
-  const pct = Math.min(100, Math.max(0, Math.round(progress * 100)));
-  const activeIdx = STORY_NAV_TARGETS.reduce(
-    (best, t, idx) => (progress + 0.03 >= t.at ? idx : best),
-    0,
-  );
+export interface StoryChromeHandle {
+  /** Shows how far down the page is, without drawing anything else anew. */
+  show(progress: number): void;
+}
+
+export function StoryChrome({ ref, onJump }: { ref?: Ref<StoryChromeHandle>; onJump: (ratio: number) => void }) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const pctRef = useRef<HTMLSpanElement | null>(null);
+  const brandRef = useRef<HTMLAnchorElement | null>(null);
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  useImperativeHandle(ref, () => ({
+    show(progress) {
+      if (barRef.current) barRef.current.style.transform = `scaleX(${Math.max(0.01, progress)})`;
+      const pct = `${String(Math.min(100, Math.max(0, Math.round(progress * 100)))).padStart(2, "0")}%`;
+      if (pctRef.current && pctRef.current.textContent !== pct) pctRef.current.textContent = pct;
+      const mark = brandRef.current?.querySelector("g");
+      if (mark) mark.style.transform = `rotate(${progress * 180}deg)`;
+      setActiveIdx(STORY_NAV_TARGETS.reduce((best, t, idx) => (progress + 0.03 >= t.at ? idx : best), 0));
+    },
+  }), []);
 
   return (
     <>
-      <div className="s-header-bar" style={{ transform: `scaleX(${Math.max(0.01, progress)})` }} />
+      <div ref={barRef} className="s-header-bar" style={{ transform: "scaleX(0.01)" }} />
       <header className="s-header">
         <a
+          ref={brandRef}
           href="#top"
           className="s-brand"
           onClick={(e) => {
@@ -45,7 +55,7 @@ export function StoryChrome({
             onJump(0);
           }}
         >
-          <TwinCutMark size={28} spinDeg={progress * 180} />
+          <TwinCutMark size={28} />
           <span>TwinCut</span>
         </a>
 
@@ -60,8 +70,8 @@ export function StoryChrome({
               {item.label}
             </button>
           ))}
-          <span className="s-nav-pct" aria-label="Scroll progress">
-            {String(pct).padStart(2, "0")}%
+          <span ref={pctRef} className="s-nav-pct" aria-label="Scroll progress">
+            00%
           </span>
         </nav>
 

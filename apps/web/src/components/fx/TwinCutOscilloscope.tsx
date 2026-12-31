@@ -96,7 +96,8 @@ const FAULT_META: Record<FaultPreset, FaultSpec> = {
   },
 };
 
-export function TwinCutOscilloscope({ compact = false }: { compact?: boolean }) {
+/** `seen` is false while it is out of sight, and then it stands still. */
+export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?: boolean; seen?: boolean }) {
   const [preset, setPreset] = useState<FaultPreset>("panic");
   const [playing, setPlaying] = useState(true);
   const [progress, setProgress] = useState(0.42);
@@ -104,7 +105,7 @@ export function TwinCutOscilloscope({ compact = false }: { compact?: boolean }) 
   const meta = FAULT_META[preset];
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !seen) return;
     let raf = 0;
     let last = performance.now();
     const step = (now: number) => {
@@ -118,7 +119,7 @@ export function TwinCutOscilloscope({ compact = false }: { compact?: boolean }) 
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing]);
+  }, [playing, seen]);
 
   // Draw crisp dual-channel + ordinary-baseline oscilloscope canvas at 60fps+
   useEffect(() => {

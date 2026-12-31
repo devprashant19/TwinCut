@@ -113,7 +113,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
             </div>
           </div>
           <p className="s-body">
-            Zero dropped connections across 300 consecutive kills (kernel panic, hypervisor kill, forced remove, reset) on 8 persistent client sockets (`--turns strict`, `--every 4000`). Contrast `--turns free`: {e.longFree.recovered} of {e.longFree.asked_for} refused on divergent replay.
+            Zero dropped connections across 300 consecutive kills (kernel panic, hypervisor kill, forced remove, reset) on 8 persistent client sockets (`--turns strict`, `--every 4`). Contrast `--turns free`: {e.longFree.recovered} of {e.longFree.asked_for} refused on divergent replay.
           </p>
         </div>
       )}

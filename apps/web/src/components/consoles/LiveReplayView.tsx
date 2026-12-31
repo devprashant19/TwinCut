@@ -4,7 +4,8 @@ import React, { useEffect, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
 
-export function LiveReplayView({ compact = false }: { compact?: boolean }) {
+/** `seen` is false while it is out of sight, and then it stands still. */
+export function LiveReplayView({ compact = false, seen = true }: { compact?: boolean; seen?: boolean }) {
   const scenes = LIVE_EVIDENCE.tour.scenes;
   const [sceneIdx, setSceneIdx] = useState(0);
   const [cursor, setCursor] = useState(14);
@@ -14,12 +15,12 @@ export function LiveReplayView({ compact = false }: { compact?: boolean }) {
   const maxCursor = scene.lines.length;
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !seen) return;
     const t = setInterval(() => {
       setCursor((c) => (c >= maxCursor ? 1 : c + 1));
     }, 320);
     return () => clearInterval(t);
-  }, [playing, maxCursor, sceneIdx]);
+  }, [playing, seen, maxCursor, sceneIdx]);
 
   const visible = scene.lines.slice(Math.max(0, cursor - (compact ? 7 : 12)), cursor);
 
