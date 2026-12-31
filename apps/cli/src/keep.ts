@@ -14,6 +14,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --every SECONDS               between two points (30)
       --pause SECONDS               how long a copy may take to catch up (3): under load, points are taken sooner
       --points N                    how many to keep (3)
+      --standby                     a second machine on another worker does everything again beside the first one, and
+                                    takes over when that is lost: it takes as much memory and work as the first one
       --turns strict|free           one client request at a time (default), or all at once
       --patience MS                 how long a request may keep its turn without an answer (1000)
       --excuse WHAT                 output that may differ in a replay: http-date, postgres-key or TEXT*LENGTH
@@ -48,6 +50,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
       cover: { type: "string", multiple: true, default: [] },
       "cover-opening": { type: "string", multiple: true, default: [] },
       points: { type: "string", default: "3" },
+      standby: { type: "boolean", default: false },
       turns: { type: "string", default: "strict" },
       excuse: { type: "string", multiple: true, default: [] },
       patience: { type: "string", default: "1000" },
@@ -81,6 +84,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
     every: number("--every", values.every) * 1000,
     pause: number("--pause", values.pause) * 1000,
     keep: number("--points", values.points),
+    standby: values.standby,
     tell: values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(`${new Date(e.at).toISOString().slice(11, 23)} ${inWords(e)}`),
   };
   const client = await connect();
@@ -151,9 +155,14 @@ export function inWords(e: KeeperEvent): string {
       return `waiting for the cluster, and trying again: ${e.why}`;
     case "refused":
       return `REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
+    case "second":
+      return `a second machine on ${e.on} does everything again beside the first one, from ${e.point} on, at ${e.address}`;
+    case "second-gone":
+      return `no second machine for now: ${e.why}`;
     case "recovered": {
-      const { point, age, gate, from, to } = e.recovery;
+      const { point, age, gate, from, to, second } = e.recovery;
       const moved = from && to && from !== to ? ` on ${to}, not ${from}` : "";
+      if (second) return `BACK${moved}: the second machine took over, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes it did not have yet`;
       return `BACK${moved} from ${point}, ${(age / 1000).toFixed(1)} s old, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes fed again, ${gate.compared} compared`;
     }
     case "given-up":

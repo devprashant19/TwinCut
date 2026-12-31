@@ -3,6 +3,11 @@ import { failed, type Client, type Egress, type NetState, type NetworkId, type N
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
 export const FOR = "twincut";
 export const GATE_FOR = "twincut-gate";
+export const SECOND_FOR = "twincut-second";
+/** On a point: the address of the machine that it is of. */
+export const AT = "twincut-at";
+/** On a machine: the address that its connections have, if that is not its own. */
+export const FACE = "twincut-face";
 
 const HOME = "/twincut";
 const IMAGE = "docker.io/library/alpine:3.20";
@@ -20,6 +25,12 @@ export interface GateStatus {
   readonly behind: number | null;
   readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
+  /** Where the machine is that counts now. */
+  readonly machine: string;
+  /** A copy that does everything again beside the machine, from `point` on. `late` says by how many milliseconds. */
+  readonly second: ({ readonly at: string; readonly point: string } & ({ readonly state: "asked" } | { readonly state: "following"; readonly behind: number; readonly late: number; readonly compared: number })) | null;
+  /** Why the last one was given up. */
+  readonly second_why: string | null;
   /** The keeper that is at work. No other one brings the machine back meanwhile. */
   readonly keeper: string | null;
   /** The request that was taken out at the last loss, because the machine died of it twice. */
@@ -41,11 +52,18 @@ export interface Kept {
   readonly network: NetworkId;
   readonly nic: string;
   readonly ip: string;
+  /** The address that its connections have, if a second machine took over: it goes on as the first one. */
+  readonly face?: string;
   readonly egress: Egress;
   readonly names: readonly string[];
   readonly mounts: Readonly<Record<string, string>>;
   /** The gate's own address, once it has one. Clients know that one only. */
   readonly gate?: string;
+}
+
+/** Whether the machine has its connections under another address than the network knows it by. */
+export function isMasked({ face, ip }: Kept): boolean {
+  return face !== undefined && face !== ip;
 }
 
 /** What a label holds, and how many of them this may take. */
@@ -128,6 +146,8 @@ export const GATE_MEMORY = 512 << 20;
 
 /** The gate's own machine, which stands in front of the one that is protected. */
 export class Gate {
+  private program: Uint8Array | undefined;
+
   private constructor(
     private readonly client: Client,
     readonly machine: OciMachine,
@@ -192,11 +212,29 @@ export class Gate {
       words.push(`--excuse '${what}'`);
     }
     await fs.mkdir(this.machine, HOME);
-    await fs.write(this.machine, `${HOME}/kept.json`, JSON.stringify({ ...kept, gate: this.address }));
+    await this.keep(kept);
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
     await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${words.join(" ")} $again\n`);
     await fs.rename(this.machine, `${HOME}/run.new`, `${HOME}/run`);
     await this.up();
+  }
+
+  async keep(kept: Kept): Promise<void> {
+    const { fs } = this.client.machine;
+    await fs.write(this.machine, `${HOME}/kept.new`, JSON.stringify({ ...kept, gate: this.address }));
+    await fs.rename(this.machine, `${HOME}/kept.new`, `${HOME}/kept.json`);
+  }
+
+  /** Puts the gate's program into another machine, and says where it is there. */
+  async lend(machine: OciMachine): Promise<string> {
+    const { fs } = this.client.machine;
+    const as = { user: "root" };
+    const program = `${HOME}/gate`;
+    this.program ??= await fs.read(this.machine, program);
+    await fs.mkdir(machine, HOME, as);
+    await fs.write(machine, `${program}.new`, this.program, { mode: 0o755, ...as });
+    await fs.rename(machine, `${program}.new`, program, as);
+    return program;
   }
 
   async kept(): Promise<Kept> {

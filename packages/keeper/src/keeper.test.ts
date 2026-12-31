@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connect, VirtaxError, type Client, type NetworkId } from "virtax";
+import { connect, VirtaxError, type Client, type Machine, type NetworkId } from "virtax";
 import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
-import { FOR, GATE_FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
+import { FACE, FOR, GATE_FOR, Keeper, SECOND_FOR, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
 
 /** Stands in for the gate's program: it keeps the rules a keeper has to follow and complains when one is broken. */
 class FakeGate {
@@ -33,16 +33,28 @@ class FakeGate {
   held = 0;
   behind = 0;
   replayed = 0;
+  /** Where the machine is that counts. */
+  machine = "";
+  second: { at: string; point: string; state: string; late: number } | null = null;
+  secondWhy: string | null = null;
+  /** Copies that were let speak: at which address, as whom, and whether to everybody. */
+  masks: string[] = [];
+  private expected = new Set<string>();
   /** What a point waits for before the gate counts it. */
   counts: Promise<void> = Promise.resolve();
   /** What happens to the answer once a command has done its work. */
   afterwards: (command: string) => void = () => undefined;
-  constructor(private readonly addressTaken: () => Promise<boolean>) {}
+  constructor(private readonly taken: (ip: string) => Promise<boolean>) {}
 
   async exec({ command }: FakeExec): Promise<FakeRan> {
     const words = command.slice(2);
+    if (command[1] === "mask") {
+      if (!this.expected.has(words[3]!)) return { errors: "the gate was not told of it", code: 1 };
+      this.masks.push(words.filter((w) => !w.startsWith("--") || w === "--open").slice(0, 2).join(" as ") + (words.includes("--open") ? " open" : ""));
+      return { code: 0 };
+    }
     if (words[0] === "watch") return { output: `${this.status()}\n` };
-    if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" ").replace(/ by \w{8}$/, ""));
+    if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" ").replace(/ by \w{8}$/, "").replace(/^(restored .*) at \S+$/, "$1"));
     const error = await this.obey(words);
     this.afterwards(words.join(" "));
     return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
@@ -72,13 +84,31 @@ class FakeGate {
         this.state = "lost";
         this.atLoss(++this.losses);
         return undefined;
+      case "expect":
+        this.expected.add(point);
+        return undefined;
+      case "follow":
+        if (more.at(-2) !== "by" || more.at(-1) !== this.keeper) return `keeper ${this.keeper} is at work`;
+        if (this.state !== "live") return "the machine is not live";
+        if (!this.points.includes(point)) return `there is no point ${point}`;
+        if (!(await this.taken(more[1]!))) return "nothing runs at the address";
+        [this.second, this.secondWhy] = [{ at: more[1]!, point, state: "following", late: 3 }, null];
+        return undefined;
+      case "take-over":
+        this.state = "lost";
+        if (!this.second) return "there is no second machine that keeps up";
+        [this.machine, this.second, this.state] = [this.second.at, null, "live"];
+        return undefined;
       case "rewind":
         this.state = "lost";
         return undefined;
-      case "restored":
+      case "restored": {
         if (more.at(-2) !== "by" || (this.keeper ??= more.at(-1)!) !== more.at(-1)) return `keeper ${this.keeper} is at work`;
         if (this.state !== "lost") return "the machine was not reported lost";
-        if (!(await this.addressTaken())) return "nothing runs at the address";
+        const at = more[more.indexOf("at") + 1]!;
+        if (!this.expected.has(at)) return "the gate was not told of it";
+        if (!(await this.taken(at))) return "nothing runs at the address";
+        [this.machine, this.second] = [at, null];
         this.state = this.refuses.has(more[0] === "paced" ? `${point} paced` : point) ? "refused" : "live";
         if (this.slow > 0) {
           const after = this.state;
@@ -86,6 +116,7 @@ class FakeGate {
           setTimeout(() => this.state === "probing" && (this.state = after), this.slow);
         }
         return undefined;
+      }
       default:
         return undefined;
     }
@@ -99,6 +130,9 @@ class FakeGate {
       log: { bytes: this.bytes, limit: 100 },
       held: this.held,
       behind: this.behind,
+      machine: this.machine,
+      second: this.second,
+      second_why: this.secondWhy,
       keeper: this.keeper,
       cut: this.cut,
       recovery: { replay_ms: this.replayed },
@@ -116,7 +150,9 @@ describe("keeper", () => {
   const program = { program: new Uint8Array([1]), ports: [6379] };
   const named = (what: KeeperEvent["what"]) => events.filter((e) => e.what === what);
   const kept = async () => (await client.machine.list({ labels: { [FOR]: "redis" } }))[0];
-  const emptyGate = () => new FakeGate(async () => (await kept()) !== undefined);
+  const redis = async () => (await client.machine.list({ name: "redis" }))[0];
+  const ipOf = (m?: Machine) => m?.devices.find((d) => d.kind === "net")?.ip;
+  const emptyGate = () => new FakeGate(async (ip) => (await client.machine.list()).some((m) => m.phase === "running" && ipOf(m) === ip));
 
   beforeEach(async () => {
     events = [];
@@ -126,6 +162,7 @@ describe("keeper", () => {
     net = (await client.network.create({ name: "n" })).id;
     const from = await client.image.oci("docker.io/library/redis:7.4-alpine");
     await client.machine.create({ name: "redis", labels: { team: "a" }, from, devices: [client.machine.device.net({ network: net })] }, { wait: true });
+    gate.machine = ipOf(await redis())!;
   });
   afterEach(async () => {
     await client.close();
@@ -171,7 +208,7 @@ describe("keeper", () => {
     expect(after?.phase).toBe("running");
     expect(after?.labels).toEqual({ team: "a", [FOR]: "redis" });
     expect(after?.devices.find((d) => d.kind === "net")).toMatchObject({ ip: before?.devices.find((d) => d.kind === "net")?.ip });
-    expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual([expect.stringMatching(/^lost \w{8}$/), `restored ${gate.points[0]}`]);
+    expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual([expect.stringMatching(/^lost \w{8}$/), `expect ${ipOf(before)}`, `restored ${gate.points[0]}`]);
   });
 
   const theGate = async () => (await client.machine.list({ labels: { [GATE_FOR]: "redis" } }))[0];
@@ -675,5 +712,96 @@ describe("keeper", () => {
     expect(await client.point.list()).toHaveLength(1);
     await unprotect(client, "redis", { evenIfLost: true });
     expect(await client.point.list()).toEqual([]);
+  });
+
+  describe("with a second machine", () => {
+    const standby = { ...options, standby: true };
+    const second = async () => (await client.machine.list({ labels: { [SECOND_FOR]: "redis" } }))[0];
+    const inStep = () => until(() => gate.second !== null);
+
+    it("keeps one on another worker, lets it take over, and makes the next one", async () => {
+      const keeper = await Keeper.protect(client, "redis", program, standby);
+      const first = (await kept())!;
+      await during(keeper, async () => {
+        await inStep();
+        const other = (await second())!;
+        expect([first.on, other.on]).toEqual(["worker-1", "worker-2"]);
+        expect(gate.masks).toEqual([`${ipOf(first)} as ${ipOf(other)}`]);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+        expect(named("recovered")).toMatchObject([{ recovery: { second: true, from: "worker-1", to: "worker-2", age: 3 } }]);
+        // It is the machine now, under its own address. It may speak to others once nothing is left of the first one.
+        await until(() => gate.masks.includes(`${ipOf(first)} as ${ipOf(other)} open`));
+        const machines = await client.machine.list({ labels: { [FOR]: "redis" } });
+        expect(machines.map((m) => [m.id, m.name, m.labels])).toEqual([[other.id, "redis", { team: "a", [FOR]: "redis", [FACE]: ipOf(first) }]]);
+        await inStep();
+        expect((await second())?.on).toBe("worker-1");
+        expect(gate.masks.at(-1)).toBe(`${ipOf(first)} as ${gate.second!.at}`);
+      });
+      expect(gate.heard.filter((h) => h.startsWith("restored"))).toEqual([]);
+    });
+
+    it("brings each point back at the address that its machine had", async () => {
+      const keeper = await Keeper.protect(client, "redis", program, standby);
+      const [first, old] = [(await kept())!, gate.points[0]!];
+      let at = "";
+      await during(keeper, async () => {
+        await inStep();
+        at = gate.second!.at;
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1 && named("point").length === 2);
+      });
+      const lose = async (n: number) => {
+        [gate.second, gate.state] = [null, "suspect"];
+        await until(() => named("recovered").length === n);
+      };
+      await during(await resume(), async () => {
+        await lose(2);
+        expect([gate.machine, ipOf(await kept())]).toEqual([at, at]);
+        await until(() => gate.masks.filter((m) => m.endsWith("open")).length === 2);
+        gate.points = [old];
+        await lose(3);
+        expect([gate.machine, ipOf(await kept()), (await kept())?.labels]).toEqual([ipOf(first), ipOf(first), { team: "a", [FOR]: "redis" }]);
+      });
+      expect(named("recovered").map((e) => e.what === "recovered" && e.recovery.second)).toEqual([true, undefined, undefined]);
+    });
+
+    it("says so when the second one does not last, and goes back to a point", async () => {
+      const keeper = await Keeper.protect(client, "redis", program, standby);
+      await during(keeper, async () => {
+        await inStep();
+        const had = (await second())!.id;
+        [gate.second, gate.secondWhy] = [null, "connection 3, output byte 7 differs"];
+        await until(() => named("second-gone").length === 1);
+        expect(named("second-gone")).toMatchObject([{ why: "connection 3, output byte 7 differs" }]);
+        await until(async () => (await second())?.id !== had);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+        expect(gate.heard.filter((h) => h.startsWith("restored"))).toHaveLength(1);
+      });
+    });
+
+    it("goes on where a keeper died that had just let the second one take over", async () => {
+      await during(await Keeper.protect(client, "redis", program, standby), inStep);
+      const [first, other] = [(await kept())!, (await second())!];
+      [gate.machine, gate.second] = [ipOf(other)!, null];
+      await during(await resume(), () => until(() => gate.masks.some((m) => m.endsWith("open"))));
+      expect((await client.machine.list({ labels: { [FOR]: "redis" } })).map((m) => m.id)).toEqual([other.id]);
+      expect(await client.machine.list({ labels: { [SECOND_FOR]: "redis" } })).toEqual([]);
+      expect(named("lost")).toEqual([]);
+      await unprotect(client, "redis");
+      gate = emptyGate();
+      // A new gate has to know as whom it speaks.
+      await protect();
+      const known = JSON.parse(await client.machine.fs.readText((await theGate())!, "/twincut/kept.json"));
+      expect([known.ip, known.face]).toEqual([ipOf(other), ipOf(first)]);
+    });
+
+    it("leaves none behind when everything is taken away", async () => {
+      await during(await Keeper.protect(client, "redis", program, standby), inStep);
+      await unprotect(client, "redis");
+      expect((await client.machine.list()).map((m) => m.name)).toEqual(["redis"]);
+      expect(await client.disk.list({ labels: { [FOR]: "redis" } })).toHaveLength(0);
+    });
   });
 });

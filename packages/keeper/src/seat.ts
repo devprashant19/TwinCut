@@ -1,5 +1,5 @@
 import { failed, type BlockDevice, type Client, type DiskId, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
-import { FOR, onceFree, type Kept } from "./gate.js";
+import { FACE, FOR, isMasked, netOf, onceFree, SECOND_FOR, type Kept } from "./gate.js";
 
 /** What a machine is made from: a copy of each disk of the point. */
 export interface Copies {
@@ -8,6 +8,14 @@ export interface Copies {
 }
 
 const WAIT = { wait: true } as const;
+
+/** Names a worker, but none of those that are full. */
+type Choose = (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>;
+
+interface Described {
+  readonly name: string;
+  readonly labels: Readonly<Record<string, string>>;
+}
 
 /** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
 const WORKER_GONE_MS = 180_000;
@@ -23,9 +31,14 @@ export class Seat {
     return { [FOR]: this.kept.name };
   }
 
+  private get secondLabels() {
+    return { [SECOND_FOR]: this.kept.name };
+  }
+
   async taken(): Promise<OciMachine | undefined> {
-    const [machine] = await this.client.machine.list({ labels: this.labels });
-    return machine?.kind === "oci" ? machine : undefined;
+    const machines = await this.client.machine.list({ labels: this.labels });
+    // One whose place a second machine took may still be there for a while.
+    return machines.find((m): m is OciMachine => m.kind === "oci" && netOf(m).ip === this.kept.ip);
   }
 
   /** Removes whatever is there, and says on which worker that was. Its disks stay. */
@@ -35,7 +48,30 @@ export class Seat {
       was = machine.on;
       await removeMachine(this.client, machine.id);
     }
+    await this.clearSecond();
     return was;
+  }
+
+  async clearSecond(): Promise<void> {
+    for (const machine of await this.client.machine.list({ labels: this.secondLabels })) await removeMachine(this.client, machine.id);
+  }
+
+  /** Removes those that are not at the machine's address: a second one took their place. */
+  async clearOthers(): Promise<void> {
+    for (const m of await this.client.machine.list({ labels: this.labels })) {
+      if (m.kind === "oci" && netOf(m).ip !== this.kept.ip) await removeMachine(this.client, m.id);
+    }
+  }
+
+  /** The second machine at this address is the machine now, and says so. */
+  async take(ip: string): Promise<OciMachine | undefined> {
+    const [seconds, ours] = await Promise.all([this.secondLabels, this.labels].map((labels) => this.client.machine.list({ labels })));
+    const machine = [...seconds!, ...ours!].find((m): m is OciMachine => m.kind === "oci" && netOf(m).ip === ip);
+    if (!machine) return undefined;
+    const { name, nic, names } = this.kept;
+    await this.client.machine.update(machine, { name, labels: allLabels(this.kept) });
+    if (names.length > 0) await this.client.machine.setNames(machine, nic, names);
+    return machine;
   }
 
   async copies(point: OciPoint): Promise<Copies> {
@@ -52,18 +88,29 @@ export class Seat {
     return { image, blocks };
   }
 
-  /** Starts a copy, on another worker if the one that `choose` names has no room after all. Says on which one. */
-  async start({ image, blocks }: Copies, choose: (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>): Promise<NodeName | undefined> {
-    const { name, labels, network, nic, ip, egress, names } = this.kept;
-    const net = this.client.machine.device.net({ name: nic, network, ip, egress, names });
+  /** Starts a copy in the machine's place, and says on which worker. */
+  async start(copies: Copies, choose: Choose): Promise<NodeName | undefined> {
+    const { name, ip, names } = this.kept;
+    return (await this.make(copies, choose, { name, labels: allLabels(this.kept) }, { ip, names })).on;
+  }
+
+  /** Starts a copy beside the machine. It has whatever address is free. */
+  startSecond(copies: Copies, choose: Choose): Promise<OciMachine> {
+    return this.make(copies, choose, { name: `${this.kept.name}-second`, labels: this.secondLabels }, {});
+  }
+
+  /** On another worker if the one that `choose` names has no room after all. */
+  private async make({ image, blocks }: Copies, choose: Choose, as: Described, net: { ip?: string; names?: readonly string[] }): Promise<OciMachine> {
+    const { network, nic, egress } = this.kept;
+    const device = this.client.machine.device.net({ name: nic, network, egress, ...net });
     const full = new Set<NodeName>();
     let on = await choose(full);
     for (;;) {
       try {
         const where = on ? { on } : {};
-        const made = await onceFree(() => this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks], ...where }, WAIT));
+        const made = await onceFree(() => this.client.machine.create({ ...as, from: image, devices: [device, ...blocks], ...where }, WAIT));
         if (!("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
-        return made.arrived.on;
+        return made.arrived as OciMachine;
       } catch (error) {
         if (!on || !failed(error) || error.failure.code !== "no-room") throw error;
         full.add(on);
@@ -81,12 +128,16 @@ export class Seat {
   }
 }
 
-/** Removes the disks with these labels that no machine with them and no point holds. */
+function allLabels(kept: Kept): Readonly<Record<string, string>> {
+  return isMasked(kept) ? { ...kept.labels, [FACE]: kept.face! } : kept.labels;
+}
+
+/** Removes the disks with these labels that no machine and no point holds. */
 export async function sweepDisks(client: Client, labels: Record<string, string>, first: () => Promise<void> = async () => undefined): Promise<void> {
   const used = new Set<DiskId>();
   // The disks are listed first: one that is made after that is not looked at.
   const disks = await client.disk.list({ labels });
-  for (const machine of await client.machine.list({ labels })) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
+  for (const machine of await client.machine.list()) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
   for (const point of await client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
   for (const disk of disks) {
     if (used.has(disk.id)) continue;
