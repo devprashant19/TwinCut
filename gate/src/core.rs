@@ -11,6 +11,12 @@
 //! A request can be what kills the machine, and then it kills every copy as well. A machine that dies
 //! twice without a new answer in between gets a third try without the request it had last.
 //! Its client was told nothing yet, and rule 3 still holds for what everyone else was told.
+//!
+//! Some software says what no copy could say again: a random number, the time, a key. Where that is known, an
+//! answer is held until a point is ready that was begun after it. The machine in that point has said it already, so
+//! nobody has to say it again. If the machine is lost before that, nobody heard it, and the copy may say another.
+//! Such a point counts only once the machine has outlived every request that may be in it: if it dies of one, only a
+//! copy from an older point can do without that request, and that one could not say what was heard.
 
 use crate::journal::Entry;
 use crate::tape::Tape;
@@ -41,13 +47,17 @@ pub enum Kind {
     },
     InEnd,
     OutEnd,
-    /// The machine broke it off, or what followed was left out.
+    /// The machine broke it off.
     Reset,
-    /// The far side broke off, without an end or after one. The machine is told so as well: it could
-    /// otherwise take half of an answer for all of it, or go on talking to nobody.
+    /// The far side broke off, without an end or after one, or what followed was left out. The machine is told so as
+    /// well: it could otherwise take half of an answer for all of it, or go on talking to nobody.
     Break,
     /// Taken back: it came from a copy that was refused or lost before it caught up.
     Void,
+    /// The machine said something here that nobody heard. A copy may say something else, from this place on.
+    Unsaid {
+        from: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +130,51 @@ pub struct Conn {
     early_reset: bool,
     /// The machine asked this service something and has no answer yet.
     asked_at: Option<u64>,
+    /// How many of its answers have to be in a point before they leave, from the first on.
+    cover: u32,
+    /// How many there were, and whether it heard something since the last one.
+    answers: u32,
+    heard: bool,
+    /// What the machine said and no point that is ready holds. Nothing of it left yet, nor what came after it.
+    owed: VecDeque<Owed>,
+    /// The machine broke it off, and the far side is yet to be told.
+    reset_owed: bool,
+    /// The first request of this client that the machine has not begun to answer.
+    asks: Option<Lsn>,
+}
+
+/// One record that waits for a point, with how the connection was right before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Owed {
+    lsn: Lsn,
+    /// Where the output ended.
+    from: u64,
+    answers: u32,
+    heard: bool,
+}
+
+/// Which answers wait for a point: those at this port of the machine, or to the service behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cover {
+    pub port: u16,
+    /// Only so many from the beginning of each connection, or all of them.
+    pub answers: Option<u32>,
+}
+
+/// How a connection was before what nobody heard was taken from it.
+struct Before {
+    id: Id,
+    records: Vec<(Lsn, Kind)>,
+    /// All of it, if nobody knew of the connection either.
+    whole: Option<Conn>,
+    output: Vec<u8>,
+    out_end: Option<Lsn>,
+    reset: Option<Lsn>,
+    closed: Option<Lsn>,
+    answers: u32,
+    heard: bool,
+    owed: VecDeque<Owed>,
+    reset_owed: bool,
 }
 
 impl Conn {
@@ -149,7 +204,18 @@ impl Conn {
             early_end: false,
             early_reset: false,
             asked_at: None,
+            cover: 0,
+            answers: 0,
+            heard: true,
+            owed: VecDeque::new(),
+            reset_owed: false,
+            asks: None,
         }
+    }
+
+    /// How much of the output may leave.
+    fn free(&self) -> u64 {
+        self.owed.front().map_or(self.output.end(), |o| o.from)
     }
 
     /// The machine has let this connection in, or is done with it.
@@ -197,6 +263,16 @@ pub enum Answer {
     },
     Unknown,
     Silent,
+}
+
+/// Where a connection stands in a copy: how much the machine there was fed, and wrote, each with whether it ended.
+#[derive(Clone, Copy)]
+struct Place {
+    near: Near,
+    fed: u64,
+    written: u64,
+    in_end: bool,
+    ended: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,6 +403,7 @@ struct LeftOut {
     reset: Option<Lsn>,
     end_held: bool,
     records: Vec<(Lsn, Kind)>,
+    owed: VecDeque<Owed>,
 }
 
 struct Turn {
@@ -352,6 +429,7 @@ pub struct Core {
     pub points: Vec<Point>,
     pub counts: Counts,
     pub excuses: Vec<Excuse>,
+    pub covers: Vec<Cover>,
     log: VecDeque<Record>,
     first: Lsn,
     cursor: Lsn,
@@ -398,6 +476,18 @@ pub struct Core {
     /// a place in the log. A log keeps thousands that are long over, and nobody looks through them all.
     to_send: BTreeSet<Id>,
     to_end: BTreeSet<Id>,
+    /// A point that counts holds what the machine said before this place.
+    covered: Lsn,
+    /// Points that are ready: up to where each holds everything, and before what place the requests came in that the
+    /// machine has yet to outlive. And those requests, each with the time when the machine was given it.
+    proving: VecDeque<(Lsn, Lsn)>,
+    asking: BTreeMap<Lsn, u64>,
+    /// Those that said something since, and it has to be in a point before it leaves.
+    owing: BTreeSet<Id>,
+    /// What was taken from the log for the copy that catches up now. It is put back if that one fails.
+    unsaid: Vec<Before>,
+    /// The point which that copy is from, and where the log ended when it began.
+    from: Option<(String, Lsn)>,
     actions: Vec<Action>,
     entries: Vec<Entry>,
 }
@@ -411,6 +501,7 @@ impl Core {
             points: Vec::new(),
             counts: Counts::default(),
             excuses: Vec::new(),
+            covers: Vec::new(),
             log: VecDeque::new(),
             first: 0,
             cursor: 0,
@@ -440,6 +531,12 @@ impl Core {
             paused: false,
             to_send: BTreeSet::new(),
             to_end: BTreeSet::new(),
+            covered: 0,
+            proving: VecDeque::new(),
+            asking: BTreeMap::new(),
+            owing: BTreeSet::new(),
+            unsaid: Vec::new(),
+            from: None,
             actions: Vec::new(),
             entries: Vec::new(),
         }
@@ -481,6 +578,21 @@ impl Core {
         self.conns.get(&id).map_or(0, |c| c.early.len())
     }
 
+    /// How much the machine said on this connection that has not left yet.
+    pub fn unsent(&self, id: Id) -> usize {
+        self.conns.get(&id).filter(|c| !c.owed.is_empty() && !c.far_gone).map_or(0, |c| (c.output.end() - c.far_sent) as usize)
+    }
+
+    /// How many clients and services wait for what leaves only once it is in a point.
+    pub fn waits_for_point(&self) -> usize {
+        self.owed().filter(|(id, _)| !self.conns[id].far_gone).count()
+    }
+
+    /// Those that said something which no point that is ready holds, and where that begins.
+    pub fn owed(&self) -> impl Iterator<Item = (Id, Lsn)> {
+        self.owing.iter().filter_map(|id| Some((*id, self.conns.get(id)?.owed.front()?.lsn)))
+    }
+
     /// Gives up points, the oldest first, while the log is longer than it may be. Without any point the
     /// machine cannot come back, so whoever takes them has to take the next one soon. That is still
     /// better than a gate that runs out of memory. Says whether anything was dropped.
@@ -519,6 +631,7 @@ impl Core {
                 side: c.side,
                 port: c.port,
                 opened: c.opened,
+                cover: c.cover,
                 bases: (c.input.base(), c.output.base()),
                 ends: [c.in_end, c.out_end, c.reset, c.closed],
             })?;
@@ -526,7 +639,10 @@ impl Core {
         for (_, r) in self.records() {
             let (id, at) = (r.id, r.at);
             each(match r.kind {
-                Kind::Open => Entry::Open { id, side: self.conns[&id].side, port: self.conns[&id].port, at },
+                Kind::Open => {
+                    let c = &self.conns[&id];
+                    Entry::Open { id, side: c.side, port: c.port, cover: c.cover, at }
+                }
                 Kind::In { from, to } => Entry::In { id, at, bytes: self.conns[&id].input.copy(from, to) },
                 Kind::Out { from, to } => Entry::Out { id, at, bytes: self.conns[&id].output.copy(from, to) },
                 Kind::InEnd => Entry::InEnd { id, at },
@@ -534,8 +650,10 @@ impl Core {
                 Kind::Reset => Entry::Reset { id, at },
                 Kind::Break => Entry::Break { id, at },
                 Kind::Void => Entry::Gap { at },
+                Kind::Unsaid { from } => Entry::Unsaid { id, at, from },
             })?;
         }
+        each(Entry::Covered { lsn: self.covered })?;
         self.points.iter().try_for_each(|p| each(Entry::Point(p.clone())))
     }
 
@@ -560,28 +678,32 @@ impl Core {
         };
         match e {
             Entry::First { lsn, next_id } => (self.first, self.cursor, self.next_id) = (lsn, lsn, next_id),
-            Entry::Conn { id, side, port, opened, bases, ends } => {
-                let mut c = Conn::new(side, port, opened);
+            Entry::Conn { id, side, port, opened, cover, bases, ends } => {
+                let mut c = Conn { cover, ..Conn::new(side, port, opened) };
                 (c.input, c.output) = (Tape::starting_at(bases.0), Tape::starting_at(bases.1));
                 [c.in_end, c.out_end, c.reset, c.closed] = ends;
                 self.conns.insert(id, c);
             }
-            Entry::Open { id, side, port, at } => {
+            Entry::Open { id, side, port, cover, at } => {
                 record(id, Kind::Open, at);
-                self.conns.entry(id).or_insert_with(|| Conn::new(side, port, lsn));
+                self.conns.entry(id).or_insert(Conn { cover, ..Conn::new(side, port, lsn) });
                 self.next_id = self.next_id.max(id + 1);
+                self.note(id, lsn, Kind::Open);
             }
             Entry::In { id, at, bytes } => {
                 let t = &mut self.conns.get_mut(&id).expect("opened before").input;
                 let from = t.end();
                 t.push(&bytes);
                 record(id, Kind::In { from, to: t.end() }, at);
+                self.conn(id).heard = true;
             }
             Entry::Out { id, at, bytes } => {
                 let t = &mut self.conns.get_mut(&id).expect("opened before").output;
                 let from = t.end();
                 t.push(&bytes);
-                record(id, Kind::Out { from, to: t.end() }, at);
+                let kind = Kind::Out { from, to: t.end() };
+                record(id, kind, at);
+                self.note(id, lsn, kind);
             }
             Entry::InEnd { id, at } => {
                 record(id, Kind::InEnd, at);
@@ -590,10 +712,14 @@ impl Core {
             Entry::OutEnd { id, at } => {
                 record(id, Kind::OutEnd, at);
                 self.conn(id).out_end = Some(lsn);
+                self.note(id, lsn, Kind::OutEnd);
             }
             Entry::Reset { id, at } => {
                 record(id, Kind::Reset, at);
                 self.conn(id).reset = Some(lsn);
+                self.note(id, lsn, Kind::Reset);
+                let c = self.conn(id);
+                c.reset_owed = !c.owed.is_empty();
             }
             Entry::Break { id, at } => {
                 record(id, Kind::Break, at);
@@ -607,8 +733,12 @@ impl Core {
             Entry::Void { id } => {
                 self.log.iter_mut().filter(|r| r.id == id).for_each(|r| r.kind = Kind::Void);
                 self.conns.remove(&id);
+                self.owing.remove(&id);
             }
             Entry::Gap { at } => record(0, Kind::Void, at),
+            Entry::Unsaid { id, at, from } => record(id, Kind::Unsaid { from }, at),
+            Entry::Unsay { id, lsn, to } => self.unsay(id, lsn, to),
+            Entry::Covered { lsn } => self.cover(lsn),
             Entry::Point(p) => {
                 self.points.retain(|known| known.name != p.name);
                 self.points.push(p);
@@ -709,10 +839,16 @@ impl Core {
             return;
         };
         c.asked_at = None;
+        c.heard = true;
         let from = c.input.end();
         c.input.push(bytes);
         let to = c.input.end();
-        self.append(id, Kind::In { from, to });
+        let lsn = self.append(id, Kind::In { from, to });
+        let c = self.conn(id);
+        if c.side == Side::Client && c.asks.is_none() {
+            c.asks = Some(lsn);
+            self.asking.insert(lsn, self.now);
+        }
         if let Some(t) = self.turn.as_mut().filter(|t| t.id == id) {
             t.asked = true;
         }
@@ -892,12 +1028,21 @@ impl Core {
         }
         c.near = Near::Gone;
         if c.reset.is_none() && !c.early_reset {
-            let lsn = self.append(id, Kind::Reset);
-            self.conn(id).reset = Some(lsn);
-            self.actions.push(Action::ResetFar(id));
+            self.broke_off(id);
             self.end_turn(id);
         }
         self.advance();
+    }
+
+    fn broke_off(&mut self, id: Id) {
+        let lsn = self.append(id, Kind::Reset);
+        let c = self.conn(id);
+        c.reset = Some(lsn);
+        if c.owed.is_empty() {
+            self.actions.push(Action::ResetFar(id));
+        } else {
+            c.reset_owed = true;
+        }
     }
 
     /// The machine has acknowledged everything on a connection that ended both ways.
@@ -948,7 +1093,7 @@ impl Core {
                 Kind::Open => c.near == Near::Up,
                 Kind::In { to, .. } => sure[&r.id] >= to,
                 Kind::InEnd => sure[&r.id] > c.input.end(),
-                Kind::Out { .. } | Kind::OutEnd | Kind::Reset | Kind::Break | Kind::Void => true,
+                Kind::Out { .. } | Kind::OutEnd | Kind::Reset | Kind::Break | Kind::Void | Kind::Unsaid { .. } => true,
             }
         };
         let low = self.records().find(|(_, r)| !certain(r)).map_or(self.end(), |(lsn, _)| lsn).min(self.cursor);
@@ -972,7 +1117,9 @@ impl Core {
         if p.end.is_none() {
             (p.end, p.ended) = (Some(end), ended);
         }
+        let begin = p.begin;
         self.entries.push(Entry::Point(p.clone()));
+        self.proving.push_back((begin, end));
         self.release_ends();
         Ok(())
     }
@@ -993,6 +1140,187 @@ impl Core {
         Ok(())
     }
 
+    /// Lets go of what is in a point, once the machine has outlived all that is in it as well.
+    fn outlive(&mut self) {
+        while let Some((lsn, end)) = self.proving.front().copied() {
+            while self.asking.first_entry().is_some_and(|e| *e.get() + AT_ONCE_MS <= self.now) {
+                self.asking.pop_first();
+            }
+            if !self.owing.is_empty() && self.asking.first_key_value().is_some_and(|(at, _)| *at < end) {
+                return;
+            }
+            self.proving.pop_front();
+            if !(self.covers.is_empty() && self.owing.is_empty()) {
+                self.entries.push(Entry::Covered { lsn });
+            }
+            self.cover(lsn);
+        }
+    }
+
+    /// What was said before `lsn` may leave.
+    fn cover(&mut self, lsn: Lsn) {
+        self.covered = self.covered.max(lsn);
+        let (conns, to_send, covered) = (&mut self.conns, &mut self.to_send, self.covered);
+        self.owing.retain(|id| {
+            let Some(c) = conns.get_mut(id) else { return false };
+            while c.owed.pop_front_if(|o| o.lsn < covered).is_some() {
+                to_send.insert(*id);
+            }
+            !c.owed.is_empty()
+        });
+    }
+
+    /// Keeps count of what the machine said, and holds it if it has to be in a point before it leaves.
+    fn note(&mut self, id: Id, lsn: Lsn, kind: Kind) {
+        let c = self.conns.get_mut(&id).expect("a connection in the log");
+        let from = match kind {
+            Kind::Out { from, .. } => from,
+            Kind::OutEnd | Kind::Reset => c.output.end(),
+            Kind::Open if c.side == Side::Service => 0,
+            _ => return,
+        };
+        if let Some(at) = c.asks.take() {
+            self.asking.remove(&at);
+        }
+        // A call to a service is due to a request, and if only one waits it is due to that one.
+        if c.side == Side::Service && self.asking.len() == 1 {
+            self.asking.clear();
+        }
+        let owed = Owed { lsn, from, answers: c.answers, heard: c.heard };
+        c.answers = c.answers.saturating_add(u32::from(std::mem::take(&mut c.heard)));
+        if c.answers <= c.cover || !c.owed.is_empty() {
+            c.owed.push_back(owed);
+            self.owing.insert(id);
+        } else {
+            // Its opening is over. The count may begin anew with a shorter log, and this must not.
+            c.cover = 0;
+        }
+    }
+
+    /// Takes back what the machine did on this connection from `lsn` on, since nobody heard of it. Of the first of
+    /// that, if it is an output, the bytes before `to` stay.
+    fn unsay(&mut self, id: Id, lsn: Lsn, to: Option<u64>) {
+        let (first, log) = (self.first, &mut self.log);
+        let c = self.conns.get_mut(&id).expect("a connection in the log");
+        // Where the answer begins that each of them belongs to. The copy has answered once it is past that.
+        let mut begins = None;
+        for o in &c.owed {
+            begins = begins.filter(|_| !o.heard).or(Some(o.from));
+            let kind = &mut log[(o.lsn - first) as usize].kind;
+            match (*kind, to) {
+                _ if o.lsn < lsn => continue,
+                (Kind::Out { from, .. }, Some(to)) if o.lsn == lsn => {
+                    *kind = Kind::Out { from, to };
+                    continue;
+                }
+                (Kind::OutEnd, _) => (c.out_end, c.closed) = (None, None),
+                (Kind::Reset, _) => (c.reset, c.reset_owed) = (None, false),
+                _ => {}
+            }
+            *kind = Kind::Unsaid { from: begins.expect("just set") };
+        }
+        let at = c.owed.partition_point(|o| o.lsn < lsn);
+        let left = at + usize::from(to.is_some());
+        let Some(o) = c.owed.get(at).copied() else { return };
+        c.output.cut(to.unwrap_or(o.from));
+        // Counted from the first of them that is gone. Too few only means that more is held.
+        c.answers = o.answers + u32::from(to.is_some() && o.heard);
+        c.heard |= c.owed.iter().skip(left).any(|o| o.heard);
+        c.owed.truncate(left);
+        if c.owed.is_empty() {
+            self.owing.remove(&id);
+        }
+    }
+
+    /// Nobody heard what still waits for a point. The copy from this one holds some of it, and that counts. The rest
+    /// the copy may say anew. `next` tells where each connection stands in the copy.
+    fn take_back(&mut self, next: &mut BTreeMap<Id, Place>) {
+        for id in self.owing.iter().copied().collect::<Vec<_>>() {
+            let Some(place) = next.get(&id).copied().filter(|p| p.near != Near::Gone) else { continue };
+            let c = &self.conns[&id];
+            // What was heard has to be said again, however far the copy is.
+            let end = place.written.max(c.free());
+            let kind = |o: &Owed| (o.lsn, self.log[(o.lsn - self.first) as usize].kind);
+            let is_lost = |(_, kind): &(Lsn, Kind)| match kind {
+                Kind::Out { to, .. } => *to > end,
+                Kind::OutEnd => !place.ended,
+                Kind::Open => place.near == Near::None,
+                _ => true,
+            };
+            let records: Vec<_> = c.owed.iter().map(kind).filter(is_lost).collect();
+            if records.is_empty() {
+                continue;
+            }
+            let mut before = Before {
+                id,
+                records: records.clone(),
+                whole: None,
+                output: c.output.copy(end.min(c.output.end()), c.output.end()),
+                out_end: c.out_end,
+                reset: c.reset,
+                closed: c.closed,
+                answers: c.answers,
+                heard: c.heard,
+                owed: c.owed.clone(),
+                reset_owed: c.reset_owed,
+            };
+            if records[0].1 == Kind::Open {
+                // The copy does not know this service yet, and the service does not know of the call.
+                let first = self.first;
+                let its = self.log.iter_mut().enumerate().filter(|(_, r)| r.id == id && r.kind != Kind::Void);
+                before.records = its.map(|(i, r)| (first + i as u64, std::mem::replace(&mut r.kind, Kind::Void))).collect();
+                before.whole = self.conns.remove(&id);
+                self.owing.remove(&id);
+                next.remove(&id);
+            } else {
+                let (lsn, kind) = records[0];
+                self.unsay(id, lsn, matches!(kind, Kind::Out { from, .. } if from < end).then_some(end));
+            }
+            self.unsaid.push(before);
+        }
+    }
+
+    /// The copy for which this was taken from the log did not catch up.
+    fn say_again(&mut self) {
+        self.from = None;
+        for b in std::mem::take(&mut self.unsaid) {
+            for (lsn, kind) in b.records {
+                self.log[(lsn - self.first) as usize].kind = kind;
+            }
+            if let Some(c) = b.whole {
+                self.conns.insert(b.id, c);
+            } else {
+                let c = self.conn(b.id);
+                c.output.push(&b.output);
+                (c.out_end, c.reset, c.closed) = (b.out_end, b.reset, b.closed);
+                (c.answers, c.heard, c.owed, c.reset_owed) = (b.answers, b.heard, b.owed, b.reset_owed);
+            }
+            self.owing.insert(b.id);
+        }
+    }
+
+    /// The copy has caught up. What was taken from the log for it is gone for good. Another point that may hold that is
+    /// one of a machine that never was.
+    fn settle(&mut self) {
+        let Some((from, end)) = self.from.take() else { return };
+        let mut gone = Lsn::MAX;
+        for b in std::mem::take(&mut self.unsaid) {
+            gone = b.records.iter().map(|(lsn, _)| *lsn).fold(gone, Lsn::min);
+            if b.whole.is_some() {
+                self.entries.push(Entry::Void { id: b.id });
+                continue;
+            }
+            let lsn = b.records[0].0;
+            let to = if let Kind::Out { to, .. } = self.log[(lsn - self.first) as usize].kind { Some(to) } else { None };
+            self.entries.push(Entry::Unsay { id: b.id, lsn, to });
+        }
+        // What is left was in the copy from the start.
+        self.proving.push_back((end, self.end()));
+        for p in self.points.extract_if(.., |p| p.name != from && p.end.is_none_or(|end| end > gone)) {
+            self.entries.push(Entry::Forget { name: p.name, first: self.first });
+        }
+    }
+
     fn release_ends(&mut self) {
         self.log_ends();
         self.advance();
@@ -1000,7 +1328,8 @@ impl Core {
 
     /// Drops what no kept point can need.
     fn trim(&mut self) {
-        let out = self.trial.iter().flat_map(|t| &t.out).map(|o| o.lsn);
+        let unsaid = self.unsaid.iter().flat_map(|b| &b.records).map(|(lsn, _)| *lsn);
+        let out = self.trial.iter().flat_map(|t| &t.out).map(|o| o.lsn).chain(unsaid).chain(self.owed().map(|(_, lsn)| lsn));
         let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor).min(self.cursor);
         let low = out.fold(low, Lsn::min);
         let need = self.drop_records(low);
@@ -1009,7 +1338,8 @@ impl Core {
             c.input.trim(input.unwrap_or(c.fed).min(c.fed));
             let unsent = if c.far_gone { c.written } else { c.far_sent };
             c.output.trim(output.unwrap_or(c.written).min(c.written).min(unsent));
-            !(c.over_before(low) && c.near == Near::Gone && unsent == c.output.end())
+            let waits = !c.far_gone && (c.reset_owed || !c.owed.is_empty());
+            !(c.over_before(low) && c.near == Near::Gone && unsent == c.output.end() && !waits)
         });
     }
 
@@ -1106,7 +1436,7 @@ impl Core {
                 }
                 // The machine did not die of a request that it broke off. A client that broke off itself
                 // may still have asked for just that.
-                Kind::Reset => *asks = Asks::default(),
+                Kind::Reset | Kind::Unsaid { .. } => *asks = Asks::default(),
                 _ => {}
             }
         }
@@ -1191,6 +1521,10 @@ impl Core {
             let c = self.conn(o.id);
             c.input.push(&o.input);
             (c.in_end, c.closed, c.end_held, c.reset, c.near) = (o.in_end, o.closed, o.end_held, o.reset, Near::None);
+            c.owed = o.owed;
+            if !c.owed.is_empty() {
+                self.owing.insert(o.id);
+            }
         }
         self.points.extend(t.points);
     }
@@ -1222,21 +1556,31 @@ impl Core {
         let mut places: Vec<_> = self.log.iter_mut().enumerate().skip((lsn - first) as usize).filter(of).collect();
         let records: Vec<(Lsn, Kind)> = places.iter().map(|(i, r)| (first + *i as u64, r.kind)).collect();
         let said = records.iter().map(|(_, kind)| *kind).filter(|kind| matches!(kind, Kind::Out { .. }));
-        let mut instead = said.chain([Kind::Reset]).chain(std::iter::repeat(Kind::Void));
+        let mut instead = said.chain([Kind::Break]).chain(std::iter::repeat(Kind::Void));
         let mut reset = lsn;
         for (i, r) in &mut places {
             r.kind = instead.next().expect("it goes on for ever");
-            if r.kind == Kind::Reset {
+            if r.kind == Kind::Break {
                 reset = first + *i as u64;
             }
         }
         let c = self.conns.get_mut(&id).expect("a connection in the log");
+        // What it said has other places now.
+        let owed = c.owed.clone();
+        c.owed.retain(|o| o.lsn < lsn);
+        for (i, r) in &places {
+            if let Kind::Out { from, .. } = r.kind
+                && let Some(o) = owed.iter().find(|o| o.lsn >= lsn && o.from == from)
+            {
+                c.owed.push_back(Owed { lsn: first + *i as u64, ..*o });
+            }
+        }
         let Some((_, Kind::In { from, .. })) = records.first().copied() else { unreachable!("only an input is left out") };
         let input = c.input.copy(from, c.input.end());
         c.input.cut(from);
         let later = |end: &mut Option<Lsn>| end.take_if(|at| *at >= lsn);
         let (in_end, closed, broke) = (later(&mut c.in_end), later(&mut c.closed), later(&mut c.reset));
-        let o = LeftOut { id, lsn, input, in_end, closed, reset: broke, end_held: c.end_held, records };
+        let o = LeftOut { id, lsn, input, in_end, closed, reset: broke, end_held: c.end_held, records, owed };
         (c.end_held, c.reset) = (false, Some(reset));
         o
     }
@@ -1292,6 +1636,13 @@ impl Core {
             (c.near, c.end_held, c.asked_at) = (Near::None, false, None);
             (c.far_up, c.far_gone, c.far_wanted) = (false, true, true);
         }
+        for c in self.conns.values_mut() {
+            c.owed.retain(|o| o.lsn < lsn);
+            c.reset_owed = false;
+        }
+        self.owing.retain(|id| self.conns.get(id).is_some_and(|c| !c.owed.is_empty()));
+        // The places after this one are given again.
+        self.covered = self.covered.min(lsn);
         self.cursor = self.cursor.min(lsn);
         self.turn = None;
         self.suspects.clear();
@@ -1303,6 +1654,7 @@ impl Core {
     /// Lets go of a machine that is lost or refused, and of all it said that was not yet believed.
     fn put_down(&mut self) {
         self.pace = None;
+        self.proving.clear();
         let mut void = HashSet::new();
         for (id, c) in &mut self.conns {
             if matches!(c.near, Near::Up | Near::Connecting) {
@@ -1314,7 +1666,10 @@ impl Core {
             c.early.clear();
             c.early_end = false;
             c.early_reset = false;
-            if c.side == Side::Service && !c.far_wanted {
+            c.asks = None;
+            // One that waits for a point may be in that point.
+            let may_be = !c.owed.is_empty() && self.from.as_ref().is_none_or(|(_, end)| c.opened < *end);
+            if c.side == Side::Service && !c.far_wanted && !may_be {
                 void.insert(*id);
             }
         }
@@ -1323,6 +1678,8 @@ impl Core {
         }
         self.entries.extend(void.iter().map(|id| Entry::Void { id: *id }));
         self.conns.retain(|id, _| !void.contains(id));
+        self.owing.retain(|id| !void.contains(id));
+        self.say_again();
     }
 
     /// The copy has reproduced the whole log, so what it said beyond it counts now.
@@ -1344,12 +1701,24 @@ impl Core {
                 self.conn(id).out_end = Some(lsn);
             }
             if reset {
-                let lsn = self.append(id, Kind::Reset);
-                self.conn(id).reset = Some(lsn);
-                self.actions.push(Action::ResetFar(id));
+                self.broke_off(id);
             }
             self.end_turn(id);
         }
+    }
+
+    /// The copy was given all requests that have no answer yet just now.
+    fn ask_again(&mut self) {
+        self.asking.clear();
+        for (i, r) in self.log.iter().enumerate() {
+            let Some(c) = self.conns.get_mut(&r.id).filter(|c| c.side == Side::Client) else { continue };
+            match r.kind {
+                Kind::In { .. } => _ = c.asks.get_or_insert(self.first + i as u64),
+                Kind::Out { .. } | Kind::OutEnd | Kind::Reset => c.asks = None,
+                _ => {}
+            }
+        }
+        self.asking.extend(self.conns.values().filter_map(|c| c.asks).map(|at| (at, self.now)));
     }
 
     /// The connections that the copy started from `name` may hold.
@@ -1383,8 +1752,8 @@ impl Core {
         }
         let mut next = BTreeMap::new();
         for (id, c) in &self.conns {
-            let fresh = (Near::None, 0, 0, false, false);
-            let finished = (Near::Gone, c.input.end(), c.output.end(), true, true);
+            let fresh = Place { near: Near::None, fed: 0, written: 0, in_end: false, ended: false };
+            let finished = Place { near: Near::Gone, fed: c.input.end(), written: c.output.end(), in_end: true, ended: true };
             let place = if !asked.contains(id) {
                 if c.opened >= end { fresh } else { finished }
             } else {
@@ -1405,7 +1774,13 @@ impl Core {
                         if heard.is_some_and(|n| *read < n) || said.is_some_and(|n| *written < n) {
                             return Err(format!("connection {id}: read {read} and written {written}, so the copy is older than {name}"));
                         }
-                        (Near::Up, (*read).min(input), (*written).min(output), *read > input, c.out_end.is_some() && *written > output)
+                        Place {
+                            near: Near::Up,
+                            fed: (*read).min(input),
+                            written: (*written).min(output),
+                            in_end: *read > input,
+                            ended: c.out_end.is_some() && *written > output,
+                        }
                     }
                     // It opened around the moment of the point. Had the machine known it and ended it by
                     // then, its kernel would still remember it, unless it had too many such to remember.
@@ -1429,10 +1804,12 @@ impl Core {
             };
             next.insert(*id, place);
         }
-        for (id, (near, fed, written, in_end_sent, out_end_seen)) in next {
+        self.take_back(&mut next);
+        for (id, p) in next {
             let c = self.conn(id);
-            (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (near, fed, written, in_end_sent, out_end_seen);
+            (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (p.near, p.fed, p.written, p.in_end, p.ended);
         }
+        self.from = Some((name.into(), self.end()));
         self.counts = Counts::default();
         // Its kernel remembers what it did when the point was taken, as if no time had gone by.
         self.ended = std::iter::repeat_n(self.now, p.ended).collect();
@@ -1504,7 +1881,16 @@ impl Core {
         let paced = self.pace.filter(|_| self.state == State::Replaying).and_then(|pace| self.at_cursor().map(|r| r.at + pace));
         let paced = paced.filter(|at| *at > self.now);
         let proven = self.trial.as_ref().and_then(|t| t.whole).filter(|_| self.state == State::Replaying).map(|at| at + AT_ONCE_MS);
-        turn.into_iter().chain(paced).chain(proven).min()
+        let hush = self.at_cursor().filter(|r| matches!(r.kind, Kind::Unsaid { .. }) && self.state == State::Replaying);
+        let hush = hush.map(|_| self.progress + self.hush());
+        let outlived = self.asking.first_key_value().filter(|_| !self.proving.is_empty()).map(|(_, at)| at + AT_ONCE_MS);
+        turn.into_iter().chain(paced).chain(proven).chain(hush).chain(outlived).min()
+    }
+
+    /// How long a copy may take to say something where the machine did, if nobody knows what.
+    fn hush(&self) -> u64 {
+        let patience = if let Turns::Strict { patience } = self.turns { patience } else { 1_000 };
+        patience.min(self.stall / 2)
     }
 
     // --- Inside ---
@@ -1517,7 +1903,9 @@ impl Core {
         let id = self.next_id;
         self.next_id += 1;
         let lsn = self.end();
-        self.conns.insert(id, Conn::new(side, port, lsn));
+        let covers = self.covers.iter().filter(|c| c.port == port).map(|c| c.answers.unwrap_or(u32::MAX));
+        let cover = covers.max().unwrap_or(0);
+        self.conns.insert(id, Conn { cover, ..Conn::new(side, port, lsn) });
         self.append(id, Kind::Open);
         id
     }
@@ -1532,15 +1920,16 @@ impl Core {
         }
         let c = &self.conns[&id];
         self.entries.push(match kind {
-            Kind::Open => Entry::Open { id, side: c.side, port: c.port, at: self.now },
+            Kind::Open => Entry::Open { id, side: c.side, port: c.port, cover: c.cover, at: self.now },
             Kind::In { from, to } => Entry::In { id, at: self.now, bytes: c.input.copy(from, to) },
             Kind::Out { from, to } => Entry::Out { id, at: self.now, bytes: c.output.copy(from, to) },
             Kind::InEnd => Entry::InEnd { id, at: self.now },
             Kind::OutEnd => Entry::OutEnd { id, at: self.now },
             Kind::Reset => Entry::Reset { id, at: self.now },
             Kind::Break => Entry::Break { id, at: self.now },
-            Kind::Void => unreachable!("records are only voided later"),
+            Kind::Void | Kind::Unsaid { .. } => unreachable!("records are only taken back later"),
         });
+        self.note(id, lsn, kind);
         lsn
     }
 
@@ -1606,12 +1995,14 @@ impl Core {
 
     /// Delivers as much of the log as the rules allow.
     fn advance(&mut self) {
+        let hush = self.hush();
         while matches!(self.state, State::Live | State::Replaying) {
             let Some(r) = self.at_cursor() else {
                 if self.state == State::Live || !self.vouched || !self.is_proven() {
                     break;
                 }
                 self.state = State::Live;
+                self.settle();
                 self.caught_up = self.now;
                 // The time that a request may take did not run while there was no machine.
                 if let (Some(t), Turns::Strict { patience }) = (&mut self.turn, self.turns) {
@@ -1619,6 +2010,7 @@ impl Core {
                 }
                 self.pace = None;
                 self.believe();
+                self.ask_again();
                 self.to_send = self.conns.keys().copied().collect();
                 self.to_end = self.to_send.clone();
                 self.log_ends();
@@ -1682,6 +2074,15 @@ impl Core {
                     c.early.clear();
                     (c.early_end, c.early_reset) = (false, false);
                 }
+                // Its answer was the sign for the next request, and it is again, whatever it says now.
+                Kind::Unsaid { from } => {
+                    if c.written <= from && !c.out_end_seen {
+                        if self.now < self.progress + hush {
+                            break;
+                        }
+                        self.overtaken += 1;
+                    }
+                }
                 Kind::Void => {}
             }
             self.cursor += 1;
@@ -1691,6 +2092,7 @@ impl Core {
             }
         }
         if self.state == State::Live {
+            self.outlive();
             self.flush_far();
             self.admit();
         }
@@ -1703,17 +2105,26 @@ impl Core {
         for id in std::mem::take(&mut self.to_send) {
             let Some(c) = self.conns.get_mut(&id) else { continue };
             if c.side == Side::Service && !c.far_up && !c.far_wanted {
+                if c.owed.front().is_some_and(|o| o.lsn == c.opened) {
+                    continue;
+                }
                 c.far_wanted = true;
                 self.actions.push(Action::ConnectFar(id));
             }
-            if !c.far_up || c.far_end_sent || c.reset.is_some() {
+            if !c.far_up || c.far_end_sent || (c.reset.is_some() && !c.reset_owed) {
                 continue;
             }
-            if c.far_sent < c.output.end() {
-                self.actions.push(Action::SendFar(id, c.output.copy(c.far_sent, c.output.end())));
-                c.far_sent = c.output.end();
+            let free = c.free();
+            if c.far_sent < free {
+                self.actions.push(Action::SendFar(id, c.output.copy(c.far_sent, free)));
+                c.far_sent = free;
             }
-            if c.out_end.is_some() {
+            if !c.owed.is_empty() {
+                continue;
+            }
+            if std::mem::take(&mut c.reset_owed) {
+                self.actions.push(Action::ResetFar(id));
+            } else if c.out_end.is_some() {
                 c.far_end_sent = true;
                 self.actions.push(Action::EndFar(id));
             }

@@ -432,9 +432,50 @@ def breakers(l):
     ts = [threading.Thread(target=one, args=(random.Random(i),)) for i in range(4)]; [t.start() for t in ts]; time.sleep(1); p = l.point(); time.sleep(1.5); l.die(); time.sleep(.2); r = l.recover(p); assert r["state"] == "live", r
     [t.join() for t in ts]; v = good(l.verdict(), l); w = talk("CONNS"); c = hear(w); assert c == b":1\r\n", c; assert 0 < int(hear(talk("INCR", "z", s=w))[1:]) <= n[0] + 1; return f"{n[0]} broke off, {v['acknowledged_writes']} writes"
 
+def silent(s, seconds=.4):
+    s.settimeout(seconds)
+    try: assert False, s.recv(1000)
+    except TimeoutError: s.settimeout(15)
+def held(l):
+    "what no copy could say again waits for a point that has it, and a copy may say another as long as nobody heard the first"
+    s = talk("INCR", "a"); silent(s); l.point(); hear(s); p = l.point(); talk("RANDOM", s=s); silent(s); assert l.ctl("status")["held"] > 0
+    for _ in range(2): l.die(); r = l.recover(p); assert r["state"] == "live" and r["recovery"]["fed_again"] > 0, r; silent(s)
+    p2 = l.point(); a = hear(s, b"\r\n"); a = a if len(a) > 10 else a + hear(s); assert l.ctl("status")["held"] == 0
+    l.die(); r = l.recover(p2); assert r["state"] == "live", r; l.die(); r = l.recover(p); assert r["state"] == "refused", r; return "after a point it is refused: " + r["why"]
+def opening(l):
+    "only the first answer of a connection waits, as for a handshake: the rest is told at once"
+    s = talk("RANDOM"); silent(s); p = l.point(); hear(s); t = time.time(); told = [hear(talk("INCR", "a", s=s)) for _ in range(200)]; t = time.time() - t; assert t < 2, t
+    l.die(); u = talk("RANDOM"); r = l.recover(p); assert r["state"] == "live", r; assert hear(talk("INCR", "a", s=s)) == b":201\r\n"; silent(u); l.point(); hear(u); assert hear(talk("INCR", "a", s=u)) == b":202\r\n"
+    return f"200 answers in {t * 1000:.0f} ms"
+def ordered_once(l):
+    "a call with a number that was made up on the spot is made once, whenever the machine is lost"
+    hear(talk("INCR", "a")); p = l.point(); s = talk("ORDER", "x"); silent(s); assert not l.charges, l.charges; l.die(); r = l.recover(p); assert r["state"] == "live", r; time.sleep(.3); assert not l.charges, l.charges
+    p = l.point(); a = hear(s); assert [b"+paid %s\r\n" % l.charges[0].encode()] == [a] and len(l.charges) == 1, (a, l.charges); l.die(); r = l.recover(p); assert r["state"] == "live", r
+    talk("ORDER", "x", s=s); time.sleep(.2); l.point(); b = hear(s); assert len(l.charges) == 2 and b.split()[1].decode() == l.charges[1], (b, l.charges); return "2 orders, 2 calls, 3 losses"
+def tokens(l):
+    "six clients are given random tokens while the machine is lost ten times: it knows each one that anybody heard"
+    told, stop = [], threading.Event()
+    def one():
+        s = None
+        while not stop.is_set():
+            s = talk("TOKEN", "t", s=s); b = hear(s)
+            while b.count(b"\r\n") < 2: b += hear(s)
+            told.append(b.split(b"\r\n")[1].decode())
+    p = l.point(); r = random.Random(7); ts = [threading.Thread(target=one) for _ in range(6)]; [t.start() for t in ts]; n = lost = 0
+    while lost < 10:
+        time.sleep(r.random() * .05)
+        if r.random() < .2: l.die(); lost += 1; s = l.recover(p); assert s["state"] == "live", (lost, s)
+        else: p = l.point(); n += 1
+    stop.set()
+    while any(t.is_alive() for t in ts): time.sleep(.05); p = l.point(); n += 1
+    s = talk("LRANGE", "t", 0); time.sleep(.2); l.point(); b = hear(s)
+    while b.count(b"\r\n") < 1 + 2 * int(b[1:b.index(b"\r")]): b += hear(s)
+    known = [x.decode() for x in b.split(b"\r\n")[2::2]]; assert len(told) > 50 and sorted(known) == sorted(told), (len(known), len(told), set(told) - set(known)); return f"{len(told)} tokens, {n} points"
+
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
-             long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
+             long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
+             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

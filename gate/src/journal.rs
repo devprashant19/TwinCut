@@ -24,6 +24,8 @@ pub enum Entry {
         side: Side,
         port: u16,
         opened: Lsn,
+        /// How many of its answers have to be in a point before they leave.
+        cover: u32,
         bases: (u64, u64),
         ends: [Option<Lsn>; 4],
     },
@@ -31,6 +33,7 @@ pub enum Entry {
         id: Id,
         side: Side,
         port: u16,
+        cover: u32,
         at: u64,
     },
     In {
@@ -85,6 +88,22 @@ pub enum Entry {
     },
     /// By what the gate knows the machine's kernel.
     Kernel([u32; 2]),
+    /// The machine said something here that nobody heard.
+    Unsaid {
+        id: Id,
+        at: u64,
+        from: u64,
+    },
+    /// The same, for all that is in the log from there on. Of the first output the bytes before `to` stay.
+    Unsay {
+        id: Id,
+        lsn: Lsn,
+        to: Option<u64>,
+    },
+    /// What the machine said before `lsn` may leave, since a point holds it.
+    Covered {
+        lsn: Lsn,
+    },
 }
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -158,11 +177,11 @@ impl Entry {
         let mut o = Out::default();
         match self {
             Entry::First { lsn, next_id } => o.n(0).n(*lsn).n(*next_id),
-            Entry::Conn { id, side, port, opened, bases, ends } => {
-                o.n(1).n(*id).side(*side).n(u64::from(*port)).n(*opened).n(bases.0).n(bases.1);
+            Entry::Conn { id, side, port, opened, cover, bases, ends } => {
+                o.n(1).n(*id).side(*side).n(u64::from(*port)).n(*opened).n(u64::from(*cover)).n(bases.0).n(bases.1);
                 ends.iter().fold(&mut o, |o, e| o.maybe(*e))
             }
-            Entry::Open { id, side, port, at } => o.n(2).n(*id).side(*side).n(u64::from(*port)).n(*at),
+            Entry::Open { id, side, port, cover, at } => o.n(2).n(*id).side(*side).n(u64::from(*port)).n(u64::from(*cover)).n(*at),
             Entry::In { id, at, bytes } => o.n(3).n(*id).n(*at).bytes(bytes),
             Entry::Out { id, at, bytes } => o.n(4).n(*id).n(*at).bytes(bytes),
             Entry::InEnd { id, at } => o.n(5).n(*id).n(*at),
@@ -187,6 +206,9 @@ impl Entry {
             Entry::Cut { id, lsn } => o.n(14).n(*id).n(*lsn),
             Entry::Break { id, at } => o.n(16).n(*id).n(*at),
             Entry::Kernel(by) => o.n(15).n(u64::from(by[0])).n(u64::from(by[1])),
+            Entry::Unsaid { id, at, from } => o.n(17).n(*id).n(*at).n(*from),
+            Entry::Unsay { id, lsn, to } => o.n(18).n(*id).n(*lsn).maybe(*to),
+            Entry::Covered { lsn } => o.n(19).n(*lsn),
         };
         o.0
     }
@@ -200,10 +222,11 @@ impl Entry {
                 side: i.side()?,
                 port: i.n()? as u16,
                 opened: i.n()?,
+                cover: i.n()? as u32,
                 bases: (i.n()?, i.n()?),
                 ends: [i.maybe()?, i.maybe()?, i.maybe()?, i.maybe()?],
             },
-            2 => Entry::Open { id: i.n()?, side: i.side()?, port: i.n()? as u16, at: i.n()? },
+            2 => Entry::Open { id: i.n()?, side: i.side()?, port: i.n()? as u16, cover: i.n()? as u32, at: i.n()? },
             3 => Entry::In { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
             4 => Entry::Out { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
             5 => Entry::InEnd { id: i.n()?, at: i.n()? },
@@ -237,6 +260,9 @@ impl Entry {
             14 => Entry::Cut { id: i.n()?, lsn: i.n()? },
             15 => Entry::Kernel([i.n()? as u32, i.n()? as u32]),
             16 => Entry::Break { id: i.n()?, at: i.n()? },
+            17 => Entry::Unsaid { id: i.n()?, at: i.n()?, from: i.n()? },
+            18 => Entry::Unsay { id: i.n()?, lsn: i.n()?, to: i.maybe()? },
+            19 => Entry::Covered { lsn: i.n()? },
             _ => return None,
         };
         i.0.is_empty().then_some(e)
@@ -564,8 +590,16 @@ mod tests {
         let ends = Ends { us: a(4000), them: a(6379), first_out: u32::MAX, first_in: 7, mss: 1410, scale_out: 7, scale_in: 9, options: 6 };
         vec![
             Entry::First { lsn: 5, next_id: 3 },
-            Entry::Conn { id: 1, side: Side::Service, port: 9001, opened: 0, bases: (4, 9), ends: [Some(0), None, None, Some(8)] },
-            Entry::Open { id: 2, side: Side::Client, port: 6379, at: 12 },
+            Entry::Conn {
+                id: 1,
+                side: Side::Service,
+                port: 9001,
+                opened: 0,
+                cover: 0,
+                bases: (4, 9),
+                ends: [Some(0), None, None, Some(8)],
+            },
+            Entry::Open { id: 2, side: Side::Client, port: 6379, cover: u32::MAX, at: 12 },
             Entry::Ends { id: 2, ends },
             Entry::In { id: 2, at: 13, bytes: b"PING\r\n".to_vec() },
             Entry::Out { id: 2, at: 14, bytes: b"+PONG\r\n".to_vec() },

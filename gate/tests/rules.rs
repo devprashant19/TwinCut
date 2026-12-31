@@ -871,3 +871,130 @@ fn a_break_is_put_back_with_the_request_before_it() {
     c.go_on();
     assert_eq!(drain(&mut c)[..2], [Action::SendNear(a, b"start a job\n".into()), Action::ResetNear(a)]);
 }
+
+/// What the machine says at port 1, or to a service at port 9, has to be in a point before it leaves.
+fn covered(answers: Option<u32>) -> (Core, Id) {
+    let mut c = core();
+    c.covers = [1, 9].map(|port| Cover { port, answers }).into();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    (c, a)
+}
+
+#[test]
+fn an_answer_waits_for_a_point_that_was_begun_after_it() {
+    let (mut c, a) = covered(None);
+    ask(&mut c, a, b"q\n");
+    c.mark_begin("early", |_| 0).unwrap();
+    c.near_bytes(a, b"r1\n");
+    c.mark_end("early").unwrap();
+    assert_eq!((drain(&mut c), c.waits_for_point()), (vec![], 1), "the point may be from before the answer");
+    c.mark_begin("late", |_| 0).unwrap();
+    assert_eq!(drain(&mut c), []);
+    c.mark_end("late").unwrap();
+    assert_eq!((drain(&mut c), c.waits_for_point()), (vec![Action::SendFar(a, b"r1\n".into())], 0));
+}
+
+#[test]
+fn a_copy_may_say_another_thing_where_nobody_heard_the_first() {
+    let (mut c, a) = covered(None);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r1\n");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"r2, and more\n");
+    assert_eq!((c.state.clone(), drain(&mut c)), (State::Live, vec![]));
+    point(&mut c, "p2");
+    // The first point is as good as before, but somebody heard the second answer by now.
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"r3\n");
+    assert!(matches!(c.state, State::Refused(_)), "{:?}", c.state);
+}
+
+#[test]
+fn what_a_copy_took_back_is_there_again_for_the_next_one() {
+    let (mut c, a) = covered(None);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r1\n");
+    let b = client(&mut c);
+    ask(&mut c, b, b"q\n");
+    c.mark_begin("p2", |_| 0).unwrap();
+    c.mark_end("p2").unwrap();
+    assert_eq!(drain(&mut c), [], "the machine may die of the other request");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"r2\n");
+    // No request holds this, and the copy that is on its way does not notice the question.
+    assert!(c.rewind(b"nothing").is_err());
+    c.lost();
+    back(&mut c, "p2", false, &[(a, 2, 3), (b, 2, 0)]);
+    c.near_bytes(b, b"s\n");
+    // The copy had said the first answer before, and the second one is newer than any point.
+    assert_eq!((drain(&mut c), c.waits_for_point()), (vec![Action::SendFar(a, b"r1\n".into())], 1));
+}
+
+#[test]
+fn only_the_opening_of_a_connection_waits() {
+    let (mut c, a) = covered(Some(1));
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r1");
+    c.near_bytes(a, b"\n");
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r2\n");
+    assert_eq!(drain(&mut c), [], "nothing overtakes it");
+    c.mark_begin("p2", |_| 0).unwrap();
+    c.mark_end("p2").unwrap();
+    assert_eq!(drain(&mut c), [Action::SendFar(a, b"r1\nr2\n".into())]);
+    c.far_ready(a);
+    drain(&mut c);
+    c.far_bytes(a, b"q\n");
+    c.near_bytes(a, b"r3\n");
+    assert!(drain(&mut c).contains(&Action::SendFar(a, b"r3\n".into())));
+}
+
+#[test]
+fn a_service_is_not_called_before_the_call_is_in_a_point() {
+    let (mut c, a) = covered(None);
+    ask(&mut c, a, b"q\n");
+    let s = c.near_opened(9);
+    c.near_bytes(s, b"key 1\n");
+    assert_eq!(drain(&mut c), []);
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    assert_eq!(c.state, State::Live, "nobody waits for a call that nobody heard of");
+    let s = c.near_opened(9);
+    c.near_bytes(s, b"key 2\n");
+    c.tick(3_000);
+    c.mark_begin("p2", |_| 0).unwrap();
+    c.mark_end("p2").unwrap();
+    assert_eq!(drain(&mut c), [Action::ConnectFar(s)]);
+    c.far_connected(s);
+    assert_eq!(drain(&mut c), [Action::SendFar(s, b"key 2\n".into())]);
+}
+
+/// Otherwise the answer is out, and the only point that has it kills every copy.
+#[test]
+fn a_point_counts_once_the_machine_has_outlived_what_is_in_it() {
+    let (mut c, a) = covered(None);
+    let (b, r1) = (client(&mut c), Action::SendFar(a, b"r1\n".into()));
+    for outlived in [false, true] {
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, b"r1\n");
+        ask(&mut c, b, b"dangerous\n");
+        c.mark_begin("p2", |_| 0).unwrap();
+        c.mark_end("p2").unwrap();
+        assert_eq!(drain(&mut c), []);
+        if outlived {
+            c.tick(c.next_tick().unwrap());
+        } else {
+            c.near_bytes(b, b"fine\n");
+        }
+        assert!(drain(&mut c).contains(&r1), "after {} ms", c.now());
+        point(&mut c, "p3");
+        c.forget("p2").unwrap();
+        c.forget("p3").unwrap();
+        c.near_bytes(b, b"fine\n");
+        drain(&mut c);
+    }
+}

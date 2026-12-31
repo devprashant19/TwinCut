@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
-use twincut_gate::core::Turns;
+use twincut_gate::core::{Cover, Turns};
 use twincut_gate::io::{Config, Gate};
 use twincut_gate::sys::Addr;
 
@@ -13,6 +13,9 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --patience MS           how long a request may keep the turn without an answer (1000)
       --excuse WHAT           output that may differ in a replay: http-date, postgres-key, or
                               TEXT*LENGTH for LENGTH bytes after TEXT; only for what nobody sends back
+      --cover PORT            hold all that the machine says at this port, or to the service behind it, until
+                              it is in a point: for answers that no copy could say again
+      --cover-opening PORT[=N]  only the first N answers of each connection (4), as for TLS and passwords
       --log FILE              keep the log on disk as well
       --sync                  and wait for the disk before passing anything on
       --resume                go on from the log after the gate was lost
@@ -51,6 +54,7 @@ fn run(args: &[String]) -> Result<(), String> {
         services: Vec::new(),
         turns: Turns::Strict { patience: 1000 },
         excuses: Vec::new(),
+        covers: Vec::new(),
         control: "/run/twincut-gate.sock".into(),
         log: None,
         sync: false,
@@ -65,6 +69,7 @@ fn run(args: &[String]) -> Result<(), String> {
     while let Some(flag) = args.next() {
         let mut value = || args.next().map(String::as_str).ok_or(format!("{flag} needs a value"));
         let number = |s: &str| s.parse::<u64>().map_err(|e| format!("{s}: {e}"));
+        let port = |s: &str| s.parse::<u16>().map_err(|e| format!("{flag} {s}: {e}"));
         match flag.as_str() {
             "--machine" => config.machine = value()?.parse().map_err(|e| format!("--machine: {e}"))?,
             "--listen" => {
@@ -87,6 +92,13 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--patience" => patience = number(value()?)?,
             "--excuse" => config.excuses.push(value()?.parse()?),
+            "--cover" => config.covers.push(Cover { port: port(value()?)?, answers: None }),
+            "--cover-opening" => {
+                let v = value()?;
+                let (at, n) = v.split_once('=').unwrap_or((v, "4"));
+                let answers = n.parse().ok().filter(|n| *n > 0).ok_or(format!("--cover-opening {v}: how many answers?"))?;
+                config.covers.push(Cover { port: port(at)?, answers: Some(answers) });
+            }
             "--log" => config.log = Some(PathBuf::from(value()?)),
             "--sync" => config.sync = true,
             "--resume" => config.resume = true,
@@ -126,7 +138,9 @@ fn ctl(args: &[String]) -> Result<(), String> {
 /// Prints the status whenever the state changes, until the gate or the reader is gone.
 fn watch(socket: &str) -> Result<(), String> {
     use std::io::Write;
-    let state = |status: &str| status.split(",\"connections\"").next().map(str::to_owned);
+    // Also when something begins to wait for a point: whoever takes them can take one at once.
+    let waits = |status: &str| !status.contains(",\"held\":0,");
+    let state = |status: &str| status.split(",\"connections\"").next().map(|state| (state.to_owned(), waits(status)));
     let mut last = None;
     loop {
         let status = twincut_gate::control::send(socket.as_ref(), "status")?;

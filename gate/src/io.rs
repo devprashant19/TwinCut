@@ -1,7 +1,7 @@
 //! The gate's sockets. It carries out what [`Core`] decides and tells it what happened.
 
 use crate::control::{self, Command};
-use crate::core::{Action, Answer, Core, Excuse, Id, Near, Side, State, Turns};
+use crate::core::{Action, Answer, Core, Cover, Excuse, Id, Near, Side, State, Turns};
 use crate::journal::{Entry, Journal, Sink};
 use crate::pulse::{Pulse, Verdict};
 use crate::sys::{self, Addr, Ends, Poll, Prober};
@@ -21,6 +21,8 @@ pub struct Config {
     pub services: Vec<(Addr, Addr)>,
     pub turns: Turns,
     pub excuses: Vec<Excuse>,
+    /// What has to be in a point before it leaves.
+    pub covers: Vec<Cover>,
     pub control: PathBuf,
     pub log: Option<PathBuf>,
     pub sync: bool,
@@ -261,6 +263,7 @@ impl Gate {
         core.stall = config.stall;
         core.limit = config.limit;
         core.excuses.clone_from(&config.excuses);
+        core.covers.clone_from(&config.covers);
         let _ = std::fs::remove_file(&config.control);
         let control = UnixListener::bind(&config.control)?;
         control.set_nonblocking(true)?;
@@ -820,7 +823,7 @@ impl Gate {
     fn pace_near(&mut self, id: Id) {
         // What a copy says again is only compared, so it does not matter who is behind with it.
         let behind = self.far.get(&id).filter(|_| self.core.state == State::Live).map_or(0, |s| s.out.len() + s.held_bytes);
-        let unread = behind + self.core.unbelieved(id);
+        let unread = behind + self.core.unbelieved(id) + self.core.unsent(id);
         if let Some(n) = self.near.get_mut(&id)
             && n.is_turned_by(unread)
         {
@@ -1336,9 +1339,10 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"held\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.overtaken,
+            c.waits_for_point(),
             c.first(),
             c.cursor(),
             c.end(),

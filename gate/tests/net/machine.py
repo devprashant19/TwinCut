@@ -29,9 +29,11 @@ class Conn:
             if (rcv, unread) == before: break
             before = rcv, unread
         rcv = (rcv - unread) & 0xffffffff
+        # Without the window it was given, a kernel says nothing for the first three seconds.
+        window = list(struct.unpack("5I", s.getsockopt(T, 29, 20))); window[4] = min(window[4], rcv, key=lambda at: (at - rcv + (1 << 31)) & 0xffffffff)
         opt(s, 19, -1); s.setsockopt(1, 2, 1)
         info = s.getsockopt(T, socket.TCP_INFO, 24); left = min(max(outq(s) - self.fin, 0), len(self.sent)); snd = (snd - self.fin) & 0xffffffff
-        return dict(me=s.getsockname(), peer=s.getpeername(), snd=snd, rcv=rcv, ws=info[6], opts=info[5], mss=struct.unpack("I", info[16:20])[0],
+        return dict(window=window, me=s.getsockname(), peer=s.getpeername(), snd=snd, rcv=rcv, ws=info[6], opts=info[5], mss=struct.unpack("I", info[16:20])[0],
                     inb=self.inb, outb=self.outb, sent=self.sent, left=left, ended=self.ended, quit=self.quit, fin=self.fin)
     @staticmethod
     def load(d):
@@ -43,6 +45,7 @@ class Conn:
         if d["opts"] & 4: o += struct.pack("II", 3, (d["ws"] & 15) | (d["ws"] >> 4) << 16)
         if d["opts"] & 2: o += struct.pack("II", 4, 0)
         opt(s, 22, o)
+        opt(s, 29, struct.pack("5I", *d["window"]))
         if d["left"]: opt(s, 20, 2); s.sendall(d["sent"][-d["left"]:])
         opt(s, 19, 0); s.setsockopt(1, 2, 1); s.setblocking(False)
         c = Conn(s); c.inb, c.outb, c.sent, c.ended, c.quit, c.fin = d["inb"], d["outb"], d["sent"], d["ended"], d["quit"], d["fin"]
@@ -75,7 +78,9 @@ def handle(c, w):
     if op == "BIG": return bulk("x" * int(k))
     if op == "DATE": return bulk("200 OK\r\nDate: " + time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime()) + "\r\nLength: 0")
     if op == "RANDOM": return bulk(os.urandom(8).hex())
-    if op == "PAY":
+    if op == "TOKEN": v = os.urandom(8).hex(); data.setdefault(k, []).append(v); return bulk(v)
+    if op in ("PAY", "ORDER"):
+        if op == "ORDER": k = os.urandom(8).hex()
         if service is None or service.ended:
             s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         payers.append(c); service.outb += f"charge {k}\n".encode(); return b""
