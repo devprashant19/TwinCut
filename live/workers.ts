@@ -10,13 +10,14 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { NodeName } from "virtax";
-import { Cloud, MIB, save, sleep, Watched } from "./cloud.js";
+import { Cloud, MIB, PROOF, save, sleep, Watched } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 4);
 const standby = process.argv.includes("standby");
 const script = fileURLToPath(new URL("cluster.sh", import.meta.url));
 const cluster = (what: "kill" | "cut" | "join", worker: NodeName) => execFileSync(script, [what, worker], { stdio: "inherit" });
 const cloud = await Cloud.open("workers");
+const lost: object[] = [];
 let code = 1;
 try {
   const alive = async (worker: NodeName) => (await cloud.client.node.get(worker)).health === "alive";
@@ -27,14 +28,13 @@ try {
   if (!gate || gate === first) throw new Error(`the gate is on ${gate}, and so is the machine`);
   // Clients that were lost with a worker could not say what they were told.
   const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 1024 * MIB, on: gate });
-  await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+  await cloud.put(people, PROOF);
 
   const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 40 + 10} --rate 150 --grace 120 --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   if (standby) await kept.next("second", 0);
   await sleep(3000);
-  const lost: object[] = [];
   for (let i = 0; i < rounds; i++) {
     const how = i % 2 ? "cut" : "kill";
     await sleep(1000 + Math.random() * 3000);
@@ -47,7 +47,7 @@ try {
     const back = await kept.next("recovered", at, 120_000);
     const { gate: figures, age, took, to } = back.recovery;
     if (standby && !back.recovery.second) throw new Error("the second machine did not take over");
-    lost.push({ how: how === "kill" ? "killed" : "cut off from the network", second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took });
+    lost.push({ how: how === "kill" ? "killed" : "cut off from the network", why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took });
     if (to === from || to === gate) throw new Error(`the machine came back on ${to}`);
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
@@ -61,16 +61,14 @@ try {
   const early = over;
   const said = await load;
   console.log(said.out, said.err);
-  const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
-  console.log(checked.out, checked.err);
-  if (!checked.out) throw new Error(`the checker ended with ${checked.code}`);
-  const verdict = JSON.parse(checked.out) as { ok: boolean };
-  save(standby ? "workers-standby" : "workers", { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15), asked_for: rounds, rounds: lost, verdict });
+  const { verdict, history } = await cloud.judge(people);
+  save(standby ? "workers-standby" : "workers", { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15), asked_for: rounds, rounds: lost, verdict, history }, verdict.ok ? undefined : "the clients were told something wrong");
   console.table(lost.map((l) => ({ ...l, took: undefined })));
   await kept.stop();
   code = verdict.ok && !early ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save("workers", { workers: 3, asked_for: rounds, rounds: lost }, error);
 } finally {
   await cloud.close();
 }

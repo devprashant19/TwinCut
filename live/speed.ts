@@ -51,6 +51,7 @@ try {
   save("speed", { machine: "one CPU each, all on one worker", worker: `${os.cpus().length} x ${os.cpus()[0]?.model}`, rows });
 } catch (error) {
   console.error(error);
+  save("speed", {}, error);
   code = 1;
 } finally {
   await cloud.close();

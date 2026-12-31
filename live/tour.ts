@@ -175,5 +175,5 @@ for (const play of [counting, transaction, mistake].filter((play) => !only || pl
     await cloud.close();
   }
 }
-if (!only) save("tour", { scenes });
+if (!only) save("tour", { scenes }, code ? "a scene did not end as it should" : undefined);
 process.exit(code);

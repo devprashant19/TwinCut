@@ -95,7 +95,7 @@ And back to a moment that no point holds:
 <!-- /rewind -->
 
 <!-- from -->
-Every figure on this page is from [run 52934326880](https://github.com/devprashant19/TwinCut/actions/runs/52934326880), [run 52934365828](https://github.com/devprashant19/TwinCut/actions/runs/52934365828), [run 52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [run 52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649), on servers that were installed for it. What the Redis clients wrote down was judged by [`proof/check.py`](proof/check.py), which shares no code with the rest. [`live/report.ts`](live/report.ts) writes the figures here from the files in [`evidence/live`](evidence/live).
+Every figure on this page is from [run 52934326880](https://github.com/devprashant19/TwinCut/actions/runs/52934326880), [run 52934365828](https://github.com/devprashant19/TwinCut/actions/runs/52934365828), [run 52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [run 52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649), on servers that were installed for it with Virtax 0.1.27. What the Redis clients wrote down was judged by [`proof/check.py`](proof/check.py), which shares no code with the rest. These runs are from before the histories were kept, so nobody can judge them again from here. [`live/report.ts`](live/report.ts) writes the figures here from the files in [`evidence/live`](evidence/live).
 <!-- /from -->
 
 ## Try it
@@ -271,7 +271,7 @@ In a run of 8 losses it came back from all. In a run planned for 100 losses it c
 | [`packages/keeper/`](packages/keeper) | The keeper, a library over the Virtax SDK |
 | [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `rewind`, `start-over`, `unkeep` |
 | [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main`. |
-| [`proof/`](proof) | The clients that write down what they are told, and the checker |
+| [`proof/`](proof) | The clients that write down what they are told, the form in which that is kept, and the checker. It needs Python alone, and [spoiled histories](proof/test_check.py) test it. |
 | [`evidence/`](evidence/live) | What those tests saved. The figures on this page come from here. |
 | [`apps/web/`](apps/web) | The site |
 | [`docs/`](docs/how-it-works.md) | How it works, in full |

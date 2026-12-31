@@ -40,9 +40,12 @@ jobs:
       - run: pnpm lint
       - run: pnpm --filter '@twincut/cli...' build
       - run: pnpm --filter '@twincut/cli...' typecheck
-      - run: pnpm test packages
+      - run: pnpm exec tsc -p live/tsconfig.json
+      - run: pnpm test packages live
       - name: The figures in the README are those of the saved runs
         run: pnpm tsx live/report.ts --check
+      - name: The saved verdicts are what the saved histories show, and spoiled histories are refused
+        run: pnpm proof
 
   site:
     name: Site

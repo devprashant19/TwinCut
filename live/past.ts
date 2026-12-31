@@ -9,18 +9,19 @@
  */
 import type { OciMachine } from "virtax";
 import { Past, type Looked } from "@twincut/keeper";
-import { Cloud, MIB, save, sleep, Watched } from "./cloud.js";
+import { Cloud, MIB, PROOF, save, sleep, Watched } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 5);
 const beside = Number(process.argv[3] ?? 3);
 const cloud = await Cloud.open("past");
 const ip = (m: OciMachine) => m.devices.find((d) => d.kind === "net")!.ip;
+const found: { place: number }[] = [];
 let code = 1;
 try {
   await cloud.machine("redis", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"]);
   const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["python3", "-m", "http.server", "8000"], { memory: 1024 * MIB });
   const other = await cloud.machine("other", "docker.io/library/redis:7.4-alpine", ["sleep", "infinity"]);
-  await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+  await cloud.put(people, PROOF);
   const kept = await Watched.keep(cloud, "redis", { ports: [6379] }, { every: 5000, keep: 3, history: 60_000 });
   const ask = async (...words: string[]) => (await cloud.sh(other, `redis-cli -h ${kept.address} ${words.join(" ")}`)).out.trim();
   const inside = async (machine: OciMachine, command: string) => (await cloud.sh(machine, command, 20)).out.trim();
@@ -30,7 +31,6 @@ try {
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(5000);
 
-  const found = [];
   let past!: Past;
   for (let i = 1; i <= rounds; i++) {
     const key = `limit:${i}`;
@@ -69,7 +69,8 @@ try {
       const took = Math.round(performance.now() - from);
       const it = culprit.text.includes(key) && culprit.text.endsWith("$1\\r\\n0\\r\\n");
       console.log(`${it ? "found" : "NOT THE ONE"}: ${culprit.text}, one of ${inputs}, with ${looks} machines in ${took} ms`);
-      found.push({ inputs, looks, took_ms: took, right: it, each_ms: looked.map((l) => l.took), scene: { ...seen.took, connections: seen.connections, fed_again: seen.fed_again, compared: seen.compared, replay_ms: seen.replay_ms }, place: culprit.place });
+      const round = { inputs, looks, took_ms: took, right: it, each_ms: looked.map((l) => l.took), scene: { ...seen.took, connections: seen.connections, fed_again: seen.fed_again, compared: seen.compared, replay_ms: seen.replay_ms }, place: culprit.place };
+      found.push(round);
       if (!it) throw new Error("another request was blamed");
     }
     // The last one is needed for longer.
@@ -79,9 +80,8 @@ try {
   const early = over;
   if (early) console.log("the clients were done before the last round");
   const said = await load;
-  const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
-  console.log(said.out, said.err, checked.out, checked.err);
-  const verdict = JSON.parse(checked.out) as { ok: boolean };
+  console.log(said.out, said.err);
+  const { verdict, history } = await cloud.judge(people);
   const [scenes, networks] = [await cloud.client.machine.list({ labels: { "twincut-scene": "redis" } }), await cloud.client.network.list({ labels: { "twincut-scene": "redis" } })];
 
   const last = found.at(-1)!;
@@ -90,11 +90,13 @@ try {
   await past.close();
   console.log("the machine itself went back:", back);
   const right = back && back[`limit:${rounds}`] === "100" && back.after === "0";
-  save("past", { software: "redis 7.4, nothing on disk", beside, answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, rounds: found, left_behind: scenes.length + networks.length, went_back: back, lost: kept.events.filter((e) => e.what === "lost").length - 1, verdict });
+  const fine = verdict.ok && right && scenes.length + networks.length === 0;
+  save("past", { software: "redis 7.4, nothing on disk", beside, answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, rounds: found, left_behind: scenes.length + networks.length, went_back: back, lost: kept.events.filter((e) => e.what === "lost").length - 1, verdict, history }, fine ? undefined : "not everything was as it should be");
   await kept.stop();
-  code = verdict.ok && right && !early && scenes.length + networks.length === 0 ? 0 : 1;
+  code = fine && !early ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save("past", { rounds: found }, error);
 } finally {
   await cloud.close();
 }

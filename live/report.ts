@@ -7,7 +7,8 @@
 import fs from "node:fs";
 
 const at = (path: string) => new URL(`../${path}`, import.meta.url);
-const read = <T>(name: string) => JSON.parse(fs.readFileSync(at(`evidence/live/${name}.json`), "utf8")) as T & { run: string; commit: string };
+interface Run { run: string; commit: string; about?: { virtax: string; kernel: string } }
+const read = <T>(name: string) => JSON.parse(fs.readFileSync(at(`evidence/live/${name}.json`), "utf8")) as T & Run;
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
 const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const range = (ms: number[]) => `${(Math.min(...ms) / 1000).toFixed(1)} to ${s(Math.max(...ms))}`;
@@ -72,8 +73,25 @@ const processor = (from: { worker: string }) => from.worker.replace(/^\d+ x /, "
 
 const tour = read<{ scenes: { lines: { at: number; who: string; text: string }[] }[] }>("tour");
 
-const runs = [...new Set([strict, full, plain, free, orders, postgres.strict, postgres.free, faults, workers, rewind, speed, tour, long, longFree, elsewhere, cores, coresElsewhere].map((r) => r.run))];
-const from = `Every figure on this page is from ${runs.map((r) => `[run ${r.split("/").at(-1)}](${r})`).join(", ")}, on servers that were installed for it. What the Redis clients wrote down was judged by [\`proof/check.py\`](proof/check.py), which shares no code with the rest. [\`live/report.ts\`](live/report.ts) writes the figures here from the files in [\`evidence/live\`](evidence/live).`;
+/** Some runs are from before the evidence said it itself. This is what live/install.sh installed at their commits. */
+const INSTALLED: Record<string, string> = {
+  "349969e667051458c20aa4a1c1dfc671ddbd4e63": "0.1.27",
+  "54fe63a9a87a9b122724521bfa2ff7e5fbf5ecd6": "0.1.27",
+  "66cb97cd3d43dccc5cfa183c93e2fb2099e73d1d": "0.1.27",
+};
+const virtax = (r: Run) => {
+  const version = r.about?.virtax ?? INSTALLED[r.commit];
+  if (!version) throw new Error(`${r.run} does not say with which Virtax it was`);
+  return version;
+};
+const all: Run[] = [strict, full, plain, free, orders, postgres.strict, postgres.free, faults, workers, rewind, speed, tour, long, longFree, elsewhere, cores, coresElsewhere];
+const runs = [...new Set(all.map((r) => r.run))];
+const histories = fs.readdirSync(at("evidence/live")).filter((f) => f.endsWith(".history.json.gz")).length;
+const again = histories
+  ? `\`python3 proof/check.py evidence/live/\` judges the ${histories} histories that are kept there once more, on any computer with Python.`
+  : "These runs are from before the histories were kept, so nobody can judge them again from here.";
+const versions = [...new Set(all.map(virtax))].sort().join(" and ");
+const from = `Every figure on this page is from ${runs.map((r) => `[run ${r.split("/").at(-1)}](${r})`).join(", ")}, on servers that were installed for it with Virtax ${versions}. What the Redis clients wrote down was judged by [\`proof/check.py\`](proof/check.py), which shares no code with the rest. ${again} [\`live/report.ts\`](live/report.ts) writes the figures here from the files in [\`evidence/live\`](evidence/live).`;
 const worst = [...long.rounds].sort((a, b) => b.back_ms - a.back_ms)[0]!;
 /** How many times as fast as it was written the log was gone through. */
 const pace = (rounds: Round[]) => (sum(rounds.map((r) => r.point_age_ms)) / sum(rounds.map((r) => r.replay_ms))).toFixed(1).replace(/\.0$/, "");
@@ -180,9 +198,9 @@ const said = ["```", ...keeper.slice(loss - 1, loss + 2).map((l) => `${new Date(
 // The first loss of the tour, with what the client was told right before and after it.
 const lines = tour.scenes[0]?.lines ?? [];
 const panic = lines.findIndex((l) => l.who === "operator");
-const again = lines.findIndex((l) => l.text.startsWith("BACK"));
+const returned = lines.findIndex((l) => l.text.startsWith("BACK"));
 const nextTo = (from: number, step: 1 | -1) => (step > 0 ? lines.slice(from) : lines.slice(0, from).reverse()).filter((l) => l.who === "client").slice(0, 2);
-const shown = [...nextTo(panic, -1).reverse(), ...lines.slice(panic, again + 1).filter((l) => l.who !== "client" || Number(l.text) > 0), ...nextTo(again, 1)];
+const shown = [...nextTo(panic, -1).reverse(), ...lines.slice(panic, returned + 1).filter((l) => l.who !== "client" || Number(l.text) > 0), ...nextTo(returned, 1)];
 const tried = ["```", ...shown.map((l) => `${l.who.padEnd(9)} ${l.text}`), "```"].join("\n");
 
 const rawReadme = fs.readFileSync(at("README.md"), "utf8");

@@ -5,7 +5,7 @@
  *   tsx live/orders.ts [ROUNDS]
  */
 import type { NetState, OciMachine } from "virtax";
-import { Cloud, DEATHS, MIB, save, sleep, Watched } from "./cloud.js";
+import { Cloud, DEATHS, History, MIB, save, sleep, Watched } from "./cloud.js";
 
 interface Order {
   readonly id: number;
@@ -23,6 +23,7 @@ async function chargesOf(payments: OciMachine): Promise<string> {
 
 const rounds = Number(process.argv[2] ?? 6);
 const cloud = await Cloud.open("orders");
+const deaths: object[] = [];
 let code = 1;
 try {
   const image = "docker.io/library/node:22-alpine";
@@ -46,7 +47,6 @@ try {
 
   const load = cloud.sh(people, `node /buyers.mjs ${kept.address}:8080 8 ${rounds * 9} >/told.json`);
   await sleep(2000);
-  const deaths = [];
   for (let i = 0; i < rounds; i++) {
     const how = DEATHS[i % DEATHS.length]!;
     await sleep(1000 + Math.random() * 4000);
@@ -54,7 +54,7 @@ try {
     console.log(`--- ${i + 1} of ${rounds}: ${how}`);
     await cloud.lose("shop", how);
     const { recovery, at: back } = await kept.next("recovered", at);
-    deaths.push({ how, back_ms: back - at, point_age_ms: recovery.age, ...recovery.gate });
+    deaths.push({ how, why: recovery.why, back_ms: back - at, point_age_ms: recovery.age, ...recovery.gate });
     await kept.next("point", at);
   }
   const { err } = await load;
@@ -81,13 +81,16 @@ try {
   };
   console.log(verdict, broken.slice(0, 3));
   console.table(deaths);
-  save("orders", { software: "node 22, orders in memory, payments elsewhere", rounds: deaths, verdict });
-  await kept.stop();
   const { charged_twice, confirmed_and_not_charged, confirmed_twice, wrong_receipt, confirmed_and_not_stored, broken_connections } = verdict;
   const wrong = charged_twice + confirmed_and_not_charged + confirmed_twice + wrong_receipt + confirmed_and_not_stored + broken_connections;
-  code = wrong === 0 && told.length > 0 && list.length === charges.length ? 0 : 1;
+  const right = wrong === 0 && told.length > 0 && list.length === charges.length;
+  const history = History.of("orders 1", { told, broken, list, longest_wait_ms, charges });
+  save("orders", { software: "node 22, orders in memory, payments elsewhere", rounds: deaths, verdict, history }, right ? undefined : "an order is not what its buyer was told");
+  await kept.stop();
+  code = right ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save("orders", { asked_for: rounds, rounds: deaths }, error);
 } finally {
   await cloud.close();
 }

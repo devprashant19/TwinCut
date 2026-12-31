@@ -264,6 +264,12 @@ def gate_dies(l):
     l.clients(seconds=3); time.sleep(.6); p = l.point(); time.sleep(1); l.die(); l.kill_gate(); l.load.wait()
     told = max(json.loads(x)["answer"] for x in open(l.history) if '"total"' in x and '"answer"' in x); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s
     n = talk("GET", "total"); hear(n); n = int(hear(talk("INCR", "total"))[1:]); assert told < n <= told + 9, (told, n); return f"told {told}, next {n}"
+def packed(l):
+    "what clients wrote down while they were cut off and came back is packed with nothing left out, and judged the same"
+    l.clients("--again", "--rate", "100", seconds=4); time.sleep(1); p = l.point(); time.sleep(.5); l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p); l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s
+    v = good(l.verdict(), l); assert v["unanswered"] > 0 and v["breaks"] == 8, v; small = l.dir + "/history.json.gz"
+    run = lambda *a: subprocess.run([sys.executable, ROOT + "/proof/" + a[0], *a[1:]], capture_output=True, text=True); r = run("history.py", "pack", l.history, small); assert r.returncode == 0, r.stderr
+    assert json.loads(run("check.py", small).stdout) == v; return f"{v['answers']} answers in {os.path.getsize(small) >> 10} KiB instead of {os.path.getsize(l.history) >> 10}"
 def tampered(l):
     "a log that was changed on disk is refused, with its checksum wrong or made right"
     s = talk("INCR", "a"); hear(s); p = l.point(); talk("SET", "k", "abc", s=s); hear(s); talk("GET", "k", s=s); hear(s); l.die(); l.kill_gate()
@@ -613,7 +619,7 @@ def masked(l):
     try: time.sleep(.3); closed = far(); assert not closed, closed; assert not put_on("box3", "10.77.1.3", "--open"); opened = far(); assert opened and opened[1] == "10.77.1.3", opened; return "closed, then open"
     finally: other.kill(); other.wait()
 
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],

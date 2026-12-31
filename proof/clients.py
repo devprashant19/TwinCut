@@ -21,6 +21,10 @@ async def answer(r):
         return int(rest)
     return (line[:-2]).decode()
 
+def clock():
+    # Microseconds, as the history keeps them.
+    return round(time.time(), 6)
+
 class Book:
     def __init__(self, path):
         self.f, self.count = open(path, "w", buffering=1 << 16), 0
@@ -46,14 +50,14 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
         r, w = await asyncio.open_connection(host, port, limit=1 << 26)
         async def ask(*q):
             nonlocal open_question
-            asked = time.time()
+            asked = clock()
             open_question = dict(client=i, n=n, ask=[str(x) for x in q], unknown=True, asked=asked)
             w.write(words(*(str(x).encode() for x in q)))
             await w.drain()
             a = await (asyncio.wait_for(answer(r), 2) if again else answer(r))
             open_question = None
             book.count += 1
-            book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=time.time())
+            book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=clock())
             return a
         if before: await ask("LRANGE", before, 0, -1)
         while time.monotonic() < until:
@@ -76,7 +80,7 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
         raise
     except Exception as e:
         if open_question: book.write(**open_question)
-        book.write(client=i, end="broken", rounds=n, why=repr(e), at=time.time())
+        book.write(client=i, end="broken", rounds=n, why=repr(e), at=clock())
         return n, False
 
 async def main():

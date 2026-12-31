@@ -2,10 +2,24 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { connect, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
+import { History, learn, note } from "./evidence.js";
+
+export { History, save } from "./evidence.js";
 
 /** What the live tests share: machines on one network, and ways to lose one. */
 export const MIB = 1 << 20;
 const LABEL = { "twincut-live": "yes" };
+/** The clients that write down what they are told, and what judges and packs that. */
+export const PROOF = { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py", "/history.py": "../proof/history.py" };
+
+/** What check.py says of a history. */
+export interface Verdict {
+  readonly ok: boolean;
+  readonly lost: number;
+  readonly doubled: number;
+  readonly broken: number;
+  readonly wrong: object;
+}
 
 export class Cloud {
   private constructor(
@@ -15,6 +29,7 @@ export class Cloud {
 
   static async open(name: string): Promise<Cloud> {
     const client = await connect();
+    learn({ virtax: (await client.cluster.version()).build });
     return new Cloud(client, (await client.network.create({ name, labels: LABEL })).id);
   }
 
@@ -47,6 +62,16 @@ export class Cloud {
   async sh(machine: OciMachine, command: string, timeout?: number): Promise<{ code: number; out: string; err: string }> {
     const r = await this.client.machine.exec(machine, ["sh", "-c", command], timeout ? { timeout } : {});
     return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
+  }
+
+  /** Judges what the clients wrote down, in their own machine, and brings all of it here. */
+  async judge(people: OciMachine): Promise<{ verdict: Verdict; history: History }> {
+    const checked = await this.sh(people, "python3 /check.py /history.jsonl");
+    console.log(checked.out, checked.err);
+    if (!checked.out) throw new Error(`the checker ended with ${checked.code}`);
+    const packed = await this.sh(people, "python3 /history.py pack /history.jsonl /history.json.gz");
+    if (packed.code !== 0) throw new Error(`the history was not packed: ${packed.err}`);
+    return { verdict: JSON.parse(checked.out) as Verdict, history: new History(await this.client.machine.fs.read(people, "/history.json.gz")) };
   }
 
   async current(name: string): Promise<OciMachine> {
@@ -127,11 +152,12 @@ export class Watched {
     private readonly show: (event: KeeperEvent) => void = (event) => console.log(JSON.stringify(event)),
   ) {}
 
-  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program">, options: KeeperOptions, show?: (event: KeeperEvent) => void): Promise<Watched> {
+  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program"> & { program?: Uint8Array }, options: KeeperOptions, show?: (event: KeeperEvent) => void): Promise<Watched> {
     const watched = new Watched(cloud, name, show);
     const program = fs.readFileSync(new URL("../gate/target/release/twincut-gate", import.meta.url));
     watched.keeper = await Keeper.protect(cloud.client, name, { program, ...gate }, { ...options, tell: watched.tell });
     watched.running = watched.keeper.run();
+    learn({ guest: (await cloud.sh(await cloud.current(name), "uname -r", 5).catch(() => undefined))?.out.trim() });
     return watched;
   }
 
@@ -165,6 +191,7 @@ export class Watched {
 
   private readonly tell = (event: KeeperEvent): void => {
     this.events.push(event);
+    note(this.name, event);
     this.show(event);
   };
 
@@ -194,10 +221,3 @@ export class Watched {
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-
-export function save(name: string, evidence: object): void {
-  const dir = new URL("../evidence/live/", import.meta.url);
-  fs.mkdirSync(dir, { recursive: true });
-  const run = process.env.GITHUB_RUN_ID ? { run: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, commit: process.env.GITHUB_SHA } : {};
-  fs.writeFileSync(new URL(`${name}.json`, dir), JSON.stringify({ ...run, ...evidence }, null, 2) + "\n");
-}
