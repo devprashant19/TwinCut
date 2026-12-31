@@ -1,0 +1,17 @@
+The past is shown as it was right before the request that was named, without it.
+net: looked_at
+
+--- a/src/past.rs
++++ b/src/past.rs
+@@ -136,7 +136,10 @@
+     };
+     let next = place.and_then(|(lsn, _)| past.input(lsn, SHOWN));
+     let point = match place {
+-        Some((lsn, begins)) => past.end_before(lsn, begins),
++        Some((lsn, _)) => {
++            let after = past.inputs(lsn, Lsn::MAX).next();
++            past.end_before(after.unwrap_or(lsn), None)
++        }
+         None => past.whole(),
+     };
+     let point = point.map_err(Error::other)?;

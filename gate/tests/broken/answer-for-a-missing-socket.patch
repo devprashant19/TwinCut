@@ -3,13 +3,13 @@ net: under_load many_deaths
 
 --- a/src/sys.rs
 +++ b/src/sys.rs
-@@ -418,6 +418,9 @@
+@@ -447,6 +447,9 @@
  /// Lets only marked packets out to the machine. Its kernel would otherwise hear a reset for every
  /// packet it sends while its connection has no socket here.
  pub fn guard(machine: Ipv4Addr) -> Result<()> {
 +    if !machine.is_unspecified() {
 +        return Ok(());
 +    }
-     const NLM_F_CREATE: u16 = 0x400;
-     // SAFETY: a fresh descriptor that nobody else owns.
-     let fd =
+     let route = Netlink::open(libc::NETLINK_ROUTE)?;
+     let rule = |dst_len: u8, table: u8, action: u8, attrs: Vec<u8>| {
+         // struct fib_rule_hdr: family, dst_len, src_len, tos, table, two reserved, action, flags.

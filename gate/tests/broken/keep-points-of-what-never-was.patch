@@ -2,12 +2,12 @@ Once a copy has said another thing, the points that may hold the first are given
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1316,7 +1316,7 @@
+@@ -1393,7 +1393,7 @@
+         if !from.second {
+             self.proving.push_back((from.end, self.end()));
          }
-         // What is left was in the copy from the start.
-         self.proving.push_back((end, self.end()));
--        for p in self.points.extract_if(.., |p| p.name != from && p.end.is_none_or(|end| end > gone)) {
-+        for p in self.points.extract_if(.., |p| false && p.name != from && p.end.is_none_or(|end| end > gone)) {
+-        for p in self.points.extract_if(.., |p| p.name != from.point && p.end.is_none_or(|end| end > gone)) {
++        for p in self.points.extract_if(.., |p| false && p.name != from.point && p.end.is_none_or(|end| end > gone)) {
              self.entries.push(Entry::Forget { name: p.name, first: self.first });
          }
      }

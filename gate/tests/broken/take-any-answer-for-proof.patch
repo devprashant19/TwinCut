@@ -1,0 +1,13 @@
+With queued turns, an answer that may belong to an earlier request does not prove that the last one was read.
+
+--- a/src/core/queue.rs
++++ b/src/core/queue.rs
+@@ -131,7 +131,7 @@
+         }
+         if !goes_on {
+             // Between two requests of others, it has heard all that belongs to the one before.
+-            let (more, proves) = (early && self.given.contains_key(&id), !(early && c.runs_on));
++            let (more, proves) = (early && self.given.contains_key(&id), !(early && c.runs_on) || true);
+             let (first, last, since, until) = (0, 0, now, 0);
+             let (asked, heard, alone, late, passed) = (false, false, false, false, false);
+             self.given.insert(id, Given { first, last, since, until, asked, more, heard, alone, proves, late, passed });

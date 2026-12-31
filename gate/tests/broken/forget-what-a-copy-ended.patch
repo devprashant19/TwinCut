@@ -2,12 +2,12 @@ What a copy ended once more in a replay counts for what its kernel remembers.
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1812,7 +1812,7 @@
-         self.from = Some((name.into(), self.end()));
-         self.counts = Counts::default();
+@@ -1849,7 +1849,7 @@
          // Its kernel remembers what it did when the point was taken, as if no time had gone by.
--        self.ended = std::iter::repeat_n(self.now, p.ended).collect();
-+        self.ended.clear();
-         self.cursor = p.low;
-         self.pace = paced.then(|| self.now - self.log.get((p.low - self.first) as usize).map_or(self.now, |r| r.at));
-         self.state = State::Replaying;
+         let p = self.points.iter().find(|p| p.name == name).expect("checked by places");
+         let (low, ended) = (p.low, p.ended);
+-        self.ended = std::iter::repeat_n(self.now, ended).collect();
++        self.ended = std::iter::repeat_n(self.now, ended).take(0).collect();
+         self.begin_replay(name.into(), low, paced, false);
+         self.leave_second("a copy from a point took the place of the machine");
+         Ok(())

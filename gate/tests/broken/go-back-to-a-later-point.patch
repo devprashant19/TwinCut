@@ -3,11 +3,11 @@ net: rewound
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1611,7 +1611,6 @@
-             return Err("every point is newer than that request".into());
+@@ -1712,7 +1712,6 @@
          }
+         self.leave_second("the machine goes back");
          self.let_go();
 -        self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
-         let Record { id, at, kind } = self.log[(lsn - self.first) as usize];
-         let Kind::In { from, .. } = kind else { unreachable!("it was found in an input") };
+         let begins = begins.unwrap_or(from);
          let stays = self.conns[&id].input.copy(from, begins);
+         for r in self.log.drain((lsn - self.first) as usize..).rev() {

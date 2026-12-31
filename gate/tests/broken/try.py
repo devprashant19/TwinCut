@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GATE = os.path.abspath(HERE + "/../..")
 TARGET = GATE + "/target/broken"
 # The model runs fewer worlds than usual. What a patch breaks shows in most of them, or it is a case for rules.rs.
-SEEDS = os.environ.get("SEEDS", "60")
+SEEDS = int(os.environ.get("SEEDS", 60))
 QUICK = ["--config", "profile.release.lto=false", "--config", "profile.release.codegen-units=16", "--config", "profile.release.opt-level=2"]
 JOBS = ["-j", os.environ.get("JOBS", str(min(6, os.cpu_count() or 1)))]
 
@@ -43,9 +43,9 @@ def by_cargo(copy):
     built = cargo(copy, "test", "--release", "--locked", "--no-run", *QUICK)
     if built.returncode: sys.exit(f"it does not build:\n{built.stderr[-3000:]}")
     failed = []
-    # The model comes last: with some broken gates it never ends. That is noticed as well.
-    for some, seconds in ((["--lib", "--bins", "--test", "rules"], 60), (["--test", "model"], 90)):
-        r = cargo(copy, "test", "--release", "--locked", "--no-fail-fast", *some, *QUICK, seconds=seconds, SEEDS=SEEDS)
+    # The models come last: with some broken gates they never end. That is noticed as well.
+    for some, seconds, seeds in ((["--lib", "--bins", "--test", "rules"], 60, 0), (["--test", "model"], 90, SEEDS), (["--test", "queued"], 90, 50 * SEEDS)):
+        r = cargo(copy, "test", "--release", "--locked", "--no-fail-fast", *some, *QUICK, seconds=seconds, SEEDS=str(seeds))
         here = re.findall(r"^test (\S+) \.\.\. FAILED", r.stdout, re.M)
         if r.returncode in (124, 137): here.append("(it goes on for ever)")
         if r.returncode and not here: sys.exit(f"cargo test ended with {r.returncode}:\n{r.stderr[-3000:]}")

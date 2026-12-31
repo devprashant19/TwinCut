@@ -2,10 +2,10 @@ The oldest point is given up first.
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -605,7 +605,7 @@
-         self.held = self.held_bytes();
-         let over = self.held > self.limit;
-         while self.held > self.limit {
+@@ -686,7 +686,7 @@
+                 self.held = self.held_bytes();
+                 continue;
+             }
 -            let Some(p) = self.points.first() else {
 +            let Some(p) = self.points.last() else {
                  self.trim();

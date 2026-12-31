@@ -2,12 +2,12 @@ What a kept point needs of the log is kept.
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1330,7 +1330,7 @@
+@@ -1407,7 +1407,7 @@
      fn trim(&mut self) {
          let unsaid = self.unsaid.iter().flat_map(|b| &b.records).map(|(lsn, _)| *lsn);
          let out = self.trial.iter().flat_map(|t| &t.out).map(|o| o.lsn).chain(unsaid).chain(self.owed().map(|(_, lsn)| lsn));
 -        let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor).min(self.cursor);
 +        let low = self.cursor;
-         let low = out.fold(low, Lsn::min);
+         let low = out.chain(self.second.iter().map(|s| s.cursor)).fold(low, Lsn::min);
          let need = self.drop_records(low);
          self.conns.retain(|id, c| {

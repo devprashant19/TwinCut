@@ -1,0 +1,13 @@
+With queued turns, a request that may be read in parts has the machine to itself.
+
+--- a/src/core/queue.rs
++++ b/src/core/queue.rs
+@@ -156,7 +156,7 @@
+                 g.first = lsn;
+             }
+             (g.more, g.asked, g.last) = (g.more || g.asked, true, lsn);
+-            g.alone |= length > AT_ONCE;
++            g.alone |= length > AT_ONCE * 1_000_000;
+             self.most = self.most.max(self.given.values().filter(|g| g.asked && !g.heard).count());
+         }
+     }

@@ -1,0 +1,14 @@
+A copy that is only looked at calls nobody.
+net: sealed
+
+--- a/src/mask.rs
++++ b/src/mask.rs
+@@ -125,7 +125,7 @@
+             vec![about(MARK), equals(false, &crate::sys::MARK.to_ne_bytes()), drop_it()],
+         ];
+         let others = [outside(), vec![about(PROTOCOL), equals(false, &TCP), drop_it()]];
+-        let calls = [outside(), vec![flags(SYN | ACK), equals(true, &[SYN]), drop_it()]];
++        let calls = [outside(), vec![flags(SYN | ACK), equals(true, &[ACK | SYN]), drop_it()]];
+         let as_the_machine = [outside(), vec![load(SOURCE), equals(true, &self.face.octets()), drop_it()]];
+         lay_down(&[(OUT, own_resets.concat()), (OUT, others.concat()), (OUT, calls.concat()), (OUT, as_the_machine.concat())])
+     }

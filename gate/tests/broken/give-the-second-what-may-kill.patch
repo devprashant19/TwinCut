@@ -1,0 +1,14 @@
+The second machine gets a request only once the first one has outlived it.
+net: beside_deadly
+
+--- a/src/core/second.rs
++++ b/src/core/second.rs
+@@ -269,7 +269,7 @@
+                     _ => {}
+                 },
+                 Kind::In { to, .. } if t.fed < to => {
+-                    if s.cursor >= deadly {
++                    if s.cursor >= deadly.max(Lsn::MAX) {
+                         s.progress = self.now;
+                         break;
+                     }
