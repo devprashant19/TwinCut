@@ -432,13 +432,15 @@ export class TwinCutStageGL {
           float spin=uTime*(1.6/(0.8+gr*.35));
           float cs=cos(spin),sn=sin(spin);
           vec3 gal=vec3(aSpiral.x*cs-aSpiral.z*sn,aSpiral.y,aSpiral.x*sn+aSpiral.z*cs);
+          float tilt=0.62;float ct=cos(tilt),st=sin(tilt);
+          gal=vec3(gal.x,gal.y*ct-gal.z*st,gal.y*st+gal.z*ct);
           vec3 pos=mix(base,gal,uScatter);
           pos.y+=sin(uTime*.8+pos.x*1.2)*.04*(1.-uScatter*.6);
           vec4 mv=modelViewMatrix*vec4(pos,1.);
-          gl_PointSize=aSize*uRatio*(14./max(1.,-mv.z));
+          gl_PointSize=aSize*uRatio*(12.5/max(1.,-mv.z));
           gl_Position=projectionMatrix*mv;
           vCol=aCol;
-          vA=.52+.38*(uScatter+uUMorph*.5);
+          vA=max(.18,.44+.16*uUMorph-.14*uScatter);
         }`,
       fragmentShader: /* glsl */ `
         varying vec3 vCol;varying float vA;
@@ -469,7 +471,7 @@ export class TwinCutStageGL {
           void main(){
             float n=snoise(vec3(vUv.x*8.,vUv.y*3.-uTime*1.4,uTime*.2))*.5+.5;
             float fade=smoothstep(0.,.2,vUv.y)*smoothstep(1.,.8,vUv.y);
-            gl_FragColor=vec4(uCol,n*fade*.22*uAlpha);
+            gl_FragColor=vec4(uCol,n*fade*.14*uAlpha);
           }`,
       });
       const m = new THREE.Mesh(geo, mat);

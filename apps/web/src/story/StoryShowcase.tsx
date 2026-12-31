@@ -17,7 +17,7 @@ import { getRecordedRun } from "../lib/evidence";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const REST_STOPS = [0, 0.07, 0.11, 0.15, 0.2, 0.28, 0.36, 0.45, 0.55, 0.65, 0.74, 0.84, 0.92, 1.0];
+const REST_STOPS = [0, 0.065, 0.1, 0.138, 0.21, 0.305, 0.39, 0.47, 0.57, 0.67, 0.76, 0.85, 0.925, 1.0];
 
 const FAQS = [
   {
@@ -169,16 +169,16 @@ export function StoryShowcase() {
         tl.to(gl.state, { sweep: 1, uSplines: 0.15, tunnel: 0.25, lensY: 0, morph: 0.9, uMorph: 0.85, duration: 7 }, 0)
           .to(gl.state, { scatter: 1, camZ: 7.4, beamIn: 0.15, beamOut: 0.15, embers: 0.4, duration: 6 }, 4);
       }
-      tl.to("[data-scene='s01-hero']", { autoAlpha: 0, y: -28, duration: 4 }, 3)
-        .fromTo("[data-scene='s02-words']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 3 }, 5)
-        .fromTo(".words-stage .w1", { opacity: 0, rotationX: 80 }, { opacity: 1, rotationX: 0, duration: 2 }, 6)
-        .to(".words-stage .w1", { opacity: 0, rotationX: -85, duration: 2 }, 9)
-        .fromTo(".words-stage .w2", { opacity: 0, rotationX: 85 }, { opacity: 1, rotationX: 0, duration: 2 }, 9.2)
-        .fromTo(".words-orbit .orb", { opacity: 0, scale: 0.82, y: 18 }, { opacity: 1, scale: 1, y: 0, stagger: 0.35, duration: 2 }, 9.4)
-        .to(".words-stage .w2", { opacity: 0, rotationX: -85, duration: 2 }, 13)
-        .fromTo(".words-stage .w3", { opacity: 0, rotationX: 85 }, { opacity: 1, rotationX: 0, duration: 2 }, 13.2)
-        .to(".words-orbit .orb", { opacity: 0, duration: 1.8 }, 15.5)
-        .to("[data-scene='s02-words']", { autoAlpha: 0, duration: 2.5 }, 16);
+      tl.to("[data-scene='s01-hero']", { autoAlpha: 0, y: -28, duration: 3.5 }, 3)
+        .fromTo("[data-scene='s02-words']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 2.2 }, 5)
+        .fromTo(".words-stage .w1", { opacity: 0, rotationX: 80 }, { opacity: 1, rotationX: 0, duration: 1.5 }, 5.5)
+        .to(".words-stage .w1", { opacity: 0, rotationX: -85, duration: 1.2 }, 7.8)
+        .fromTo(".words-stage .w2", { opacity: 0, rotationX: 85 }, { opacity: 1, rotationX: 0, duration: 1.2 }, 9.1)
+        .fromTo(".words-orbit .orb", { opacity: 0, scale: 0.82, y: 18 }, { opacity: 1, scale: 1, y: 0, stagger: 0.3, duration: 1.6 }, 9.2)
+        .to(".words-stage .w2", { opacity: 0, rotationX: -85, duration: 1.2 }, 11.4)
+        .fromTo(".words-stage .w3", { opacity: 0, rotationX: 85 }, { opacity: 1, rotationX: 0, duration: 1.2 }, 12.7)
+        .to(".words-orbit .orb", { opacity: 0, duration: 1.5 }, 15.2)
+        .to("[data-scene='s02-words']", { autoAlpha: 0, duration: 2.0 }, 15.8);
 
       // 17 -> 25: Four Ways Failover & Restores Break (cornerFlyIn + horizontal drift)
       tl.fromTo("[data-scene='s03-lies']", { autoAlpha: 0, y: 26 }, { autoAlpha: 1, y: 0, duration: 2.5 }, 17.5)
@@ -195,12 +195,14 @@ export function StoryShowcase() {
       if (gl) {
         tl.to(gl.state, { scatter: 0.25, uSplines: 0.85, beamIn: 1.0, beamOut: 0.9, spin: 1.2, duration: 4 }, 26);
       }
-      tl.fromTo("[data-scene='s04-steps']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 2.5 }, 26.5)
-        .fromTo(".steps-card-0", { opacity: 1, y: 0, scale: 1 }, { opacity: 0, y: -30, scale: 0.94, duration: 2 }, 29)
-        .fromTo(".steps-card-1", { opacity: 0, y: 36, rotationX: -12 }, { opacity: 1, y: 0, rotationX: 0, duration: 2 }, 29.2)
-        .to(".steps-card-1", { opacity: 0, y: -30, duration: 2 }, 31.8)
-        .fromTo(".steps-card-2", { opacity: 0, y: 36, rotationX: -12 }, { opacity: 1, y: 0, rotationX: 0, duration: 2 }, 32)
-        .to("[data-scene='s04-steps']", { autoAlpha: 0, duration: 2.2 }, 34.5);
+      tl.fromTo("[data-scene='s04-steps']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 2.0 }, 26.2)
+        .set(".steps-card-1", { opacity: 0 }, 26.2)
+        .set(".steps-card-2", { opacity: 0 }, 26.2)
+        .fromTo(".steps-card-0", { opacity: 1, y: 0, scale: 1 }, { opacity: 0, y: -26, scale: 0.95, duration: 1.1 }, 28.0)
+        .fromTo(".steps-card-1", { opacity: 0, y: 30, rotationX: -10 }, { opacity: 1, y: 0, rotationX: 0, duration: 1.1 }, 29.2)
+        .to(".steps-card-1", { opacity: 0, y: -26, scale: 0.95, duration: 1.1 }, 31.3)
+        .fromTo(".steps-card-2", { opacity: 0, y: 30, rotationX: -10 }, { opacity: 1, y: 0, rotationX: 0, duration: 1.1 }, 32.5)
+        .to("[data-scene='s04-steps']", { autoAlpha: 0, duration: 2.0 }, 34.5);
 
       // 35 -> 43: Architecture 4-Chapter Spine
       if (gl) {
@@ -210,44 +212,45 @@ export function StoryShowcase() {
         .fromTo(".arch-spine-fill", { scaleY: 0.15 }, { scaleY: 1, duration: 6 }, 37)
         .to("[data-scene='s05-arch']", { autoAlpha: 0, duration: 2 }, 43);
 
-      // 44 -> 80: Embedded Interactive Glass Windows (01 Failover, 02 Matrix, 03 Live, 04 Faults)
+      // 44 -> 81: Strictly non-overlapping Embedded Interactive Glass Windows
       if (gl) {
-        tl.to(gl.state, { tunnel: 0.12, uSplines: 0.25, beamIn: 0.12, beamOut: 0.12, embers: 0.2, scatter: 0.55, duration: 3 }, 44);
+        tl.to(gl.state, { tunnel: 0.12, uSplines: 0.25, beamIn: 0.12, beamOut: 0.12, embers: 0.2, scatter: 0.55, duration: 2.5 }, 43.8);
       }
       const pgSpecs: Array<[string, number, number]> = [
-        ["s06-failover", 44, 53],
-        ["s07-matrix", 54, 63],
-        ["s08-live", 64, 72],
-        ["s09-faults", 73, 81],
+        ["s06-failover", 44.0, 51.5],
+        ["s07-matrix", 53.2, 61.5],
+        ["s08-live", 63.2, 70.5],
+        ["s09-faults", 72.2, 79.5],
       ];
       pgSpecs.forEach(([name, enter, leave]) => {
         tl.fromTo(
           `[data-scene='${name}']`,
-          { autoAlpha: 0, y: 32, scale: 0.96 },
-          { autoAlpha: 1, y: 0, scale: 1, duration: 2.5 },
+          { autoAlpha: 0, y: 26, scale: 0.97 },
+          { autoAlpha: 1, y: 0, scale: 1, duration: 1.5 },
           enter,
-        ).to(`[data-scene='${name}']`, { autoAlpha: 0, y: -24, duration: 2.2 }, leave);
+        ).to(`[data-scene='${name}']`, { autoAlpha: 0, y: -22, duration: 1.3 }, leave);
       });
 
-      // 82 -> 90: Interactive Oscilloscope Demo + Horizon U-Dome Rise (quiet mid-screen for crystal contrast)
+      // 81.2 -> 89.3: Interactive Oscilloscope Demo + Horizon U-Dome Rise
       if (gl) {
-        tl.to(gl.state, { horizon: 0.95, tunnel: 0.14, scatter: 0.18, uSplines: 0.42, camZ: 6.6, embers: 0.35, beamIn: 0.18, beamOut: 0.18, duration: 2 }, 82);
+        tl.to(gl.state, { horizon: 0.95, tunnel: 0.14, scatter: 0.18, uSplines: 0.42, camZ: 6.6, embers: 0.35, beamIn: 0.18, beamOut: 0.18, duration: 2 }, 81.2);
       }
-      tl.fromTo("[data-scene='s10-demo']", { autoAlpha: 0, scale: 0.96 }, { autoAlpha: 1, scale: 1, duration: 1.5 }, 82)
-        .to("[data-scene='s10-demo']", { autoAlpha: 0, y: -24, duration: 1.8 }, 89.5);
+      tl.fromTo("[data-scene='s10-demo']", { autoAlpha: 0, scale: 0.97 }, { autoAlpha: 1, scale: 1, duration: 1.5 }, 81.2)
+        .to("[data-scene='s10-demo']", { autoAlpha: 0, y: -22, duration: 1.3 }, 88.0);
 
-      // 90 -> 96: Quickstart CLI & Hardware Verified Grid
+      // 89.7 -> 95.4: Quickstart CLI & Hardware Verified Grid
       if (gl) {
-        tl.to(gl.state, { warp: 0.55, horizon: 0.9, tunnel: 0.22, duration: 4 }, 90);
+        tl.to(gl.state, { warp: 0.14, horizon: 0.9, tunnel: 0.12, uSplines: 0.28, embers: 0.2, duration: 2 }, 89.7);
       }
-      tl.fromTo("[data-scene='s11-start']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 2.5 }, 90.5)
-        .to("[data-scene='s11-start']", { autoAlpha: 0, duration: 2 }, 95.5);
+      tl.fromTo("[data-scene='s11-start']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 1.4 }, 89.7)
+        .to("[data-scene='s11-start']", { autoAlpha: 0, duration: 1.2 }, 94.2);
 
-      // 96 -> 100: FAQ & Triple-Echo Kinetic Footer
+      // 95.8 -> 100: FAQ & Triple-Echo Kinetic Footer
       if (gl) {
-        tl.to(gl.state, { warp: 0.08, tunnel: 0.14, horizon: 0.95, embers: 0.22, scatter: 0.16, uSplines: 0.35, duration: 3 }, 96);
+        tl.to(gl.state, { warp: 0.06, tunnel: 0.12, horizon: 0.95, embers: 0.2, scatter: 0.16, uSplines: 0.3, duration: 2 }, 95.8);
       }
-      tl.fromTo("[data-scene='s12-faq']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 2.5 }, 96.5);
+      tl.set("[data-scene='s12-faq']", { autoAlpha: 0 }, 0)
+        .fromTo("[data-scene='s12-faq']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 1.5 }, 95.8);
 
       // Pad timeline to full 100 units
       tl.to({}, { duration: 0.01 }, 100);
@@ -277,19 +280,19 @@ export function StoryShowcase() {
                   ? 2
                   : pct < 35.5
                     ? 3
-                    : pct < 44
+                    : pct < 43.8
                       ? 4
-                      : pct < 53.5
+                      : pct < 53
                         ? 5
-                        : pct < 63.5
+                        : pct < 63
                           ? 6
-                          : pct < 72.5
+                          : pct < 72
                             ? 7
-                            : pct < 82
+                            : pct < 81
                               ? 8
-                              : pct < 90
+                              : pct < 89.5
                                 ? 9
-                                : pct < 96
+                                : pct < 95.6
                                   ? 10
                                   : 11;
           setActive(idx);
@@ -607,7 +610,7 @@ Rule 3 stopped divergence`}</pre>
                   <div className="tc-card">
                     <div className="s-label">02 · Mixed-Restore 5-Point Oracle</div>
                     <p className="s-body" style={{ marginTop: 6, fontSize: 14 }}>
-                      Isolated `egress: false` siblings (`booking-v1` + UCI `retail-v1` 530k rows) classify `PASS`, `DUP`, `MISSING`, and `BLOCK`.
+                      Isolated <code>egress: false</code> siblings (<code>booking-v1</code> + UCI <code>retail-v1</code> 530k rows) classify <code>PASS</code>, <code>DUP</code>, <code>MISSING</code>, and <code>BLOCK</code>.
                     </p>
                   </div>
                 </div>
@@ -621,7 +624,7 @@ Rule 3 stopped divergence`}</pre>
                     <div>Xeon Core Affinity:<br /><strong style={{ color: "var(--tc-neon)" }}>5,370 req/s (5× boost)</strong></div>
                   </div>
                   <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
-                    WireGuard private link (`10.99.0.1 ↔ 10.99.0.2:7400`) + PostgreSQL 16 lease fencing &amp; crash reconciliation.
+                    WireGuard private link (<code>10.99.0.1 ↔ 10.99.0.2:7400</code>) + PostgreSQL 16 lease fencing &amp; crash reconciliation.
                   </div>
                 </div>
               </div>
@@ -659,9 +662,9 @@ Rule 3 stopped divergence`}</pre>
                 <div className="s-label"><span className="pg-n">02</span> 6×4 POLICY MATRIX</div>
                 <h2 className="s-display" style={{ fontSize: "clamp(30px, 3.2vw, 52px)" }}>P0..A2 Skew Audit</h2>
                 <ul className="pg-points">
-                  <li>Compare `fresh`, `stable`, `guard`, and `witness` policies side-by-side</li>
-                  <li>Real UCI `retail-v1` dataset (`L-0001..L-0005` from 530,104 clean lines)</li>
-                  <li>Isolated `egress=false` siblings prevent external leakage</li>
+                  <li>Compare <code>fresh</code>, <code>stable</code>, <code>guard</code>, and <code>witness</code> policies side-by-side</li>
+                  <li>Real UCI <code>retail-v1</code> dataset (<code>L-0001..L-0005</code> from 530,104 clean lines)</li>
+                  <li>Isolated <code>egress=false</code> siblings prevent external leakage</li>
                 </ul>
                 <Link href="/experiment" className="s-btn s-btn-primary">Open Interactive 6×4 Console <ArrowRight size={14} /></Link>
               </div>
@@ -684,11 +687,11 @@ Rule 3 stopped divergence`}</pre>
                     <div className="tc-card" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                       <div>
                         <span className="tc-badge tc-badge-DUP">P2 · stable → DUP</span>
-                        <p className="s-body" style={{ fontSize: 13, marginTop: 6 }}>Pre-act sender + post-act receiver re-runs action without proof → 2 rows (`receipt=1, 2`).</p>
+                        <p className="s-body" style={{ fontSize: 13, marginTop: 6 }}>Pre-act sender + post-act receiver re-runs action without proof → 2 rows (<code>receipt=1, 2</code>).</p>
                       </div>
                       <div>
                         <span className="tc-badge tc-badge-PASS">P2 · guard → PASS</span>
-                        <p className="s-body" style={{ fontSize: 13, marginTop: 6 }}>Idempotent guard verifies ledger marker before committing → single receipt `1`.</p>
+                        <p className="s-body" style={{ fontSize: 13, marginTop: 6 }}>Idempotent guard verifies ledger marker before committing → single receipt <code>1</code>.</p>
                       </div>
                     </div>
                   </div>
@@ -703,9 +706,9 @@ Rule 3 stopped divergence`}</pre>
                 <div className="s-label"><span className="pg-n">03</span> GUIDED LIVE REPLAY</div>
                 <h2 className="s-display" style={{ fontSize: "clamp(30px, 3.2vw, 52px)" }}>Stream Real Recoveries</h2>
                 <ul className="pg-points">
-                  <li>Replay real captured output from `evidence/live/tour.json`</li>
+                  <li>Replay real captured output from <code>evidence/live/tour.json</code></li>
                   <li>Inspect Redis counting, Postgres TXNs, and ordinary failure contrast</li>
-                  <li>Connects to live Fastify SSE `/api/v1/runs/:id/stream` when running</li>
+                  <li>Connects to live Fastify SSE <code>/api/v1/runs/:id/stream</code> when running</li>
                 </ul>
                 <Link href="/live" className="s-btn s-btn-primary">Open Live Replay <ArrowRight size={14} /></Link>
               </div>
@@ -748,14 +751,14 @@ Rule 3 stopped divergence`}</pre>
           {/* SCENE 10: INTERACTIVE DUAL-CHANNEL OSCILLOSCOPE DEMO */}
           <section data-scene="s10-demo" className="scene" aria-label="Interactive Live Demo">
             <div className="demo-wrap">
-              <div style={{ display: "grid", gap: 16 }}>
+              <div className="s-copy-panel" style={{ display: "grid", gap: 16 }}>
                 <span className="s-label">LIVE PRODUCT SIMULATOR</span>
                 <h2 className="s-display" style={{ fontSize: "clamp(32px, 3.3vw, 54px)" }}>Watch It Splice</h2>
                 <p className="s-body">
                   Inject a fault right inside the console. Notice how the Cyan Client TCP channel never drops while
                   Gate buffers requests, catches up at 2.4x, and hands the live sockets to the restored sibling.
                 </p>
-                <Link href="/demo" className="s-btn">
+                <Link href="/demo" className="s-btn" style={{ justifySelf: "start" }}>
                   Open Fullscreen Simulator <ArrowRight size={14} />
                 </Link>
               </div>
@@ -766,7 +769,7 @@ Rule 3 stopped divergence`}</pre>
           {/* SCENE 11: QUICKSTART */}
           <section data-scene="s11-start" className="scene" aria-label="Quickstart CLI">
             <div className="start-grid">
-              <div style={{ display: "grid", gap: 18 }}>
+              <div className="s-copy-panel" style={{ display: "grid", gap: 18 }}>
                 <span className="s-label">TRY IT LOCALLY OR IN CLOUD</span>
                 <h2 className="s-display" style={{ fontSize: "clamp(32px, 3.4vw, 58px)" }}>Run It Yourself</h2>
                 <p className="s-body">
@@ -810,7 +813,7 @@ Rule 3 stopped divergence`}</pre>
           <section data-scene="s12-faq" className="scene" aria-label="FAQ and Footer">
             <div className="faq-wrap">
               <div className="faq-cols">
-                <div style={{ display: "grid", gap: 14 }}>
+                <div className="s-copy-panel" style={{ display: "grid", gap: 14 }}>
                   <span className="s-label">BEFORE YOU ASK</span>
                   <h2 className="s-display" style={{ fontSize: "clamp(30px, 3vw, 48px)" }}>Engineering Notes</h2>
                   <p className="s-body">

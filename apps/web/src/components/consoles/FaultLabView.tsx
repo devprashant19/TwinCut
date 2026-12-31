@@ -13,13 +13,13 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
       <div>
         <span className="s-label">FAULT INJECTION · REWIND · CLUSTER MIGRATION</span>
         <h2 className="s-display" style={{ fontSize: compact ? 22 : 32, marginTop: 4 }}>
-          Every Failure Mode Tested Live (`0` Lost, `0` Doubled)
+          Every Failure Mode Tested Live (0 Lost, 0 Doubled)
         </h2>
       </div>
 
       <div className="tc-grid-2">
         <div className="tc-card" style={{ display: "grid", gap: 8, alignContent: "start" }}>
-          <div className="s-label">7 Component &amp; Double-Failure Drills (`faults.json`)</div>
+          <div className="s-label">7 Component &amp; Double-Failure Drills · faults.json</div>
           {faults.results.map((r, i) => (
             <button
               key={r.fault}
@@ -50,14 +50,14 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
           </div>
 
           <div className="tc-card" style={{ display: "grid", gap: 8 }}>
-            <div className="s-label">Time-Travel Rewind (`rewind.json` &amp; `over.json`)</div>
+            <div className="s-label">Time-Travel Rewind · rewind.json &amp; over.json</div>
             <p className="s-body" style={{ fontSize: 13.5 }}>
               <code>FLUSHALL</code> wiped Redis down to <strong>{rewind.verdict.keys_after_flushall}</strong> key;{" "}
               <code>twincut rewind --before</code> restored <strong>{rewind.verdict.keys_after_rewind.toLocaleString()}</strong> keys
               from <code>{rewind.verdict.came_back_from}</code> in <strong>{rewind.verdict.took_ms} ms</strong>. On double loss,{" "}
               <code>twincut start-over</code> rebuilt both VMs in <strong>{over.verdict.took_ms} ms</strong> keeping the address.
             </p>
-            <div className="s-label" style={{ marginTop: 4 }}>3-Worker Cluster Eviction (`workers.json`)</div>
+            <div className="s-label" style={{ marginTop: 4 }}>3-Worker Cluster Eviction · workers.json</div>
             <p className="s-body" style={{ fontSize: 13.5 }}>
               Migrated <strong>{workers.asked_for}/{workers.asked_for}</strong> losses across workers (one ↔ three),{" "}
               <strong>{workers.verdict.acknowledged_writes.toLocaleString()}</strong> writes,{" "}

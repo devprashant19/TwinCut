@@ -13,11 +13,11 @@ export interface StoryNavTarget {
 
 export const STORY_NAV_TARGETS: StoryNavTarget[] = [
   { id: "overview", label: "Overview", at: 0.0 },
-  { id: "failover", label: "Failover", at: 0.42 },
-  { id: "experiment", label: "Experiment", at: 0.54 },
-  { id: "live", label: "Live Replay", at: 0.64 },
-  { id: "faults", label: "Fault Lab", at: 0.74 },
-  { id: "demo", label: "Live Demo", at: 0.84 },
+  { id: "failover", label: "Failover", at: 0.47 },
+  { id: "experiment", label: "Experiment", at: 0.57 },
+  { id: "live", label: "Live Replay", at: 0.67 },
+  { id: "faults", label: "Fault Lab", at: 0.76 },
+  { id: "demo", label: "Live Demo", at: 0.85 },
 ];
 
 export function StoryChrome({

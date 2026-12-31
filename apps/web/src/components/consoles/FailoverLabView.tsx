@@ -157,7 +157,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
 
       {tab === "speed" && (
         <div className="tc-card tc-table-wrap">
-          <div className="s-label" style={{ marginBottom: 8 }}>Throughput Cost (`speed.json` — {e.speed.worker})</div>
+          <div className="s-label" style={{ marginBottom: 8 }}>Throughput Cost · speed.json ({e.speed.worker})</div>
           <table className="tc-matrix">
             <thead>
               <tr>

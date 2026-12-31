@@ -196,6 +196,16 @@ select:focus-visible {
   gap: 16px;
 }
 
+.tc-shell h1,
+.tc-shell h2,
+.tc-card h2,
+.tc-card h3 {
+  text-shadow:
+    0 0 24px rgba(0, 245, 184, 0.34),
+    0 0 46px rgba(28, 232, 255, 0.2),
+    0 4px 20px rgba(2, 12, 16, 0.55);
+}
+
 .tc-shell > * {
   min-width: 0;
   overflow-wrap: anywhere;
