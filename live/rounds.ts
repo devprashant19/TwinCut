@@ -5,23 +5,28 @@
  * With free turns the gate may refuse a recovery. That leaves clients waiting, and is written down as
  * what it is; it must never leave them with a wrong answer.
  *
- *   tsx live/rounds.ts [ROUNDS] [strict|free] [REQUESTS PER SECOND AND CLIENT]
+ * With "full", clients ask as fast as they get answers, and points are as far apart as a keeper takes them
+ * when nobody says otherwise. A copy then has the most to catch up on.
+ *
+ *   tsx live/rounds.ts [ROUNDS] [strict|free] [ROUNDS OF REQUESTS PER SECOND AND CLIENT | full]
  */
 import { Cloud, DEATHS, MIB, save, sleep, Watched, type Death } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 8);
 const turns = process.argv[3] === "free" ? "free" : "strict";
-const rate = Number(process.argv[4] ?? 150);
-const long = rounds > 50;
+const full = process.argv[4] === "full";
+const rate = full ? 0 : Number(process.argv[4] ?? 150);
+const every = full ? 30_000 : 4000;
+const name = full ? "full" : rounds > 50 ? "long" : "rounds";
 const cloud = await Cloud.open("rounds");
 let code = 1;
 try {
   await cloud.machine("redis", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"]);
-  const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: (long ? 3072 : 1024) * MIB });
+  const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: ({ full: 4096, long: 3072, rounds: 1024 }[name]) * MIB });
   await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
-  const kept = await Watched.keep(cloud, "redis", { ports: [6379], turns }, { every: 4000, keep: 3 });
+  const kept = await Watched.keep(cloud, "redis", { ports: [6379], turns }, { every, keep: 3 });
 
-  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 10} --rate ${rate} --grace 60 --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * (full ? 60 : 10)} --rate ${rate} --grace ${full ? 180 : 60} --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(3000);
@@ -30,13 +35,14 @@ try {
   let refused: string | undefined;
   for (let i = 0; i < rounds; i++) {
     const how = DEATHS[i % DEATHS.length]!;
-    await sleep(1000 + Math.random() * 4000);
+    // Anywhere between two points, and with full load rather in the later half.
+    await sleep(full ? 12_000 + Math.random() * 16_000 : 1000 + Math.random() * 4000);
     const at = Date.now();
     const before = refusals();
     console.log(`--- ${i + 1} of ${rounds}: ${how}`);
     await cloud.lose("redis", how);
     const lost = await kept.next("lost", at);
-    const back = await kept.next("recovered", at).catch((error: unknown) => {
+    const back = await kept.next("recovered", at, full ? 180_000 : 60_000).catch((error: unknown) => {
       const end = kept.events.at(-1);
       if (turns === "strict" || end?.what !== "given-up") throw error;
       refused = end.why;
@@ -54,7 +60,7 @@ try {
   console.log(checked.out, checked.err);
   if (!checked.out) throw new Error(`the checker ended with ${checked.code}`);
   const verdict = JSON.parse(checked.out) as { ok: boolean; lost: number; doubled: number; wrong: object };
-  save(`${long ? "long" : "rounds"}-${turns}`, { turns, software: "redis 7.4, nothing on disk", asked_for: rounds, recovered: deaths.length, ...(refused ? { refused } : {}), rounds: deaths, verdict });
+  save(`${name}-${turns}`, { turns, every_ms: every, rate, answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, software: "redis 7.4, nothing on disk", asked_for: rounds, recovered: deaths.length, ...(refused ? { refused } : {}), rounds: deaths, verdict });
   console.table(deaths.map(({ took: _, ...d }) => d));
   await kept.stop();
   const right = refused ? !verdict.lost && !verdict.doubled && !Object.keys(verdict.wrong).length : verdict.ok;

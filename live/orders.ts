@@ -53,8 +53,8 @@ try {
     const at = Date.now();
     console.log(`--- ${i + 1} of ${rounds}: ${how}`);
     await cloud.lose("shop", how);
-    const { recovery } = await kept.next("recovered", at);
-    deaths.push({ how, point_age_ms: recovery.age, ...recovery.gate });
+    const { recovery, at: back } = await kept.next("recovered", at);
+    deaths.push({ how, back_ms: back - at, point_age_ms: recovery.age, ...recovery.gate });
     await kept.next("point", at);
   }
   const { err } = await load;

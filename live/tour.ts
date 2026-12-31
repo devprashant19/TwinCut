@@ -6,6 +6,7 @@
  */
 import type { NetState, OciMachine } from "virtax";
 import type { KeeperEvent } from "@twincut/keeper";
+import { inWords } from "../apps/cli/src/keep.js";
 import { Cloud, MIB, save, sleep, Watched, type Death } from "./cloud.js";
 
 const REDIS = "docker.io/library/redis:7.4-alpine";
@@ -27,16 +28,7 @@ const scene = (name: string): void => {
   scenes.push({ name, lines: [] });
   console.log(`\n=== ${name}`);
 };
-const keeper = (e: KeeperEvent): void => {
-  if (e.what === "lost") say("keeper", `LOST: ${e.why}`, e.at);
-  if (e.what === "cut") say("keeper", `TAKEN OUT: ${e.why}`, e.at);
-  if (e.what === "refused") say("keeper", `REFUSED ${e.point}: ${e.why}`, e.at);
-  if (e.what === "point") say("keeper", `point ${e.point}`, e.at);
-  if (e.what === "recovered") {
-    const { point, age, gate } = e.recovery;
-    say("keeper", `BACK from ${point}, ${(age / 1000).toFixed(1)} s old: ${gate.fed_again} bytes fed again, ${gate.compared} compared, away for ${gate.down_ms} ms`, e.at);
-  }
-};
+const keeper = (e: KeeperEvent): void => say("keeper", inWords(e), e.at);
 
 /** One connection that asks for the next number again and again, and never connects a second time. */
 const COUNTER = `

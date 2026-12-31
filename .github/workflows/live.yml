@@ -9,7 +9,7 @@ on:
         default: '["rounds 300 strict 15", "rounds 100 free 40"]'
   push:
     branches: [main]
-    paths: [gate/**, packages/keeper/**, live/**, proof/**, .github/workflows/live.yml]
+    paths: [gate/**, packages/keeper/**, live/**, "!live/report.ts", proof/**, .github/workflows/live.yml]
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 8 free", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "faults", "over", "rewind", "workers 6", "speed", "tour"]') }}
+        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 8 free", "rounds 6 strict full", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "faults", "over", "rewind", "workers 6", "speed", "tour"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
