@@ -1,0 +1,55 @@
+name: Separate servers
+
+# Two servers that nobody can reach from outside join one encrypted network. Then one of them loses its power.
+on:
+  push:
+    branches: [servers]
+    paths: [live/link.py, live/servers.sh, .github/workflows/servers.yml]
+
+permissions:
+  contents: read
+  actions: read # The servers find each other through the artifacts of this run.
+
+jobs:
+  server:
+    name: ${{ matrix.server }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    # A worker that loses its power takes its job with it, and GitHub calls that a failure. The job on ctl decides.
+    continue-on-error: ${{ matrix.server != 'ctl' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [ctl, one]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      WORKERS: one
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for the way out, and write a card for the others
+        run: ./live/servers.sh card ${{ matrix.server }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: card-${{ github.run_attempt }}-${{ matrix.server }}
+          path: ~/virtax-servers/${{ matrix.server }}.json
+          retention-days: 1
+      - name: Join the others
+        run: ./live/servers.sh meet
+      - if: matrix.server != 'ctl'
+        name: Be a worker until ctl is done, or takes the power away
+        run: ./live/servers.sh stay
+      - if: matrix.server == 'ctl'
+        name: Measure the link, then reset the other server and wait for it
+        run: |
+          ip -br addr; df -h / | tail -1
+          jq -c .doors ~/virtax-servers/cards/*.json
+          ./live/servers.sh who
+          one=172.30.0.21
+          for size in 1392 1422 4000; do ping -qc 5 -i 0.2 -s $size $one | grep transmitted; done
+          for i in 1 2; do ssh $one 'head -c 500M /dev/zero' | dd of=/dev/null bs=1M 2>&1 | tail -1; done
+          began=$(date +%s.%N); since() { echo "$(date +%s.%N) - $began" | bc; }
+          ./live/servers.sh kill one
+          while ping -qc 1 -W 1 $one >/dev/null; do :; done; echo "silent after $(since) s"
+          timeout 150 sh -c "until ping -qc 1 -W 1 $one >/dev/null; do :; done" && echo "answers again after $(since) s"
+          timeout 60 sh -c "until ssh $one true; do sleep 1; done"; ./live/servers.sh who
+          ./live/servers.sh off one; sleep 20; ping -qc 5 -W 1 $one | grep transmitted || true

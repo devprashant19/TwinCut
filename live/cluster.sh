@@ -8,15 +8,11 @@
 #   live/cluster.sh cut NAME      the server lives on, and nobody can reach it
 #   live/cluster.sh join NAME     it is back, after either
 set -euo pipefail
-version=${VIRTAX_VERSION:-0.1.29}
-base=https://storage.googleapis.com/virtax-releases
+. "$(dirname "$0")/shared.sh"
 work=${VIRTAX_WORK:-$HOME/virtax-cluster}
 # How long a worker is silent before the cluster calls it dead, in seconds. Virtax takes 30 unless told.
 dead_after=${DEAD_AFTER:-15}
-declare -A at=([ctl]=172.30.0.11 [one]=172.30.0.21 [two]=172.30.0.22 [three]=172.30.0.23)
 workers=(one two three)
-nqn=nqn.2026-12.twincut:pool
-pool=00000000-0000-4000-8000-0000000000aa
 
 # The host's end of the cable to a server.
 cable() { grep -lx "$(docker exec "$1" cat /sys/class/net/eth0/iflink)" /sys/class/net/*/ifindex | cut -d/ -f5; }
@@ -72,60 +68,12 @@ for s in ctl "${workers[@]}"; do
 done
 for s in ctl "${workers[@]}"; do timeout 60 sh -c "until ssh ${at[$s]} true 2>/dev/null; do sleep 0.5; done"; done
 
-# --- The pool: one file of this host, which its kernel serves to all workers ---
-for m in nvmet nvmet_tcp; do sudo modprobe $m; done
-sudo mkdir -p /srv/pool; sudo truncate -s 400G /srv/pool/disk
-sudo bash -se <<E
-cd /sys/kernel/config/nvmet
-mkdir subsystems/$nqn; echo 1 > subsystems/$nqn/attr_allow_any_host
-mkdir subsystems/$nqn/namespaces/1; cd subsystems/$nqn/namespaces/1
-echo -n /srv/pool/disk > device_path; echo 1 > buffered_io; echo $pool > device_nguid; echo 1 > enable
-cd /sys/kernel/config/nvmet; mkdir ports/1
-echo ipv4 > ports/1/addr_adrfam; echo tcp > ports/1/addr_trtype; echo 172.30.0.1 > ports/1/addr_traddr; echo 4420 > ports/1/addr_trsvcid
-ln -s /sys/kernel/config/nvmet/subsystems/$nqn ports/1/subsystems/$nqn
-E
-
 # --- Virtax ---
-installer=virtax-install-linux-x86_64
-curl -fsSL --retry 3 -O "$base/releases/$version/$installer" -O "$base/releases/$version/SHA256SUMS"
-grep " $installer\$" SHA256SUMS | sha256sum -c -
-chmod +x "$installer"
-cluster() { # with the first N workers
-  cat <<E
-[release]
-url = "$base"
-version = "$version"
-[cluster]
-name_servers = ["1.1.1.1", "8.8.8.8"]
-dead_after = $dead_after
-[cluster.worker]
-outside = "eth0"
-[cluster.worker.storage]
-local = "/var/lib/virtax/storage"
-[cluster.worker.storage.target]
-paths = ["172.30.0.1:4420"]
-subsystem = "$nqn"
-[cluster.worker.storage.pools.shared]
-nguid = "$pool"
-[[control]]
-name = "ctl"
-ssh = "${at[ctl]}"
-at = "${at[ctl]}"
-E
-  for s in "${workers[@]:0:$1}"; do cat <<E
-[[worker]]
-name = "$s"
-ssh = "${at[$s]}"
-at = "${at[$s]}"
-[worker.storage.target]
-host_nqn = "nqn.2014-08.twincut:$s"
-host_id = "$(uuidgen --sha1 --namespace @dns --name "$s")"
-E
-  done
-}
+serve_pool 172.30.0.1
+fetch_installer
 # The servers share one kernel, which holds one host module. The first worker builds and loads it, and the
 # others are given what it built, or they would want to put their own in its place.
-cluster 1 > first.toml
+cluster_file 172.30.0.1 "${workers[0]}" > first.toml
 "./$installer" up --state .virtax-state first.toml
 grep virtax- /proc/misc | while read -r minor name; do
   for s in "${workers[@]}"; do docker exec "$s" sh -c "[ -e /dev/$name ] || mknod -m 600 /dev/$name c 10 $minor"; done
@@ -134,16 +82,6 @@ for s in "${workers[@]:1}"; do
   sudo cp -a "/srv/${workers[0]}/modules/." "/srv/$s/modules/"; sudo cp -a "/srv/${workers[0]}/src/." "/srv/$s/src/"
   docker exec "${workers[0]}" tar -C / -cf - var/lib/dkms | docker exec -i "$s" tar -C / -xf -
 done
-cluster 3 > cluster.toml
+cluster_file 172.30.0.1 "${workers[@]}" > cluster.toml
 "./$installer" up --state .virtax-state cluster.toml
-curl -fsSL --retry 3 "$base/install-vx.sh" | VIRTAX_VERSION=$version sh
-
-key=$(cat .virtax-state/api-key)
-VIRTAX_API=${at[ctl]} VIRTAX_API_KEY=$key "$HOME/.local/bin/vx" node list
-if [ -n "${GITHUB_ENV:-}" ]; then
-  echo "::add-mask::$key"
-  printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\n' "${at[ctl]}" "$key" >> "$GITHUB_ENV"
-  echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-else
-  printf '\nexport VIRTAX_API=%s VIRTAX_API_KEY=$(cat %s)\n' "${at[ctl]}" "$PWD/.virtax-state/api-key"
-fi
+hand_over
