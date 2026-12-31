@@ -1021,3 +1021,113 @@ fn a_point_counts_once_the_machine_has_outlived_what_is_in_it() {
         drain(&mut c);
     }
 }
+
+/// A second machine goes on from this point. Each connection has read and written this much there.
+fn beside(c: &mut Core, name: &str, holds: &[(Id, u64, u64)]) {
+    let answers = holds.iter().map(|(id, read, written)| (*id, Answer::Holds { read: *read, written: *written })).collect();
+    c.follow(name, &answers).unwrap();
+    c.go_on_beside();
+}
+
+fn fed(c: &mut Core) -> Vec<u8> {
+    let sent = |a| if let Action::SendNear(_, bytes) = a { bytes } else { Vec::new() };
+    c.take_second_actions().into_iter().flat_map(sent).collect()
+}
+
+#[test]
+fn the_second_machine_gets_a_request_once_the_first_one_answered_or_outlived_it() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 0, 0)]);
+    ask(&mut c, a, b"one\n");
+    assert_eq!(fed(&mut c), b"");
+    c.near_bytes(a, b"1\n");
+    assert_eq!(fed(&mut c), b"one\n");
+    c.second_bytes(a, b"1\n");
+    ask(&mut c, a, b"wait\n");
+    c.tick(1_900);
+    assert_eq!(fed(&mut c), b"");
+    c.tick(2_100);
+    assert_eq!(fed(&mut c), b"wait\n");
+    assert_eq!(c.following().map(|f| f.compared), Some(2));
+}
+
+#[test]
+fn a_second_machine_that_differs_or_stands_still_costs_the_first_one_nothing() {
+    for quiet in [false, true] {
+        let mut c = core();
+        let a = client(&mut c);
+        point(&mut c, "p");
+        beside(&mut c, "p", &[(a, 0, 0)]);
+        ask(&mut c, a, b"one\n");
+        c.near_bytes(a, b"1\n");
+        if quiet {
+            (1..=13).for_each(|s| c.tick(s * 900));
+        } else {
+            c.second_bytes(a, b"2\n");
+        }
+        assert_eq!(c.following(), None);
+        assert!(
+            c.second_why().is_some_and(|why| why.contains(if quiet { "said nothing" } else { "now says \"2" })),
+            "{:?}",
+            c.second_why()
+        );
+        assert_eq!(c.state, State::Live);
+        c.lost();
+        assert!(c.take_over().is_err());
+        back(&mut c, "p", false, &[(a, 0, 0)]);
+        c.near_bytes(a, b"1\n");
+        assert_eq!(c.state, State::Live);
+    }
+}
+
+#[test]
+fn a_second_machine_that_takes_over_answers_what_the_first_one_left_open() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 0, 0)]);
+    ask(&mut c, a, b"one\n");
+    c.near_bytes(a, b"1\n");
+    c.second_bytes(a, b"1\n");
+    ask(&mut c, a, b"two\n");
+    drain(&mut c);
+    c.lost();
+    drain(&mut c);
+    c.take_over().unwrap();
+    c.go_on();
+    let sent = drain(&mut c);
+    assert!(sent.contains(&Action::SendNear(a, b"two\n".to_vec())), "{sent:?}");
+    assert_eq!(c.state, State::Live);
+    c.near_bytes(a, b"2\n");
+    assert!(drain(&mut c).contains(&Action::SendFar(a, b"2\n".to_vec())));
+    // The point is still one of this machine, as it did all that the first one did.
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"1\n2\n");
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_second_machine_that_falls_behind_goes_before_any_point_does() {
+    let mut c = core();
+    c.limit = 100_000;
+    let a = client(&mut c);
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 0, 0)]);
+    // It never answers the first of these, so it needs all that comes after it.
+    for size in [10, 60_000] {
+        ask(&mut c, a, &vec![7; size]);
+        c.near_bytes(a, b"ok");
+    }
+    point(&mut c, "q");
+    c.forget("p").unwrap();
+    c.relieve();
+    assert!(c.following().is_some());
+    ask(&mut c, a, &[7; 60_000]);
+    c.near_bytes(a, b"ok");
+    c.relieve();
+    assert_eq!(c.following(), None);
+    assert_eq!(c.points.iter().map(|p| &p.name).collect::<Vec<_>>(), ["q"]);
+}

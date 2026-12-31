@@ -151,6 +151,15 @@ struct Client {
     reset: bool,
 }
 
+/// A second machine, with its own wire and its own door.
+#[derive(Default)]
+struct Body {
+    machine: Option<Machine>,
+    wire: BTreeMap<Id, VecDeque<u8>>,
+    wire_end: BTreeMap<Id, bool>,
+    door: VecDeque<Id>,
+}
+
 /// Longer than any request takes that is answered at all.
 const PATIENCE: u64 = 1_000_000;
 
@@ -191,6 +200,14 @@ struct World {
     refused: u64,
     /// Whether the machine that runs now is from the newest point.
     newest: bool,
+    /// The machine that would take the place of the first. While `beside` is set, the two have changed places here,
+    /// and all that happens to the machine happens to that one.
+    second: Body,
+    beside: bool,
+    followed: u64,
+    takeovers: u64,
+    /// How often it was given up for what it said.
+    differed: u64,
 }
 
 impl World {
@@ -224,7 +241,36 @@ impl World {
             dice: 0,
             refused: 0,
             newest: true,
+            second: Body::default(),
+            beside: false,
+            followed: 0,
+            takeovers: 0,
+            differed: 0,
         }
+    }
+
+    fn change_places(&mut self) {
+        std::mem::swap(&mut self.machine, &mut self.second.machine);
+        std::mem::swap(&mut self.wire, &mut self.second.wire);
+        std::mem::swap(&mut self.wire_end, &mut self.second.wire_end);
+        std::mem::swap(&mut self.door, &mut self.second.door);
+        self.beside = !self.beside;
+    }
+
+    /// Does this to one of the two machines.
+    fn with_one(&mut self, what: impl FnOnce(&mut Self)) {
+        let second = self.second.machine.is_some() && self.rng.chance(50);
+        if second {
+            self.change_places();
+        }
+        what(self);
+        if second {
+            self.change_places();
+        }
+    }
+
+    fn near_closed(&mut self, id: Id) {
+        if self.beside { self.core.second_closed(id) } else { self.core.near_closed(id) }
     }
 
     /// The machine makes up a part of so many answers on each connection, and of all if that is none.
@@ -236,9 +282,16 @@ impl World {
 
     fn act(&mut self) {
         loop {
-            let actions = self.core.take_actions();
+            let mut actions = self.core.take_actions();
+            let second = actions.is_empty();
+            if second {
+                actions = self.core.take_second_actions();
+            }
             if actions.is_empty() {
-                return;
+                break;
+            }
+            if second {
+                self.change_places();
             }
             for a in actions {
                 match a {
@@ -251,11 +304,11 @@ impl World {
                     Action::CloseNear(id) => {
                         if self.wire.get(&id).is_none_or(|w| w.is_empty()) && !self.wire_end.contains_key(&id) {
                             self.machine.as_mut().unwrap().sockets.remove(&id);
-                            self.core.near_closed(id);
+                            self.near_closed(id);
                         } else {
                             self.settle(id);
                             self.machine.as_mut().unwrap().sockets.remove(&id);
-                            self.core.near_closed(id);
+                            self.near_closed(id);
                         }
                     }
                     Action::ResetNear(id) => {
@@ -338,7 +391,52 @@ impl World {
                     }
                 }
             }
+            if second {
+                self.change_places();
+            }
         }
+        if self.second.machine.is_some() && self.core.following().is_none() {
+            let why = self.core.second_why().unwrap();
+            if !["it died", "MiB behind", "took the place"].iter().any(|usual| why.contains(usual)) {
+                assert!(self.random > 0 || self.hasty, "{why}");
+                self.differed += 1;
+            }
+            self.second = Body::default();
+        }
+    }
+
+    /// A copy from any point begins to do everything again beside the machine.
+    fn follow(&mut self) {
+        let names: Vec<String> = self.core.points.iter().map(|p| p.name.clone()).filter(|name| self.copies.contains_key(name)).collect();
+        if names.is_empty() || self.core.state != State::Live || self.second.machine.is_some() {
+            return;
+        }
+        let name = &names[self.rng.below(names.len() as u64) as usize];
+        let copy = self.copies[name].clone();
+        let asked = self.core.may_hold(name).unwrap();
+        self.core.follow(name, &answers_of(&copy, asked)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        self.second.machine = Some(copy);
+        self.followed += 1;
+        self.act();
+    }
+
+    /// The second machine takes the place of the lost one. Says whether it could.
+    fn take_over(&mut self) -> bool {
+        if self.second.machine.is_none() {
+            return false;
+        }
+        if let Err(why) = self.core.take_over() {
+            assert!(why.contains("left out") || why.contains("nobody else"), "{why}");
+            self.second = Body::default();
+            return false;
+        }
+        let Body { machine, wire, wire_end, door } = std::mem::take(&mut self.second);
+        (self.machine, self.wire, self.wire_end, self.door) = (machine, wire, wire_end, door);
+        // It does not hold what only a point can.
+        self.newest = self.random == 0;
+        self.takeovers += 1;
+        self.core.go_on();
+        true
     }
 
     /// Everything on the wire of one connection arrives.
@@ -380,12 +478,17 @@ impl World {
         }
         self.core.tick(self.now);
         self.act();
-        if self.rng.chance(20)
-            && let Some(id) = self.door.pop_front()
-        {
-            self.machine.as_mut().expect("nobody waits at the door of a dead machine").sockets.insert(id, Socket::default());
-            self.core.near_connected(id);
-            self.act();
+        self.with_one(|w| {
+            if w.rng.chance(20)
+                && let Some(id) = w.door.pop_front()
+            {
+                w.machine.as_mut().expect("nobody waits at the door of a dead machine").sockets.insert(id, Socket::default());
+                if w.beside { w.core.second_connected(id) } else { w.core.near_connected(id) }
+            }
+        });
+        self.act();
+        if self.rng.below(300) == 0 {
+            self.follow();
         }
         if !self.calm && self.rng.below(150) == 0 {
             self.break_off();
@@ -418,76 +521,9 @@ impl World {
                     self.core.far_ready(id);
                 }
             }
-            15..30 => {
-                // Bytes reach the machine, all of a segment or part of it.
-                let ids = self.wire.iter().filter(|(_, w)| !w.is_empty()).map(|(id, _)| *id).chain(self.wire_end.keys().copied()).collect();
-                if let Some(id) = self.pick(ids) {
-                    let n = 1 + self.rng.below(30);
-                    if let Some(s) = self.machine.as_mut().and_then(|m| m.sockets.get_mut(&id)) {
-                        let w = self.wire.entry(id).or_default();
-                        let n = n.min(w.len() as u64);
-                        s.read += n;
-                        s.unread.extend(w.drain(..n as usize));
-                        if w.is_empty() && self.wire_end.remove(&id).is_some() {
-                            s.read += 1;
-                            s.heard_end = true;
-                        }
-                    }
-                }
-            }
-            30..55 => {
-                // The program works.
-                let n = 1 + self.rng.below(20);
-                for _ in 0..n {
-                    let busy = |s: &Socket| !s.unread.is_empty() || (s.heard_end && !s.ended) || s.broken;
-                    let ids = self.machine.iter().flat_map(|m| m.sockets.iter().filter(|(_, s)| busy(s)).map(|(id, _)| *id)).collect();
-                    if let (Some(id), Some(m)) = (self.pick(ids), self.machine.as_mut()) {
-                        m.dice = self.dice;
-                        m.step(id);
-                        self.dice = m.dice;
-                    }
-                    if self.machine.as_ref().is_some_and(|m| m.dead) {
-                        self.die();
-                    }
-                }
-                if self.machine.as_ref().is_some_and(|m| m.wants_service) && matches!(self.core.state, State::Live | State::Replaying) {
-                    let id = self.core.near_opened(9001);
-                    let m = self.machine.as_mut().unwrap();
-                    (m.wants_service, m.service) = (false, Some(id));
-                    m.sockets.insert(id, Socket::default());
-                    m.dice = self.dice;
-                    m.pass_on();
-                    self.dice = m.dice;
-                }
-            }
-            55..75 => {
-                // What it wrote reaches the gate.
-                let ids = self
-                    .machine
-                    .iter()
-                    .flat_map(|m| m.sockets.iter().filter(|(_, s)| !s.broken && (!s.unsent.is_empty() || s.ended)).map(|(id, _)| *id))
-                    .collect();
-                if let Some(id) = self.pick(ids) {
-                    let n = 1 + self.rng.below(30);
-                    let s = self.machine.as_mut().unwrap().sockets.get_mut(&id).unwrap();
-                    let mut n = n.min(s.unsent.len() as u64);
-                    // A number that was made up leaves in one piece. Another copy could guess its first digit.
-                    let made_up = |s: &Socket, n: u64| s.unsent.range(..n as usize).rev().find(|b| b"~\n".contains(b)) == Some(&b'~');
-                    while made_up(s, n) {
-                        n += 1;
-                    }
-                    let bytes: Vec<u8> = s.unsent.drain(..n as usize).collect();
-                    s.written += n;
-                    let ended = s.ended && s.unsent.is_empty();
-                    s.end_sent |= ended;
-                    if !bytes.is_empty() {
-                        self.core.near_bytes(id, &bytes);
-                    }
-                    if ended {
-                        self.core.near_ended(id);
-                    }
-                }
-            }
+            15..30 => self.with_one(Self::arrive),
+            30..55 => self.with_one(Self::work),
+            55..75 => self.with_one(Self::write),
             75..80 => {
                 // The service charges and answers.
                 while let Some(i) = self.service_in.iter().position(|b| *b == b'\n') {
@@ -542,7 +578,7 @@ impl World {
             90..92 if self.machine.is_some() && !self.copies.is_empty() => {
                 self.die();
             }
-            92..100 if self.machine.is_none() => self.recover(false),
+            92..100 if self.machine.is_none() && !(self.rng.chance(70) && self.take_over()) => self.recover(false),
             _ => {}
         }
         self.act();
@@ -560,8 +596,90 @@ impl World {
         }
         // What a copy takes back is not on the disk before it has caught up.
         let settled = self.random == 0 || self.core.state != State::Replaying;
-        if self.rng.below(800) == 0 && !self.core.is_trying() && settled {
+        if self.rng.below(2_400) == 0 && !self.core.is_trying() && settled {
             self.reread();
+        }
+    }
+
+    /// Bytes reach the machine, all of a segment or part of it.
+    fn arrive(&mut self) {
+        let ids = self.wire.iter().filter(|(_, w)| !w.is_empty()).map(|(id, _)| *id).chain(self.wire_end.keys().copied()).collect();
+        if let Some(id) = self.pick(ids) {
+            let n = 1 + self.rng.below(30);
+            if let Some(s) = self.machine.as_mut().and_then(|m| m.sockets.get_mut(&id)) {
+                let w = self.wire.entry(id).or_default();
+                let n = n.min(w.len() as u64);
+                s.read += n;
+                s.unread.extend(w.drain(..n as usize));
+                if w.is_empty() && self.wire_end.remove(&id).is_some() {
+                    s.read += 1;
+                    s.heard_end = true;
+                }
+            }
+        }
+    }
+
+    /// The program works.
+    fn work(&mut self) {
+        let n = 1 + self.rng.below(20);
+        for _ in 0..n {
+            let busy = |s: &Socket| !s.unread.is_empty() || (s.heard_end && !s.ended) || s.broken;
+            let ids = self.machine.iter().flat_map(|m| m.sockets.iter().filter(|(_, s)| busy(s)).map(|(id, _)| *id)).collect();
+            if let (Some(id), Some(m)) = (self.pick(ids), self.machine.as_mut()) {
+                m.dice = self.dice;
+                m.step(id);
+                self.dice = m.dice;
+            }
+            if self.machine.as_ref().is_some_and(|m| m.dead) {
+                if self.beside {
+                    self.machine = None;
+                    self.core.leave_second("it died");
+                } else {
+                    self.die();
+                }
+            }
+        }
+        if self.machine.as_ref().is_some_and(|m| m.wants_service)
+            && (self.beside || matches!(self.core.state, State::Live | State::Replaying))
+        {
+            let id = if self.beside { self.core.second_opened(9001) } else { Some(self.core.near_opened(9001)) };
+            // The first machine has not called the service yet.
+            let Some(id) = id else { return };
+            let m = self.machine.as_mut().unwrap();
+            (m.wants_service, m.service) = (false, Some(id));
+            m.sockets.insert(id, Socket::default());
+            m.dice = self.dice;
+            m.pass_on();
+            self.dice = m.dice;
+        }
+    }
+
+    /// What it wrote reaches the gate.
+    fn write(&mut self) {
+        let ids = self
+            .machine
+            .iter()
+            .flat_map(|m| m.sockets.iter().filter(|(_, s)| !s.broken && (!s.unsent.is_empty() || s.ended)).map(|(id, _)| *id))
+            .collect();
+        if let Some(id) = self.pick(ids) {
+            let n = 1 + self.rng.below(30);
+            let s = self.machine.as_mut().unwrap().sockets.get_mut(&id).unwrap();
+            let mut n = n.min(s.unsent.len() as u64);
+            // A number that was made up leaves in one piece. Another copy could guess its first digit.
+            let made_up = |s: &Socket, n: u64| s.unsent.range(..n as usize).rev().find(|b| b"~\n".contains(b)) == Some(&b'~');
+            while made_up(s, n) {
+                n += 1;
+            }
+            let bytes: Vec<u8> = s.unsent.drain(..n as usize).collect();
+            s.written += n;
+            let ended = s.ended && s.unsent.is_empty();
+            s.end_sent |= ended;
+            if !bytes.is_empty() {
+                if self.beside { self.core.second_bytes(id, &bytes) } else { self.core.near_bytes(id, &bytes) }
+            }
+            if ended {
+                if self.beside { self.core.second_ended(id) } else { self.core.near_ended(id) }
+            }
         }
     }
 
@@ -663,19 +781,7 @@ impl World {
         let name = names[i].clone();
         let mut copy = self.copies[&name].clone();
         copy.odd = odd;
-        let answers = self
-            .core
-            .to_ask(&name)
-            .unwrap()
-            .into_iter()
-            .map(|id| {
-                let answer = match copy.sockets.get(&id) {
-                    Some(s) if !s.broken => Answer::Holds { read: s.read, written: s.written + u64::from(s.end_sent) },
-                    _ => Answer::Unknown,
-                };
-                (id, answer)
-            })
-            .collect();
+        let answers = answers_of(&copy, self.core.to_ask(&name).unwrap());
         // Bytes the copy had written but the gate had not logged are sent again by its TCP.
         self.core.restored(&name, false, &answers).unwrap_or_else(|e| panic!("{name}: {e}"));
         for (id, s) in copy.sockets.iter_mut().filter(|(_, s)| !s.broken) {
@@ -713,7 +819,7 @@ impl World {
     fn finish(&mut self) {
         self.calm = true;
         for _ in 0..if self.random > 0 { 1_000_000 } else { 200_000 } {
-            if self.machine.is_none() {
+            if self.machine.is_none() && !self.take_over() {
                 self.recover(false);
             }
             self.step();
@@ -758,6 +864,15 @@ impl World {
     }
 }
 
+/// What the kernel of this copy says of these connections.
+fn answers_of(copy: &Machine, asked: Vec<Id>) -> BTreeMap<Id, Answer> {
+    let answer = |id: &Id| match copy.sockets.get(id) {
+        Some(s) if !s.broken => Answer::Holds { read: s.read, written: s.written + u64::from(s.end_sent) },
+        _ => Answer::Unknown,
+    };
+    asked.into_iter().map(|id| (id, answer(&id))).collect()
+}
+
 fn run(seed: u64, turns: Turns) -> World {
     run_in(World::new(seed, turns), seed)
 }
@@ -781,28 +896,29 @@ fn run_in(mut w: World, seed: u64) -> World {
 #[test]
 fn no_answer_is_lost_or_given_twice() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
-    let (mut deaths, mut cuts, mut broke, mut innocent, mut reread, mut given_up) = (0, 0, 0, 0, 0, 0);
+    let (mut deaths, mut cuts, mut broke, mut innocent, mut reread, mut given_up, mut takeovers) = (0, 0, 0, 0, 0, 0, 0);
     for seed in 1..=seeds {
         let r = std::panic::catch_unwind(|| {
             let mut w = run(seed, Turns::Strict { patience: PATIENCE });
             assert!(!matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
             w.finish();
-            (w.deaths, w.cuts, w.broke, w.innocent, w.reread, w.given_up)
+            (w.deaths, w.cuts, w.broke, w.innocent, w.reread, w.given_up, w.takeovers)
         });
-        let (d, c, b, i, r, g) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        let (d, c, b, i, r, g, t) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        takeovers += t;
         (deaths, cuts, broke, innocent, reread, given_up) = (deaths + d, cuts + c, broke + b, innocent + i, reread + r, given_up + g);
     }
     println!(
-        "{seeds} runs, {deaths} deaths, {cuts} requests taken out ({innocent} of them killed nobody), {broke} clients that broke off, {reread} logs read again, {given_up} times over the limit"
+        "{seeds} runs, {deaths} deaths, {cuts} requests taken out ({innocent} of them killed nobody), {broke} clients that broke off, {reread} logs read again, {given_up} times over the limit, {takeovers} times a second machine took over"
     );
-    assert!(deaths > seeds && cuts > 0 && broke > seeds && reread > seeds && given_up > 0);
+    assert!(takeovers > seeds && deaths > seeds && cuts > 0 && broke > seeds && reread > seeds && given_up > 0);
 }
 
 /// The same where no copy could say again what the machine said.
 #[test]
 fn what_nobody_can_say_again_is_held_until_a_point_has_it() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
-    let (mut deaths, mut refused, mut cuts, mut reread, mut heard) = (0, 0, 0, 0, 0);
+    let (mut deaths, mut refused, mut cuts, mut reread, mut heard, mut differed) = (0, 0, 0, 0, 0, 0);
     for seed in 1..=seeds {
         let r = std::panic::catch_unwind(|| {
             let mut w = World::new(seed, Turns::Strict { patience: PATIENCE });
@@ -811,15 +927,16 @@ fn what_nobody_can_say_again_is_held_until_a_point_has_it() {
             assert!(!w.newest || w.core.is_trying() || !matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
             w.finish();
             let heard = w.clients.values().flat_map(|c| &c.heard).filter(|line| line.contains('~')).count();
-            (w.deaths, w.refused, w.cuts, w.reread, heard)
+            (w.deaths, w.refused, w.cuts, w.reread, heard, w.differed)
         });
-        let (d, f, c, r, h) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        let (d, f, c, r, h, o) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        differed += o;
         (deaths, refused, cuts, reread, heard) = (deaths + d, refused + f, cuts + c, reread + r, heard + h);
     }
     println!(
-        "{seeds} runs, {deaths} deaths, {heard} answers that no copy could say again, {refused} copies from an older point refused, {cuts} requests taken out, {reread} logs read again"
+        "{seeds} runs, {deaths} deaths, {heard} answers that no copy could say again, {refused} copies from an older point refused, {cuts} requests taken out, {reread} logs read again, {differed} second machines given up for what they said"
     );
-    assert!(deaths > seeds && refused > 0 && cuts > 0 && reread > seeds && heard > 10 * seeds as usize);
+    assert!(differed > 0 && deaths > seeds && refused > 0 && cuts > 0 && reread > seeds && heard > 10 * seeds as usize);
 }
 
 fn refused_or_right(turns: Turns) {

@@ -1,6 +1,7 @@
 //! The control socket: one command per connection, one line of JSON back.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -19,8 +20,25 @@ pub enum Command {
     Restored {
         point: String,
         paced: bool,
+        /// Where the copy is, if not where the machine was at first.
+        at: Option<Ipv4Addr>,
         keeper: Option<String>,
     },
+    /// A copy will be at this address. Until the gate has asked it, its system hears nothing from the gate's own.
+    Expect {
+        at: Ipv4Addr,
+        keeper: Option<String>,
+    },
+    /// A copy from this point runs at another address, and does everything again beside the machine.
+    Follow {
+        point: String,
+        at: Ipv4Addr,
+        keeper: Option<String>,
+    },
+    /// The machine is lost, and the second one takes its place.
+    TakeOver(Option<String>),
+    /// The second machine is given up.
+    Leave(Option<String>),
     Quit,
 }
 
@@ -38,16 +56,32 @@ pub fn parse(line: &str) -> Result<Command, String> {
         ["rewind", hex] => Command::Rewind(bytes(hex).ok_or(format!("{hex} is not hexadecimal"))?),
         ["restored", p, ref rest @ ..] => {
             let (paced, rest) = rest.split_first().filter(|(w, _)| **w == "paced").map_or((false, rest), |(_, rest)| (true, rest));
-            let keeper = match rest {
-                [] => None,
-                ["by", keeper] => Some((*keeper).into()),
-                _ => return Err(format!("not a command: {}", line.trim())),
-            };
-            Command::Restored { point: p.into(), paced, keeper }
+            let (at, keeper) = rest_of(rest).ok_or(format!("not a command: {}", line.trim()))?;
+            Command::Restored { point: p.into(), paced, at, keeper }
         }
+        ["expect", ref rest @ ..] if let Some((Some(at), keeper)) = rest_of(&[&["at"], rest].concat()) => Command::Expect { at, keeper },
+        ["follow", p, ref rest @ ..] => match rest_of(rest) {
+            Some((Some(at), keeper)) => Command::Follow { point: p.into(), at, keeper },
+            _ => return Err(format!("not a command: {}", line.trim())),
+        },
+        ["take-over", ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => Command::TakeOver(keeper),
+        ["leave", ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => Command::Leave(keeper),
         ["quit"] => Command::Quit,
         _ => return Err(format!("not a command: {}", line.trim())),
     })
+}
+
+/// Where, and by whom: `[at ADDRESS] [by KEEPER]`.
+fn rest_of(words: &[&str]) -> Option<(Option<Ipv4Addr>, Option<String>)> {
+    let (at, words) = match words {
+        ["at", at, rest @ ..] => (Some(at.parse().ok()?), rest),
+        rest => (None, rest),
+    };
+    match words {
+        [] => Some((at, None)),
+        ["by", keeper] => Some((at, Some((*keeper).into()))),
+        _ => None,
+    }
 }
 
 fn bytes(hex: &str) -> Option<Vec<u8>> {

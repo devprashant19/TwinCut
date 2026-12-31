@@ -14,7 +14,7 @@ sh("mount --make-rprivate /; mount -t tmpfs t /run; ip link set lo up")
 class Lab:
     def __init__(self, *flags):
         self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []
-        self.machine = None; self.house(); self.wire(); self.machine = self.start(); self.gate = self.start_gate()
+        self.machine = self.second = None; self.box = 2; self.house(); self.wire(); self.machine = self.start(); self.gate = self.start_gate()
         self.server = socket.create_server(("10.77.0.1", 9001)); threading.Thread(target=self.serve, daemon=True).start()
     def house(self):
         sh("ip netns add gate; ip link add c0 type veth peer name g0; ip link set g0 netns gate; ip addr add 10.77.0.1/24 dev c0; ip link set c0 up")
@@ -42,8 +42,9 @@ class Lab:
                 if line.startswith(b"part"): s.sendall(b"half of an ans"); time.sleep(.2); return broken(s)
                 self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
         except OSError: pass  # The machine at the other end was killed.
-    def start(self, *a):
-        p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a"))
+    def names(self, n): return ("box", "g1", "m0") if n == 2 else (f"box{n}", f"g{n}", f"m{n}")
+    def start(self, *a, n=None):
+        p = subprocess.Popen(["ip", "netns", "exec", self.names(n or self.box)[0], "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a"))
         # A machine from a point has its connections from the first moment. This one has to make them first.
         while p.poll() is None and not os.path.exists(self.dir + "/up"): time.sleep(.005)
         os.remove(self.dir + "/up"); return p
@@ -63,15 +64,29 @@ class Lab:
         wait(); self.ctl("mark-end", p); return p
     def die(self):
         # Its network goes first, so that its kernel cannot say goodbye.
-        sh("ip -n gate link del g1"); self.machine.kill(); self.machine.wait(); sh("ip netns del box")
+        box, card, _ = self.names(self.box); sh(f"ip -n gate link del {card}"); self.machine.kill(); self.machine.wait(); sh(f"ip netns del {box}")
+    def place(self, n):
+        # Another address, for a copy that keeps the machine's own one behind it.
+        box, card, inner = self.names(n); assert "error" not in self.ctl("expect", f"10.77.1.{n}")
+        sh(f"ip netns add {box}; ip -n gate link add {card} type veth peer name {inner}; ip -n gate link set {inner} netns {box}; ip -n gate addr add 10.77.1.1/32 dev {card}; ip -n gate link set {card} up; ip -n gate route add 10.77.1.{n}/32 dev {card}")
+        sh(f"ip netns exec gate sh -c 'echo 0 >/proc/sys/net/ipv4/conf/{card}/rp_filter'; ip -n {box} addr add 10.77.1.{n}/24 dev {inner}; ip -n {box} link set {inner} up; ip -n {box} link set lo up"); mask(box, inner, f"10.77.1.{n}")
+    def beside(self, p, n=3, *a):
+        self.place(n); self.other = n; self.second = self.start("--from", p, *a, n=n); r = self.ctl("follow", p, "at", f"10.77.1.{n}"); assert "error" not in r, r
+    def in_step(self, seconds=15):
+        end = time.time() + seconds
+        while (s := self.ctl("status"))["second"] is None or s["second"]["state"] != "following" or s["second"]["late"] > 300: assert time.time() < end and s["second_why"] is None, s; time.sleep(.01)
+        return s["second"]
+    def change(self):
+        # What a keeper does: the second machine is the machine now, and the first one is removed.
+        r = self.ctl("take-over"); assert "error" not in r, r; self.die(); self.machine, self.second, self.box = self.second, None, self.other; return self.settle()
     def back(self, p, *a, tell=True):
         # Nothing may take the address before the gate has let go of the old machine: a kernel without
         # the connections would answer its last retransmissions with resets.
         if tell: self.ctl("lost")
         self.wire()
         self.machine = self.start("--from", p, *a)
-    def recover(self, p, *a, paced=False):
-        self.back(p, *a); self.ctl("restored", p, *(["paced"] if paced else [])); return self.settle()
+    def recover(self, p, *a, paced=False, tell=True):
+        self.back(p, *a, tell=tell); self.ctl("restored", p, *(["paced"] if paced else [])); return self.settle()
     def settle(self, seconds=20):
         end = time.time() + seconds
         while time.time() < end:
@@ -85,13 +100,24 @@ class Lab:
     def verdict(self):
         self.load.wait(); r = subprocess.run([sys.executable, ROOT + "/proof/check.py", self.history], capture_output=True, text=True); self.why = r.stderr; return json.loads(r.stdout)
     def close(self):
-        for p in (self.gate, self.machine):
+        for p in filter(None, (self.gate, self.machine, self.second)):
             p.kill(); p.wait()
-        self.server.shutdown(2); self.server.close(); sh("ip netns del gate; ip netns del box; ip link del c0", ok=True); time.sleep(.05)
+        self.server.shutdown(2); self.server.close(); sh("for n in gate box box3 box4; do ip netns del $n; done; ip link del c0", ok=True); time.sleep(.05)
         for f in ("gate.err", "machine.err"):
             t = open(f"{self.dir}/{f}").read()
             if t: print(f"   {f}: {t[-1500:]}")
         shutil.rmtree(self.dir)
+
+def put_on(box, own, *more): return subprocess.run(["ip", "netns", "exec", box, GATE, "mask", "--as", "10.77.1.2", "--own", own, "--gate", "10.77.1.1", *more], capture_output=True, text=True).stderr
+def mask(box, card, own):
+    # Newer kernels let nobody but the computer's own root change addresses in packet rules. There the same is put together by hand.
+    global by_hand
+    if why := put_on(box, own):
+        assert "not permitted" in why, why; by_hand = True
+        change = lambda way, at, was, now: f"tc -n {box} filter add dev {card} {way} protocol ip flower {at}_ip {was} action pedit ex munge ip {at} set {now} pipe action csum ip4h and tcp; "
+        sh(f"set -e; ip netns exec {box} sh -c 'echo 1 >/proc/sys/net/ipv4/conf/{card}/arp_ignore; echo 2 >/proc/sys/net/ipv4/conf/{card}/arp_announce'; tc -n {box} qdisc add dev {card} clsact; "
+           + change("ingress", "dst", own, "10.77.1.2") + change("egress", "src", "10.77.1.2", own) + f"ip -n {box} addr add 10.77.1.2/32 dev lo; ip -n {box} route add 10.77.1.1/32 dev {card} src 10.77.1.2")
+by_hand = False
 
 def talk(*q, s=None, at=("10.77.0.2", 6379)):
     s = s or socket.create_connection(at, timeout=15); s.sendall(b"*%d\r\n" % len(q) + b"".join(b"$%d\r\n%s\r\n" % (len(str(x)), str(x).encode()) for x in q)); return s
@@ -472,9 +498,74 @@ def tokens(l):
     while b.count(b"\r\n") < 1 + 2 * int(b[1:b.index(b"\r")]): b += hear(s)
     known = [x.decode() for x in b.split(b"\r\n")[2::2]]; assert len(told) > 50 and sorted(known) == sorted(told), (len(known), len(told), set(told) - set(known)); return f"{len(told)} tokens, {n} points"
 
+def beside(l):
+    "a second machine does everything again beside the first, and is the machine when that one dies under load"
+    l.clients(); time.sleep(1); p = l.point(); time.sleep(.5); l.beside(p); at = l.in_step(); time.sleep(1.5); t = time.time(); r = l.ctl("take-over"); assert "error" not in r, r; l.die(); l.machine, l.second, l.box = l.second, None, 3
+    s = l.settle(); assert s["state"] == "live" and s["machine"] == "10.77.1.3" and s["recovery"]["down_ms"] < 500, s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def beside_crash(l):
+    "the first machine's process is killed: its kernel's goodbyes reach nobody, and the second one goes on"
+    l.clients(); time.sleep(1); l.beside(l.point()); l.in_step(); time.sleep(.5); l.machine.kill(); end = time.time() + 3
+    while l.ctl("status")["state"] != "suspect": assert time.time() < end; time.sleep(.005)
+    s = l.change(); assert s["state"] == "live", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def beside_pays(l):
+    "with a second machine calls to a service are made once too, and the one that took over gets a second one of its own"
+    orders, bad, n, stop = [], [], [0], time.time() + 8
+    def shop(i):
+        s = None
+        while time.time() < stop:
+            n[0] += 1; o = f"o{i}-{n[0]}"; s = talk("PAY", o, s=s); a = hear(s); orders.append(o)
+            if a != b"+paid %s\r\n" % o.encode(): bad.append((o, a))
+    ts = [threading.Thread(target=shop, args=(i,)) for i in range(4)]; [t.start() for t in ts]
+    for n_ in (3, 4): time.sleep(.6); l.beside(l.point(), n_); l.in_step(); time.sleep(.8); s = l.change(); assert s["state"] == "live" and s["machine"] == f"10.77.1.{n_}", s
+    [t.join() for t in ts]; assert not bad, bad[:3]; assert len(l.charges) == len(set(l.charges)), "charged twice"; assert sorted(l.charges) == sorted(orders), (len(l.charges), len(orders)); return f"{len(orders)} orders, {len(l.charges)} charges, two machines lost"
+def beside_deadly(l):
+    "a request that kills the machine kills the second one only once that has its place, and is then known: only its own connection breaks"
+    l.clients(seconds=6); time.sleep(.6); s = talk("INCR", "own"); hear(s); p = l.point(); l.beside(p); l.in_step(); talk("BOOM", s=s)
+    def gone():
+        end = time.time() + 5
+        while l.ctl("status")["state"] != "suspect": assert time.time() < end, l.ctl("status"); time.sleep(.005)
+    gone(); r = l.ctl("take-over"); assert "error" not in r and r["cut"] is None, r; l.die(); l.machine, l.second, l.box = l.second, None, 3; l.machine.wait(); l.die()
+    r = l.ctl("lost"); assert "BOOM" in r["cut"], r; l.box = 2; s2 = l.recover(p, tell=False); assert s2["state"] == "live", s2
+    try: assert False, s.recv(10)
+    except ConnectionResetError: pass
+    v = good(l.verdict(), l); assert hear(talk("INCR", "own")) == b":2\r\n"; return f"{v['acknowledged_writes']} writes; {r['cut']}"
+def beside_odd(l):
+    "a second machine that answers otherwise is given up while the first one lives, and nobody hears it"
+    l.clients("--rate", "50", seconds=5); time.sleep(.3); p = l.point(); l.beside(p, 3, "--odd"); end = time.time() + 10
+    while (s := l.ctl("status"))["second_why"] is None: assert time.time() < end, s; time.sleep(.02)
+    why = s["second_why"]; assert s["state"] == "live" and s["second"] is None, s; r = l.ctl("take-over"); assert "error" in r, r; l.die(); s = l.recover(p); assert s["state"] == "live", s; good(l.verdict(), l); return why
+def beside_gone(l):
+    "the second machine goes away without a word: that is noticed, and costs nobody anything"
+    l.clients(seconds=4); time.sleep(.3); p = l.point(); l.beside(p); l.in_step(); sh("ip -n gate link set g3 down"); t = time.time()
+    while (s := l.ctl("status"))["second_why"] is None: assert time.time() < t + 3, s; time.sleep(.01)
+    t = time.time() - t; assert s["state"] == "live", s; good(l.verdict(), l); return f"after {t:.1f} s: {s['second_why']}"
+def beside_point(l):
+    "a point of the machine that took over brings it back at its own address, and one of the first machine at the first"
+    l.clients(seconds=7); time.sleep(.5); p = l.point(); l.beside(p); l.in_step(); time.sleep(.5); s = l.change(); assert s["state"] == "live", s; q = l.point(); time.sleep(.8); l.die()
+    l.ctl("lost"); l.place(3); l.machine = l.start("--from", q); r = l.ctl("restored", q, "at", "10.77.1.3"); assert "error" not in r, r; s = l.settle(); assert s["state"] == "live" and s["machine"] == "10.77.1.3", s
+    time.sleep(.3); l.die(); l.box = 2; s = l.recover(p); assert s["state"] == "live" and s["machine"] == "10.77.1.2", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes"
+def beside_streams(l):
+    "a large answer goes on in the middle, connections come and go, and one that waits still does"
+    w, b = talk("NEVER"), talk("INCR", "a"); hear(b); l.beside(l.point()); l.in_step(); talk("BIG", 30_000_000, s=b); time.sleep(.3)
+    for _ in range(20): s = talk("INCR", "c"); hear(s); talk("QUIT", s=s); hear(s); s.close()
+    r = l.change(); assert r["state"] == "live", r; got = 0
+    while got < 30_000_000 + 13: got += len(b.recv(1 << 20))
+    talk("INCR", "a", s=b); assert hear(b) == b":2\r\n" and hear(talk("INCR", "c")) == b":21\r\n"; w.settimeout(.2)
+    try: assert False, w.recv(10)
+    except TimeoutError: return f"{got} bytes, {r['recovery']}"
+def masked(l):
+    "a copy speaks to the gate as the machine and is known by its own address; others it reaches only once it is the machine"
+    l.place(3)
+    if by_hand: return "NOT TESTED: this kernel lets no namespace change addresses in packet rules"
+    sh("ip -n gate addr add 10.77.9.9/32 dev lo; ip -n box3 route add 10.77.9.9/32 via 10.77.1.1"); far = lambda: subprocess.run(["ip", "netns", "exec", "box3", sys.executable, "-c", "import socket; s=socket.create_connection(('10.77.9.9',700),.5); print(s.getsockname()[0], s.recv(99).decode())"], capture_output=True, text=True).stdout.split()
+    other = subprocess.Popen(["ip", "netns", "exec", "gate", sys.executable, "-c", "import socket\nl=socket.create_server(('0.0.0.0',700))\nwhile True: s,a=l.accept(); s.sendall(a[0].encode()); s.close()"])
+    try: time.sleep(.3); closed = far(); assert not closed, closed; assert not put_on("box3", "10.77.1.3", "--open"); opened = far(); assert opened and opened[1] == "10.77.1.3", opened; return "closed, then open"
+    finally: other.kill(); other.wait()
+
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
+             beside=[], beside_crash=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], masked=[],
              held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
@@ -491,4 +582,5 @@ for name in sys.argv[1:] or TESTS:
         except Exception: pass
     finally:
         if l: l.close()
+if by_hand: print("The packet rules of the second machine were put together by hand here.")
 print(f"{failed} failed"); sys.exit(failed > 0)

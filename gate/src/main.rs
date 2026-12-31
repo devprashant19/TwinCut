@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use twincut_gate::core::{Cover, Turns};
 use twincut_gate::io::{Config, Gate};
+use twincut_gate::mask::Mask;
 use twincut_gate::sys::Addr;
 
 const USAGE: &str = "\
@@ -26,9 +27,15 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --silence S             how long a client or service may be gone without a word (60)
   twincut-gate ctl [--control SOCKET] COMMAND
       status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
-      restored POINT [paced] [by KEEPER]
+      restored POINT [paced] [at ADDRESS] [by KEEPER]
+      expect ADDRESS [by KEEPER] (before a copy is put there)
+      follow POINT at ADDRESS [by KEEPER] (a copy that does everything again beside the machine)
+      take-over [by KEEPER] (the machine is lost, and that copy takes its place) | leave [by KEEPER]
       rewind HEX (to right before the last request that holds these bytes)
       hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
+  twincut-gate mask --as ADDRESS --own ADDRESS --gate ADDRESS [--open]
+      inside that copy: it goes on as the machine at the first address, while the network knows it by its own;
+      it reaches nobody but the gate, or anybody with --open, once it is the machine
 ";
 
 fn main() -> ExitCode {
@@ -36,6 +43,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("run") => run(&args[1..]),
         Some("ctl") => ctl(&args[1..]),
+        Some("mask") => mask(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -120,6 +128,28 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err("--resume needs --log".into());
     }
     Gate::new(config).and_then(|mut gate| gate.run()).map_err(|e| format!("twincut-gate: {e}"))
+}
+
+fn mask(args: &[String]) -> Result<(), String> {
+    let mut m = Mask { face: [0; 4].into(), own: [0; 4].into(), gate: [0; 4].into(), open: false };
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let to = match flag.as_str() {
+            "--open" => {
+                m.open = true;
+                continue;
+            }
+            "--as" => &mut m.face,
+            "--own" => &mut m.own,
+            "--gate" => &mut m.gate,
+            other => return Err(format!("{other}?\n\n{USAGE}")),
+        };
+        *to = args.next().and_then(|a| a.parse().ok()).ok_or(format!("{flag} needs an address"))?;
+    }
+    if [m.face, m.own, m.gate].iter().any(|a| a.is_unspecified()) {
+        return Err(USAGE.into());
+    }
+    m.put_on().map_err(|e| format!("twincut-gate: {e}"))
 }
 
 fn ctl(args: &[String]) -> Result<(), String> {

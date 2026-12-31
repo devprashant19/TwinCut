@@ -22,6 +22,9 @@ use crate::journal::Entry;
 use crate::tape::Tape;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
+mod second;
+pub use second::Following;
+
 pub type Id = u64;
 /// A place in the log. It never changes, also when the front of the log is dropped.
 pub type Lsn = u64;
@@ -88,8 +91,9 @@ pub enum Action {
     ResetFar(Id),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Near {
+    #[default]
     None,
     Connecting,
     Up,
@@ -159,6 +163,14 @@ pub struct Cover {
     pub port: u16,
     /// Only so many from the beginning of each connection, or all of them.
     pub answers: Option<u32>,
+}
+
+/// What the machine that catches up now is from, and where the log ended when it began.
+struct From {
+    point: String,
+    end: Lsn,
+    /// It is the second machine, which went on from that point beside the first.
+    second: bool,
 }
 
 /// How a connection was before what nobody heard was taken from it.
@@ -494,7 +506,10 @@ pub struct Core {
     /// What was taken from the log for the copy that catches up now. It is put back if that one fails.
     unsaid: Vec<Before>,
     /// The point which that copy is from, and where the log ended when it began.
-    from: Option<(String, Lsn)>,
+    from: Option<From>,
+    /// The machine that would take the place of this one, and why the last such was given up.
+    second: Option<second::Second>,
+    second_why: Option<String>,
     actions: Vec<Action>,
     entries: Vec<Entry>,
 }
@@ -546,6 +561,8 @@ impl Core {
             owing: BTreeSet::new(),
             unsaid: Vec::new(),
             from: None,
+            second: None,
+            second_why: None,
             actions: Vec::new(),
             entries: Vec::new(),
         }
@@ -620,6 +637,13 @@ impl Core {
         self.held = self.held_bytes();
         let over = self.held > self.limit;
         while self.held > self.limit {
+            // The second machine is the first to go, if it is what the log is kept for.
+            let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor);
+            if self.second.as_ref().is_some_and(|s| s.cursor < low) {
+                self.leave_second(format!("it is more than {} MiB behind", self.limit >> 20));
+                self.held = self.held_bytes();
+                continue;
+            }
             let Some(p) = self.points.first() else {
                 self.trim();
                 self.held = self.held_bytes();
@@ -947,27 +971,9 @@ impl Core {
             return;
         };
         let old = c.output.end().saturating_sub(c.written).min(bytes.len() as u64) as usize;
-        let mut from = 0;
-        while let Some(at) = (from < old).then(|| c.output.first_difference(c.written + from as u64, &bytes[from..old])).flatten() {
-            let excused = self.excuses.iter().any(|e| {
-                let long = e.after.len() as u64;
-                let first = (at + 1).saturating_sub(e.length).max(c.output.base() + long);
-                (first..=at).any(|start| c.output.copy(start - long, start) == e.after)
-            });
-            if excused {
-                self.counts.excused += 1;
-                from = (at - c.written) as usize + 1;
-                continue;
-            }
-            let i = (at - c.written) as usize;
-            let was = c.output.copy(at, (at + 24).min(c.output.end()));
-            let is = &bytes[i..(i + 24).min(bytes.len())];
-            let why = format!(
-                "connection {id}, output byte {at}: the machine said \"{}\" before and now says \"{}\"",
-                was.escape_ascii(),
-                is.escape_ascii()
-            );
-            return self.refuse(why);
+        match compare(&self.excuses, c, c.written, bytes, old) {
+            Ok(excused) => self.counts.excused += excused,
+            Err(why) => return self.refuse(format!("connection {id}, {why}")),
         }
         if old < bytes.len() && c.out_end.is_some() {
             let more = bytes[old..].len().min(24);
@@ -1319,7 +1325,7 @@ impl Core {
     /// The copy has caught up. What was taken from the log for it is gone for good. Another point that may hold that is
     /// one of a machine that never was.
     fn settle(&mut self) {
-        let Some((from, end)) = self.from.take() else { return };
+        let Some(from) = self.from.take() else { return };
         let mut gone = Lsn::MAX;
         for b in std::mem::take(&mut self.unsaid) {
             gone = b.records.iter().map(|(lsn, _)| *lsn).fold(gone, Lsn::min);
@@ -1332,8 +1338,10 @@ impl Core {
             self.entries.push(Entry::Unsay { id: b.id, lsn, to });
         }
         // What is left was in the copy from the start.
-        self.proving.push_back((end, self.end()));
-        for p in self.points.extract_if(.., |p| p.name != from && p.end.is_none_or(|end| end > gone)) {
+        if !from.second {
+            self.proving.push_back((from.end, self.end()));
+        }
+        for p in self.points.extract_if(.., |p| p.name != from.point && p.end.is_none_or(|end| end > gone)) {
             self.entries.push(Entry::Forget { name: p.name, first: self.first });
         }
     }
@@ -1348,7 +1356,7 @@ impl Core {
         let unsaid = self.unsaid.iter().flat_map(|b| &b.records).map(|(lsn, _)| *lsn);
         let out = self.trial.iter().flat_map(|t| &t.out).map(|o| o.lsn).chain(unsaid).chain(self.owed().map(|(_, lsn)| lsn));
         let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor).min(self.cursor);
-        let low = out.fold(low, Lsn::min);
+        let low = out.chain(self.second.iter().map(|s| s.cursor)).fold(low, Lsn::min);
         let need = self.drop_records(low);
         self.conns.retain(|id, c| {
             let (input, output) = need.get(id).copied().unwrap_or_default();
@@ -1623,6 +1631,7 @@ impl Core {
             return Err("a copy is being tried without a request, so ask again in a moment".into());
         }
         self.put_back(false);
+        self.leave_second("the machine goes back");
         let (lsn, begins) = Some(text).filter(|t| !t.is_empty()).and_then(|t| self.find(t)).ok_or("no request in the log holds that")?;
         if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
             return Err("every point is newer than that request".into());
@@ -1685,7 +1694,7 @@ impl Core {
             c.early_reset = false;
             c.asks = None;
             // One that waits for a point may be in that point.
-            let may_be = !c.owed.is_empty() && self.from.as_ref().is_none_or(|(_, end)| c.opened < *end);
+            let may_be = !c.owed.is_empty() && self.from.as_ref().is_none_or(|from| c.opened < from.end);
             if c.side == Side::Service && !c.far_wanted && !may_be {
                 void.insert(*id);
             }
@@ -1743,6 +1752,11 @@ impl Core {
         if !matches!(self.state, State::Lost | State::Refused(_)) {
             return Err("the machine was not reported lost".into());
         }
+        self.may_hold(name)
+    }
+
+    /// The same, also while the machine lives.
+    pub fn may_hold(&self, name: &str) -> Result<Vec<Id>, String> {
         let p = self.points.iter().find(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
         let end = p.end.ok_or(format!("{name} never became ready"))?;
         Ok(self.conns.iter().filter(|(_, c)| c.opened < end && !c.over_before(p.begin)).map(|(id, _)| *id).collect())
@@ -1750,9 +1764,40 @@ impl Core {
 
     /// The restored copy has answered. Sets the cursor back, or says why this point cannot be used.
     pub fn restored(&mut self, name: &str, paced: bool, answers: &BTreeMap<Id, Answer>) -> Result<(), String> {
-        let asked: HashSet<Id> = self.to_ask(name)?.into_iter().collect();
-        let p = self.points.iter().find(|p| p.name == name).expect("checked by to_ask").clone();
-        let end = p.end.expect("checked by to_ask");
+        self.to_ask(name)?;
+        let mut next = self.places(name, answers)?;
+        self.take_back(&mut next);
+        for (id, p) in next {
+            let c = self.conn(id);
+            (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (p.near, p.fed, p.written, p.in_end, p.ended);
+        }
+        // Its kernel remembers what it did when the point was taken, as if no time had gone by.
+        let p = self.points.iter().find(|p| p.name == name).expect("checked by places");
+        let (low, ended) = (p.low, p.ended);
+        self.ended = std::iter::repeat_n(self.now, ended).collect();
+        self.begin_replay(name.into(), low, paced, false);
+        self.leave_second("a copy from a point took the place of the machine");
+        Ok(())
+    }
+
+    /// A machine that is no longer up to date goes on from this place in the log.
+    fn begin_replay(&mut self, point: String, at: Lsn, paced: bool, second: bool) {
+        self.from = Some(From { point, end: self.end(), second });
+        self.counts = Counts::default();
+        self.cursor = at;
+        self.pace = paced.then(|| self.now - self.at_cursor().map_or(self.now, |r| r.at));
+        self.state = State::Replaying;
+        self.progress = self.now;
+        if let Some(t) = &mut self.trial {
+            (t.ran, t.whole) = (true, None);
+        }
+    }
+
+    /// Where each connection stands in a copy that gave these answers, or why it cannot be used.
+    fn places(&self, name: &str, answers: &BTreeMap<Id, Answer>) -> Result<BTreeMap<Id, Place>, String> {
+        let asked: HashSet<Id> = self.may_hold(name)?.into_iter().collect();
+        let p = self.points.iter().find(|p| p.name == name).expect("checked by may_hold");
+        let end = p.end.expect("checked by may_hold");
         let crowded = p.ended > MOST_REMEMBERED;
         if p.low < self.first {
             return Err(format!("the log begins after {name}"));
@@ -1821,23 +1866,7 @@ impl Core {
             };
             next.insert(*id, place);
         }
-        self.take_back(&mut next);
-        for (id, p) in next {
-            let c = self.conn(id);
-            (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (p.near, p.fed, p.written, p.in_end, p.ended);
-        }
-        self.from = Some((name.into(), self.end()));
-        self.counts = Counts::default();
-        // Its kernel remembers what it did when the point was taken, as if no time had gone by.
-        self.ended = std::iter::repeat_n(self.now, p.ended).collect();
-        self.cursor = p.low;
-        self.pace = paced.then(|| self.now - self.log.get((p.low - self.first) as usize).map_or(self.now, |r| r.at));
-        self.state = State::Replaying;
-        self.progress = self.now;
-        if let Some(t) = &mut self.trial {
-            (t.ran, t.whole) = (true, None);
-        }
-        Ok(())
+        Ok(next)
     }
 
     /// Goes on after the socket layer has built the sockets for [`Core::restored`].
@@ -1870,6 +1899,10 @@ impl Core {
     pub fn tick(&mut self, now: u64) {
         if self.state == State::Live && self.asking.last_key_value().is_some_and(|(_, at)| self.now < at + WORKS_MS) {
             self.worked += now.saturating_sub(self.now);
+        }
+        // While the gate itself stood still, nobody could get on.
+        if let Some(s) = self.second.as_mut().filter(|_| now > self.now + 1_000) {
+            s.progress += now - self.now;
         }
         self.now = now;
         if let (State::Live, Some(t), Turns::Strict { patience }) = (&self.state, &mut self.turn, self.turns)
@@ -2115,6 +2148,7 @@ impl Core {
             self.outlive();
             self.flush_far();
             self.admit();
+            self.second_advance();
         }
     }
 
@@ -2150,6 +2184,28 @@ impl Core {
             }
         }
     }
+}
+
+/// Compares the first `n` of `bytes` with what this connection said from `at` on. Says how much of it was excused.
+fn compare(excuses: &[Excuse], c: &Conn, at: u64, bytes: &[u8], n: usize) -> Result<u64, String> {
+    let (mut from, mut count) = (0, 0);
+    while let Some(differs) = (from < n).then(|| c.output.first_difference(at + from as u64, &bytes[from..n])).flatten() {
+        let excused = excuses.iter().any(|e| {
+            let long = e.after.len() as u64;
+            let first = (differs + 1).saturating_sub(e.length).max(c.output.base() + long);
+            (first..=differs).any(|start| c.output.copy(start - long, start) == e.after)
+        });
+        let i = (differs - at) as usize;
+        if !excused {
+            let was = c.output.copy(differs, (differs + 24).min(c.output.end()));
+            let is = &bytes[i..(i + 24).min(bytes.len())];
+            let (was, is) = (was.escape_ascii(), is.escape_ascii());
+            return Err(format!("output byte {differs}: the machine said \"{was}\" before and now says \"{is}\""));
+        }
+        count += 1;
+        from = i + 1;
+    }
+    Ok(count)
 }
 
 #[cfg(test)]

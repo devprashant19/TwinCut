@@ -1,6 +1,7 @@
 //! The few things Linux offers that the standard library does not: TCP repair, a raw probe, a
 //! routing rule and epoll.
 
+use crate::netlink::{NEW, Netlink, attr};
 use std::io::{Error, ErrorKind, Result};
 use std::mem::{size_of, zeroed};
 use std::net::Ipv4Addr;
@@ -79,7 +80,6 @@ pub fn socket(kind: i32, protocol: i32) -> Result<OwnedFd> {
 }
 
 fn bind(fd: RawFd, at: Addr) -> Result<()> {
-    set(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
     // SAFETY: `raw` outlives the call.
     check(unsafe { libc::bind(fd, (&at.raw() as *const libc::sockaddr_in).cast(), ADDR_LEN) }).map(drop)
 }
@@ -89,10 +89,31 @@ pub fn listen(at: Addr, marked: bool) -> Result<OwnedFd> {
     if marked {
         set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
     }
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
     bind(fd.as_raw_fd(), at)?;
     // SAFETY: a plain call on an owned descriptor.
     check(unsafe { libc::listen(fd.as_raw_fd(), 1024) })?;
     Ok(fd)
+}
+
+/// Lets a listener not even see what comes from this address, or everything again. Its kernel would answer a
+/// packet of a connection that has no socket yet with a reset, and that one is marked.
+pub fn turn_deaf(listener: RawFd, to: Option<Ipv4Addr>) -> Result<()> {
+    let Some(from) = to else {
+        return match set(listener, libc::SOL_SOCKET, libc::SO_DETACH_FILTER, &0i32) {
+            Err(e) if e.raw_os_error() != Some(libc::ENOENT) => Err(e),
+            _ => Ok(()),
+        };
+    };
+    const LOAD: u16 = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
+    const IS: u16 = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+    const TAKE: u16 = (libc::BPF_RET | libc::BPF_K) as u16;
+    // From the start of the network header.
+    let source = (libc::SKF_NET_OFF + 12) as u32;
+    let step = |code, jf, k| libc::sock_filter { code, jt: 0, jf, k };
+    let mut steps = [step(LOAD, 0, source), step(IS, 1, u32::from(from)), step(TAKE, 0, 0), step(TAKE, 0, u32::MAX)];
+    let program = libc::sock_fprog { len: steps.len() as u16, filter: steps.as_mut_ptr() };
+    set(listener, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)
 }
 
 /// Starts to connect. The socket turns writable once it is known how that went.
@@ -273,6 +294,7 @@ pub fn rebuild(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedF
     let raw = fd.as_raw_fd();
     set(raw, libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
     set(raw, tcp, TCP_REPAIR, &REPAIR_ON)?;
+    // In repair mode it fits beside anything, also beside a listener that lets others in here.
     bind(raw, e.us)?;
     set(raw, tcp, TCP_REPAIR_QUEUE, &SEND_QUEUE)?;
     set(raw, tcp, TCP_QUEUE_SEQ, &e.first_out.wrapping_add(sent as u32))?;
@@ -418,50 +440,21 @@ pub fn distance(number: u32, first: u32, near: u64) -> i128 {
 /// Lets only marked packets out to the machine. Its kernel would otherwise hear a reset for every
 /// packet it sends while its connection has no socket here.
 pub fn guard(machine: Ipv4Addr) -> Result<()> {
-    const NLM_F_CREATE: u16 = 0x400;
-    // SAFETY: a fresh descriptor that nobody else owns.
-    let fd =
-        unsafe { OwnedFd::from_raw_fd(check(libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE))?) };
-    let attr = |kind: u16, value: &[u8]| {
-        let mut a = ((4 + value.len()) as u16).to_ne_bytes().to_vec();
-        a.extend(kind.to_ne_bytes());
-        a.extend(value);
-        a
-    };
+    let route = Netlink::open(libc::NETLINK_ROUTE)?;
     let rule = |dst_len: u8, table: u8, action: u8, attrs: Vec<u8>| {
         // struct fib_rule_hdr: family, dst_len, src_len, tos, table, two reserved, action, flags.
-        let mut m = vec![libc::AF_INET as u8, dst_len, 0, 0, table, 0, 0, action, 0, 0, 0, 0];
-        m.extend(attrs);
-        let mut h = ((16 + m.len()) as u32).to_ne_bytes().to_vec();
-        h.extend(libc::RTM_NEWRULE.to_ne_bytes());
-        h.extend(((libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_EXCL) as u16 | NLM_F_CREATE).to_ne_bytes());
-        h.extend([0; 8]);
-        h.extend(m);
-        h
+        let m = [vec![libc::AF_INET as u8, dst_len, 0, 0, table, 0, 0, action, 0, 0, 0, 0], attrs].concat();
+        route.change(libc::RTM_NEWRULE, NEW, &m)
     };
     const DST: u16 = 1;
     const PRIORITY: u16 = 6;
     const FWMARK: u16 = 10;
     const TO_TABLE: u8 = 1;
     const BLACKHOLE: u8 = 6;
-    let ours = rule(0, libc::RT_TABLE_MAIN, TO_TABLE, [attr(PRIORITY, &100u32.to_ne_bytes()), attr(FWMARK, &MARK.to_ne_bytes())].concat());
-    let rest = rule(32, 0, BLACKHOLE, [attr(PRIORITY, &200u32.to_ne_bytes()), attr(DST, &machine.octets())].concat());
-    for m in [ours, rest] {
-        // SAFETY: both buffers are live for their calls.
-        unsafe {
-            if libc::send(fd.as_raw_fd(), m.as_ptr().cast(), m.len(), 0) < 0 {
-                return Err(Error::last_os_error());
-            }
-            let mut r = [0u8; 256];
-            let n = libc::recv(fd.as_raw_fd(), r.as_mut_ptr().cast(), r.len(), 0);
-            if n < 20 {
-                return Err(Error::other("a short answer from the kernel"));
-            }
-            match -i32::from_ne_bytes([r[16], r[17], r[18], r[19]]) {
-                0 | libc::EEXIST => {}
-                e => return Err(Error::from_raw_os_error(e)),
-            }
-        }
+    let ours = [attr(PRIORITY, &100u32.to_ne_bytes()), attr(FWMARK, &MARK.to_ne_bytes())].concat();
+    let rest = [attr(PRIORITY, &200u32.to_ne_bytes()), attr(DST, &machine.octets())].concat();
+    for done in [rule(0, libc::RT_TABLE_MAIN, TO_TABLE, ours), rule(32, 0, BLACKHOLE, rest)] {
+        done.or_else(|e| if e.raw_os_error() == Some(libc::EEXIST) { Ok(()) } else { Err(e) })?;
     }
     Ok(())
 }

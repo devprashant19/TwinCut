@@ -13,6 +13,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod second;
+use second::{Beside, moved};
+
 pub struct Config {
     pub machine: Ipv4Addr,
     /// Ports that clients connect to, and the machine's port behind each.
@@ -123,6 +126,9 @@ const PROBE: u64 = 6 << 56;
 const PULSE: u64 = 7 << 56;
 const DISK: u64 = 8 << 56;
 const REWRITE: u64 = 9 << 56;
+const NEAR_2: u64 = 10 << 56;
+const PROBE_2: u64 = 11 << 56;
+const PULSE_2: u64 = 12 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// Whoever is this far behind stops the other side from writing to it.
@@ -162,12 +168,70 @@ struct Probing {
     point: String,
     paced: bool,
     prober: Prober,
+    ends: HashMap<Id, Ends>,
     /// Two answers each: a keepalive that crosses the probe states a number that is one too low.
     open: HashMap<(Addr, Addr), (Id, Vec<sys::Said>)>,
     answers: BTreeMap<Id, Answer>,
     windows: HashMap<Id, u16>,
     began: u64,
     again: u64,
+}
+
+impl Probing {
+    fn new(point: String, paced: bool, ask: Vec<Id>, ends: HashMap<Id, Ends>, now: u64) -> std::io::Result<Self> {
+        let (mut open, mut answers) = (HashMap::new(), BTreeMap::new());
+        for id in ask {
+            match ends.get(&id) {
+                Some(e) => _ = open.insert((e.them, e.us), (id, Vec::new())),
+                None => _ = answers.insert(id, Answer::Unknown),
+            }
+        }
+        Ok(Self { point, paced, prober: Prober::new()?, ends, open, answers, windows: HashMap::new(), began: now, again: 0 })
+    }
+
+    fn hear(&mut self, core: &Core) {
+        while let Some(said) = self.prober.hear() {
+            let Some((id, heard)) = self.open.get_mut(&(said.from, said.to)) else {
+                continue;
+            };
+            let id = *id;
+            // The machine that still lives may be done with it meanwhile.
+            let Some(c) = core.conns.get(&id).filter(|_| !said.reset) else {
+                self.answers.insert(id, Answer::Unknown);
+                self.open.remove(&(said.from, said.to));
+                continue;
+            };
+            let e = &self.ends[&id];
+            heard.push(said);
+            if heard.len() < 2 {
+                let _ = self.prober.ask(e, c.input.end(), c.output.end());
+                continue;
+            }
+            let read = heard.iter().map(|s| sys::distance(s.next_in, e.first_out, c.input.end())).max();
+            let written = heard.iter().map(|s| sys::distance(s.next_out, e.first_in, c.output.end())).max();
+            let at_least_0 = |n: Option<i128>| n.unwrap_or(0).max(0) as u64;
+            self.answers.insert(id, Answer::Holds { read: at_least_0(read), written: at_least_0(written) });
+            self.windows.insert(id, said.window);
+            self.open.remove(&(said.from, said.to));
+        }
+    }
+
+    /// Asks those again that have not answered. Says whether there is nothing left to wait for.
+    fn is_over(&mut self, core: &Core, now: u64, timeout: u64) -> bool {
+        self.open.retain(|_, (id, _)| core.conns.contains_key(id));
+        if self.open.is_empty() || now > self.began + timeout {
+            return true;
+        }
+        if now >= self.again {
+            self.again = now + 100;
+            for (id, _) in self.open.values() {
+                let c = &core.conns[id];
+                // Nobody may answer yet: the machine is still on its way up.
+                let _ = self.prober.ask(&self.ends[id], c.input.end(), c.output.end());
+            }
+        }
+        false
+    }
 }
 
 /// Something the machine did that a crash can fake. It counts once the machine was seen to be the
@@ -190,6 +254,11 @@ pub struct Times {
 
 pub struct Gate {
     config: Config,
+    /// Where the machine is now. A second machine that took over has another address than the first.
+    machine: Ipv4Addr,
+    beside: Option<Beside>,
+    /// Why there is no second machine any more.
+    beside_why: Option<String>,
     core: Core,
     poll: Poll,
     near: HashMap<Id, Sock>,
@@ -200,6 +269,8 @@ pub struct Gate {
     ends_at: HashMap<String, HashMap<Id, Ends>>,
     listeners: Vec<OwnedFd>,
     service_listeners: Vec<OwnedFd>,
+    /// A copy that is not to hear from them before the gate has asked it.
+    deaf_to: Option<Ipv4Addr>,
     control: UnixListener,
     journal: Option<Journal>,
     probing: Option<Probing>,
@@ -292,6 +363,7 @@ impl Gate {
             ends_at,
             listeners,
             service_listeners: Vec::new(),
+            deaf_to: None,
             control,
             journal: None,
             probing: None,
@@ -316,6 +388,9 @@ impl Gate {
             times: Times::default(),
             started: Instant::now(),
             buffer: vec![0; 1 << 16],
+            machine: config.machine,
+            beside: None,
+            beside_why: None,
             config,
         };
         if let Some(path) = gate.config.log.clone() {
@@ -356,6 +431,9 @@ impl Gate {
     fn open_services(&mut self) -> std::io::Result<()> {
         for (i, (at, _)) in self.config.services.iter().enumerate() {
             let fd = sys::listen(*at, true)?;
+            if self.deaf_to.is_some() {
+                sys::turn_deaf(fd.as_raw_fd(), self.deaf_to)?;
+            }
             self.poll.watch(fd.as_raw_fd(), SERVICE | i as u64, libc::EPOLLIN)?;
             self.service_listeners.push(fd);
         }
@@ -394,6 +472,9 @@ impl Gate {
             if let Some(left) = self.knock_again() {
                 wait = wait.min(left.as_millis() as u64 + 1);
             }
+            if let Some(left) = self.tend_second() {
+                wait = wait.min(left.as_millis() as u64);
+            }
             if let Some(at) = self.no_room {
                 if at.elapsed() > NO_ROOM {
                     self.no_room = None;
@@ -419,6 +500,7 @@ impl Gate {
                     PROBE => self.hear(),
                     PULSE => self.feel()?,
                     DISK => self.let_go()?,
+                    NEAR_2 | PROBE_2 | PULSE_2 => self.second_event(token, what),
                     REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
                     _ => {
                         if self.command()? {
@@ -482,7 +564,10 @@ impl Gate {
     fn accept_machine(&mut self, i: usize) {
         while let Some(l) = self.service_listeners.get(i).map(|l| l.as_raw_fd()) {
             match sys::accept(l) {
-                Ok(Some((fd, from))) if from.ip == self.config.machine => {
+                Ok(Some((fd, from))) if self.beside.as_ref().is_some_and(|b| b.at == from.ip) => {
+                    self.second_calls(self.config.services[i].0.port, fd);
+                }
+                Ok(Some((fd, from))) if from.ip == self.machine && self.core.state != State::Lost => {
                     let ends = sys::ends(fd.as_raw_fd()).ok();
                     self.claim(0, Claim::Opened(i, fd, ends));
                 }
@@ -634,7 +719,7 @@ impl Gate {
         self.claims.retain(|(_, of, _)| *of != id);
         self.knocks.insert(port, Knock { id, since: Instant::now(), look: None, dropped: false, broke: false });
         // Without a socket it is tried again soon.
-        if let Ok(fd) = sys::connect(Addr { ip: self.config.machine, port }, true) {
+        if let Ok(fd) = sys::connect(Addr { ip: self.machine, port }, true) {
             self.near.insert(id, Sock::new(fd, true));
             self.watch_near(id);
         }
@@ -896,6 +981,8 @@ impl Gate {
                 if self.hand_out(0) {
                     continue;
                 }
+                // And the second machine what the first one has answered.
+                self.serve_second();
                 return Ok(());
             }
             // What waits already goes first, also when the disk has just caught up.
@@ -1059,7 +1146,10 @@ impl Gate {
         self.queue.clear();
         self.knocks.clear();
         self.up = false;
-        self.service_listeners.clear();
+        // The second machine may be calling just now.
+        if self.beside.is_none() {
+            self.service_listeners.clear();
+        }
         self.core.lost();
         self.cut = self.core.cut.first().map(|(id, begins)| {
             let from = self.far.get(id).and_then(|s| sys::name(s.fd.as_raw_fd(), true).ok()).map_or("a client".into(), |a| a.to_string());
@@ -1076,76 +1166,55 @@ impl Gate {
         self.times = Times { lost: self.now(), ..Times::default() };
     }
 
-    fn begin_probe(&mut self, point: String, paced: bool) -> Result<(), String> {
+    fn begin_probe(&mut self, point: String, paced: bool, at: Option<Ipv4Addr>) -> Result<(), String> {
         let ask = self.core.to_ask(&point)?;
-        let prober = Prober::new().map_err(|e| e.to_string())?;
-        self.poll.watch(prober.fd(), PROBE, libc::EPOLLIN).map_err(|e| e.to_string())?;
-        let (mut open, mut answers) = (HashMap::new(), BTreeMap::new());
-        let ends = self.ends_at.get(&point).cloned().unwrap_or_default();
-        for id in ask {
-            match ends.get(&id) {
-                Some(e) => _ = open.insert((e.them, e.us), (id, Vec::new())),
-                None => _ = answers.insert(id, Answer::Unknown),
-            }
-        }
+        self.leave_second("a copy from a point takes the place of the machine");
+        let at = at.unwrap_or(self.config.machine);
+        sys::guard(at).map_err(|e| e.to_string())?;
+        self.settle_at(at)?;
+        let ends = moved(self.ends_at.get(&point).cloned().unwrap_or_default(), at);
         self.failed = None;
         self.core.conns.keys().for_each(|id| _ = self.ends.remove(id));
-        self.ends.extend(ends);
-        if let Some(j) = &mut self.journal {
-            let known: Vec<Entry> = self.ends.iter().map(|(id, e)| Entry::Ends { id: *id, ends: *e }).collect();
-            j.write(&known).map_err(|e| format!("the log: {e}"))?;
-        }
+        self.ends.extend(ends.iter().map(|(id, e)| (*id, *e)));
+        self.write_ends()?;
         self.service_listeners.clear();
-        let now = self.now();
-        self.times.asked = now;
-        self.probing = Some(Probing { point, paced, prober, open, answers, windows: HashMap::new(), began: now, again: 0 });
+        self.deaf_to = None;
+        let probing = Probing::new(point, paced, ask, ends, self.now()).map_err(|e| e.to_string())?;
+        self.poll.watch(probing.prober.fd(), PROBE, libc::EPOLLIN).map_err(|e| e.to_string())?;
+        self.times.asked = probing.began;
+        self.probing = Some(probing);
         Ok(())
     }
 
+    /// The machine is at this address from now on. It is known by the same numbers there.
+    fn settle_at(&mut self, at: Ipv4Addr) -> Result<(), String> {
+        if at == self.machine {
+            return Ok(());
+        }
+        let known = self.pulse.known();
+        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }).map_err(|e| e.to_string())?;
+        if let Some(by) = known {
+            pulse.recognise(by);
+        }
+        self.poll.watch(pulse.fd(), PULSE, libc::EPOLLIN).map_err(|e| e.to_string())?;
+        (self.pulse, self.machine) = (pulse, at);
+        Ok(())
+    }
+
+    fn write_ends(&mut self) -> Result<(), String> {
+        let Some(j) = &mut self.journal else { return Ok(()) };
+        let known: Vec<Entry> = self.ends.iter().map(|(id, e)| Entry::Ends { id: *id, ends: *e }).collect();
+        j.write(&known).map_err(|e| format!("the log: {e}"))
+    }
+
     fn hear(&mut self) {
-        let Some(p) = self.probing.as_mut() else {
-            return;
-        };
-        while let Some(said) = p.prober.hear() {
-            let Some((id, heard)) = p.open.get_mut(&(said.from, said.to)) else {
-                continue;
-            };
-            let id = *id;
-            if said.reset {
-                p.answers.insert(id, Answer::Unknown);
-                p.open.remove(&(said.from, said.to));
-                continue;
-            }
-            heard.push(said);
-            if heard.len() < 2 {
-                let c = &self.core.conns[&id];
-                let _ = p.prober.ask(&self.ends[&id], c.input.end(), c.output.end());
-                continue;
-            }
-            let (c, e) = (&self.core.conns[&id], &self.ends[&id]);
-            let read = heard.iter().map(|s| sys::distance(s.next_in, e.first_out, c.input.end())).max();
-            let written = heard.iter().map(|s| sys::distance(s.next_out, e.first_in, c.output.end())).max();
-            let at_least_0 = |n: Option<i128>| n.unwrap_or(0).max(0) as u64;
-            p.answers.insert(id, Answer::Holds { read: at_least_0(read), written: at_least_0(written) });
-            p.windows.insert(id, said.window);
-            p.open.remove(&(said.from, said.to));
+        if let Some(p) = self.probing.as_mut() {
+            p.hear(&self.core);
         }
     }
 
     fn probe(&mut self, now: u64) -> std::io::Result<()> {
-        let Some(p) = self.probing.as_mut() else {
-            return Ok(());
-        };
-        let late = now > p.began + self.config.probe_timeout;
-        if !p.open.is_empty() && !late {
-            if now >= p.again {
-                p.again = now + 100;
-                for (id, _) in p.open.values() {
-                    let c = &self.core.conns[id];
-                    // Nobody may answer yet: the machine is still on its way up.
-                    let _ = p.prober.ask(&self.ends[id], c.input.end(), c.output.end());
-                }
-            }
+        if self.probing.as_mut().is_none_or(|p| !p.is_over(&self.core, now, self.config.probe_timeout)) {
             return Ok(());
         }
         let p = self.probing.take().expect("just seen");
@@ -1276,9 +1345,29 @@ impl Gate {
                 self.rewound = Some(format!("it goes back to before \"{}\"", text.escape_ascii()));
                 self.write_anew().map_err(|e| format!("the log: {e}"))
             }
-            Command::Restored { point, paced, keeper } => {
+            Command::Restored { point, paced, at, keeper } => {
                 self.let_work(keeper)?;
-                self.begin_probe(point, paced)
+                self.begin_probe(point, paced, at)
+            }
+            Command::Expect { at, keeper } => {
+                self.let_work(keeper)?;
+                self.expect(at)
+            }
+            Command::Follow { point, at, keeper } => {
+                self.let_work(keeper)?;
+                self.follow(point, at)
+            }
+            Command::TakeOver(keeper) => {
+                self.let_work(keeper)?;
+                self.lose();
+                // With that all sockets of the first machine are gone.
+                self.carry_out().map_err(|e| e.to_string())?;
+                self.take_over()
+            }
+            Command::Leave(keeper) => {
+                self.let_work(keeper)?;
+                self.leave_second("nobody wants it any more");
+                Ok(())
             }
         }
     }
@@ -1339,7 +1428,7 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.overtaken,
             c.waits_for_point(),
@@ -1350,6 +1439,8 @@ impl Gate {
             c.held_bytes(),
             c.limit,
             points.join(","),
+            self.machine,
+            self.second_status(),
             self.keeper().map_or("null".into(), control::quote),
             c.counts.fed_again,
             c.counts.compared,
