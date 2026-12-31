@@ -1,15 +1,29 @@
 import type { Client, NodeName, OciMachine } from "virtax";
 
+export interface Wish {
+  readonly needs: OciMachine["needs"];
+  /** In bytes. */
+  readonly memory: number;
+  /** Where its other half is, so that one of the two outlives the loss of a worker. */
+  readonly apart?: NodeName | undefined;
+  /** Where it was: its memory is there already. */
+  readonly rather?: NodeName | undefined;
+  /** Those that had no room when they were asked. */
+  readonly full?: ReadonlySet<NodeName>;
+}
+
 /**
- * The worker for a machine that is about to be made: apart from its other half, so that one of the two outlives
- * the loss of a worker, and rather where it was, since its memory is there already. The cluster itself would
- * place it without knowing of either.
+ * The worker for a machine that is about to be made. The cluster itself would place it without knowing of its
+ * other half. When no worker seems to have room, none is named, and the cluster decides.
  */
-export async function place(client: Client, needs: OciMachine["needs"], apart?: NodeName, rather?: NodeName): Promise<NodeName | undefined> {
-  const workers = (await client.node.list({ kind: "worker", membership: "serving" })).filter(
-    (w) => w.health !== "dead" && w.placement !== "excluded" && (!w.has || w.has.architecture === needs.architecture),
-  );
+export async function place(client: Client, { needs, memory, apart, rather, full }: Wish): Promise<NodeName | undefined> {
+  const workers = await client.node.list({ kind: "worker", membership: "serving" });
+  // A worker gives its machines twice the memory it has, unless it says otherwise.
+  const times = (w: (typeof workers)[number]) => (w.overcommit === "disabled" ? 1 : (w.overcommit ?? 2));
+  const room = (w: (typeof workers)[number]) => (w.memoryTotal === undefined ? Infinity : w.memoryTotal * times(w) - (w.memoryGiven ?? 0));
   const cost = (name: NodeName) => (name === apart ? 2 : 0) + (name === rather ? 0 : 1);
-  const room = (w: (typeof workers)[number]) => (w.memoryTotal ?? 0) - (w.memoryGiven ?? 0);
-  return workers.sort((a, b) => cost(a.name) - cost(b.name) || room(b) - room(a))[0]?.name;
+  return workers
+    .filter((w) => w.health !== "dead" && w.placement !== "excluded" && (!w.has || w.has.architecture === needs.architecture))
+    .filter((w) => !full?.has(w.name) && room(w) >= memory)
+    .sort((a, b) => cost(a.name) - cost(b.name) || (room(b) === room(a) ? 0 : room(b) - room(a)))[0]?.name;
 }

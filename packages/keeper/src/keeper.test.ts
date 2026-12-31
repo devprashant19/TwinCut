@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connect, type Client, type NetworkId } from "virtax";
+import { connect, VirtaxError, type Client, type NetworkId } from "virtax";
 import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
 import { FOR, GATE_FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
 
@@ -407,6 +407,92 @@ describe("keeper", () => {
     expect((await client.machine.list()).map((m) => [m.name, m.phase]).sort()).toEqual([["redis", "running"], ["redis-gate", "running"]]);
   }, 45_000);
 
+  it("starts over with the same addresses when the gate was lost together with the machine", async () => {
+    await protect();
+    const [machine, door] = [(await kept())!, (await theGate())!];
+    const ip = (m: typeof machine) => m.devices.find((d) => d.kind === "net")?.ip;
+    for (const { id } of [machine, door]) {
+      await client.machine.stop(id, { force: true, wait: true });
+      await client.machine.remove(id, { disks: "all" });
+    }
+    await startOver(client, "redis", program, options);
+    const [after, again] = [(await kept())!, (await theGate())!];
+    expect([ip(after), after.labels, after.phase]).toEqual([ip(machine), { team: "a", [FOR]: "redis" }, "running"]);
+    expect([ip(again), again.id === door.id]).toEqual([ip(door), false]);
+    expect((await client.point.list()).map((p) => p.name)).toEqual([gate.points.at(-1)]);
+  });
+
+  it("does not throw a machine away that runs, only because its gate is gone", async () => {
+    await protect();
+    const [machine, door] = [(await kept())!, (await theGate())!];
+    await client.machine.stop(door, { force: true, wait: true });
+    await client.machine.remove(door);
+    await expect(startOver(client, "redis", program, options)).rejects.toThrow(/only its gate is gone/);
+    expect((await kept())?.id).toBe(machine.id);
+    await unprotect(client, "redis");
+    expect((await client.machine.list()).map((m) => m.id)).toEqual([machine.id]);
+  });
+
+  it("goes to a worker with room, and no further than the numbers say", async () => {
+    const keeper = await protect();
+    const [here] = cloud.state["members"];
+    Object.assign(here, { memory_total: 1 << 30, memory_given: 1 << 30, overcommit: { times: 1 } });
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+    });
+    expect((await kept())?.on).toBe("worker-2");
+  });
+
+  const noRoom = () => new VirtaxError({ class: "exhausted", code: "no-room" });
+
+  it("asks another worker when the first one has no room after all", async () => {
+    const keeper = await protect();
+    const create = vi.spyOn(client.machine, "create").mockImplementationOnce(() => Promise.reject(noRoom()));
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+    });
+    // It may take more than one try until the address is free.
+    expect([...new Set(create.mock.calls.map(([{ on }]) => on))]).toEqual(["worker-1", "worker-2"]);
+    expect(events.map((e) => e.what)).not.toContain("refused");
+  });
+
+  it("waits for a cluster without room, and holds that against no point", async () => {
+    const keeper = await protect();
+    const create = vi.spyOn(client.machine, "create").mockImplementation(() => Promise.reject(noRoom()));
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => create.mock.calls.length >= 9);
+      create.mockRestore();
+      await until(() => named("recovered").length === 1);
+    });
+    expect(named("waiting")).toHaveLength(1);
+    expect([...named("refused"), ...named("given-up")]).toEqual([]);
+    expect((await client.disk.list({ labels: { [FOR]: "redis" } })).length).toBeLessThan(4);
+  });
+
+  it("goes on when the cluster could not be asked for a while", async () => {
+    const keeper = await protect();
+    vi.spyOn(client.machine, "list").mockRejectedValueOnce(new VirtaxError({ class: "unavailable", code: "no-leader" }));
+    await during(keeper, async () => {
+      await until(() => named("waiting").length === 1);
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+    });
+  });
+
+  it("lets the gate hear from it while the first point is taken", async () => {
+    const ready = client.waitForReady.bind(client);
+    vi.spyOn(client, "waitForReady").mockImplementationOnce((async (...args: Parameters<typeof ready>) => {
+      await until(() => gate.keeper !== null);
+      return ready(...args);
+    }) as never);
+    await protect();
+    expect(named("point")).toHaveLength(1);
+    expect(gate.keeper).toBeNull();
+  });
+
   it("takes everything of its own away again", async () => {
     await protect();
     await unprotect(client, "redis");
@@ -465,7 +551,10 @@ describe("keeper", () => {
     gate.state = "suspect";
     expect(await keeper.run()).toBe("given-up");
     expect([await kept(), await disks()]).toEqual([undefined, 0]);
-    await unprotect(client, "redis");
+    // What is left of the machine does not go by accident.
+    await expect(unprotect(client, "redis")).rejects.toThrow(/its 1 points are all that is left of it/);
+    expect(await client.point.list()).toHaveLength(1);
+    await unprotect(client, "redis", { evenIfLost: true });
     expect(await client.point.list()).toEqual([]);
   });
 });

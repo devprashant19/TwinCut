@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 8 free", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "faults", "rewind", "workers 6", "speed", "tour"]') }}
+        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 8 free", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "faults", "over", "rewind", "workers 6", "speed", "tour"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

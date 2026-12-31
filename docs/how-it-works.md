@@ -90,7 +90,7 @@ The keeper hears of the rest from Virtax: machines that stop or are removed.
 
 ## When a worker is gone
 
-The keeper puts the gate on another worker than the machine, if there is one ([`place.ts`](../packages/keeper/src/place.ts)). A copy goes where the machine was, unless that worker is dead or the gate is there. So after the loss of a worker the two may share one for a while, and the next recovery takes them apart again.
+The keeper puts the gate on another worker than the machine, if there is one ([`place.ts`](../packages/keeper/src/place.ts)). A copy goes where the machine was, unless that worker is dead or full, or the gate is there. So after the loss of a worker the two may share one for a while, and the next recovery takes them apart again. A full worker is one whose machines were given all that it may give by the cluster's own count. If the cluster says that there is no room after all, the next worker is asked. When none is left, the keeper waits and asks again every few seconds. It does the same when the cluster has no leader or does not answer. That says nothing against a point, so no point is given up for it.
 
 A point is used only once it is ready, which means that all of it is in the pool, where every worker can read it. A copy on another worker therefore starts like any other. What takes long is to be rid of the old machine. Its address is free only when it has been removed, and Virtax refuses to remove a machine that its worker has not stopped, until it calls the worker dead (`dead_after`). The keeper asks again and again until then, and does not wait to hear that the machine stopped, since nobody is there to say so.
 
@@ -140,15 +140,17 @@ What is on its way is held besides the log. When either side of a connection is 
 
 ## When the gate is lost
 
-The gate writes its log to a file. Each record has a checksum. A last record that was not written to its end is dropped, since nothing it describes was passed on. Any other damage makes the file unusable, because it might hide an answer that somebody was given.
+The gate writes its log to a file. Each record has a checksum. A last record that was not written to its end is dropped, since nothing it describes was passed on. After a power cut that may also be a record whose end reads as zeros from the start of a disk block on. Any other damage makes the file unusable, because it might hide an answer that somebody was given.
 
 A gate that starts again reads the file. The clients' connections are gone, but the log and any point still rebuild every answer that was given. The gate's disk is written without waiting, which is enough when its process dies. With `--sync` nothing leaves before the disk has it, and then it also holds when the gate's whole machine dies.
 
-When the file has grown to a few times what the points need, it is written anew beside the old one and takes its name.
+When the file has grown to a few times what the points need, it is written anew beside the old one and takes its name. That can keep a disk busy for a while, so a forked copy of the gate does it, from the memory as it was at that moment. The gate goes on meanwhile. What comes in goes to the old file and is copied behind the new one, and the new one takes the name once both hold the same.
+
+When the gate's machine is lost for good and the machine runs on, `unkeep` and `keep` put a new gate in front of it. When both are lost, the points are all that is left. Each of them carries in its labels what it takes to make the machine again, and the gate's address. `start-over` uses that: the machine is what it was at the newest point, at the same two addresses. For the same reason `unkeep` does not remove the points of a machine that does not run, unless it is told to with `--even-if-lost`.
 
 ## The keeper
 
-The keeper ([`keeper.ts`](../packages/keeper/src/keeper.ts)) takes the points and carries out recoveries. It keeps nothing to itself: what a machine needs to be made again is in a file on the gate's machine, and everything it makes has a label. It can be killed and started again, and the next one goes on from what the gate and the cluster hold. A half-made gate is removed, and a point that nobody waits for any more is given up when the next one begins.
+The keeper ([`keeper.ts`](../packages/keeper/src/keeper.ts)) takes the points and carries out recoveries. It keeps nothing to itself: what a machine needs to be made again is in a file on the gate's machine and in the labels of each point, and everything it makes has a label. It can be killed and started again, and the next one goes on from what the gate and the cluster hold. A half-made gate is removed, and a point that nobody waits for any more is given up when the next one begins.
 
 Several keepers may run for one machine. The one at work tells the gate so every second. Another one can take over once the gate has heard nothing for three seconds, and until then the gate refuses it every step of a recovery.
 

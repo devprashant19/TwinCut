@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { failed, type BlockDevice, type Client, type DiskId, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
-import { FOR, Gate, GATE_FOR, netOf, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
+import { FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, netOf, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
+import { passes, removeMachine, Seat } from "./seat.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -31,6 +32,7 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "no-point"; readonly why: string }
   | { readonly what: "lost"; readonly why: string }
   | { readonly what: "cut"; readonly why: string }
+  | { readonly what: "waiting"; readonly why: string }
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
   | { readonly what: "recovered"; readonly recovery: Recovery }
   | { readonly what: "given-up"; readonly why: string }
@@ -38,19 +40,14 @@ export type KeeperEvent = { readonly at: number } & (
 
 type Said<E> = E extends unknown ? Omit<E, "at"> : never;
 
-/** What a machine is made from: a copy of each disk of the point. */
-interface Copies {
-  readonly image: OciResume;
-  readonly blocks: readonly BlockDevice[];
-}
-
-const WAIT = { wait: true } as const;
-
-/** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
-const WORKER_GONE_MS = 180_000;
-
 /** A machine that lived this long after it came back is not dying of what it was fed. */
 const PROVEN_MS = 30_000;
+
+/** The longest pause before something is tried again that the cluster could not do. */
+const PASSES_MS = 5_000;
+
+/** A gate that takes no commands for this long is not there any more. */
+const GATE_ANSWERS_MS = 10_000;
 
 /** Keeps one machine: takes points of it, sees when it is lost, and brings it back behind its connections. */
 export class Keeper {
@@ -69,6 +66,9 @@ export class Keeper {
   private running = false;
   /** Whoever asks for the machine to be brought back while that is under way waits for the same thing. */
   private recovering: Promise<boolean> | undefined;
+  private readonly seat: Seat;
+  /** How long to wait before the next try, while the cluster cannot do what is asked. */
+  private patience = 0;
 
   private constructor(
     private readonly client: Client,
@@ -78,6 +78,7 @@ export class Keeper {
   ) {
     this.every = options.every ?? 30_000;
     this.keep = Math.max(1, options.keep ?? 3);
+    this.seat = new Seat(client, kept);
   }
 
   /** Puts a gate in front of a running machine, or finds the one that is there, and takes a first point. */
@@ -100,8 +101,9 @@ export class Keeper {
       mounts: Object.fromEntries(mounts),
     };
     await client.machine.update(machine, { labels: kept.labels });
-    const made = await Gate.create(client, kept, gate, await place(client, machine.needs, machine.on));
-    const keeper = new Keeper(client, made, kept, options);
+    const memory = gate.memory ?? GATE_MEMORY;
+    const made = await Gate.create(client, kept, gate, memory, await place(client, { needs: machine.needs, memory, apart: machine.on }));
+    const keeper = new Keeper(client, made, { ...kept, gate: made.address }, options);
     keeper.tell({ what: "protected", address: made.address, machine: machine.id });
     await keeper.takePoint();
     return keeper;
@@ -112,7 +114,7 @@ export class Keeper {
     const gate = await Gate.find(client, name);
     if (!gate) throw new Error(`${name} has no gate`);
     await gate.up();
-    return new Keeper(client, gate, await gate.kept(), options);
+    return new Keeper(client, gate, { ...(await gate.kept()), gate: gate.address }, options);
   }
 
   stop(): void {
@@ -131,23 +133,11 @@ export class Keeper {
     try {
       while (!this.stopping.signal.aborted) {
         this.alarmed = false;
-        const status = await this.hold();
-        if (status.keeper !== this.id) {
-          await this.pause(500);
-          continue;
-        }
-        const why = await this.trouble(status);
-        if (why !== undefined) {
-          try {
-            if (!(await this.recover(why))) return "given-up";
-          } catch (error) {
-            // One that was held up for long enough finds another at work, and leaves it to that one.
-            if ((await this.hold()).keeper === this.id) throw error;
-          }
-        } else if (Date.now() >= this.due(status)) {
-          await this.takePoint();
-        } else if (!this.alarmed) {
-          await this.quiet(Math.min(1000, this.nextPoint - Date.now()));
+        try {
+          if (!(await this.look())) return "given-up";
+        } catch (error) {
+          if (!passes(error)) throw error;
+          await this.wait(reason(error));
         }
       }
       return "stopped";
@@ -155,6 +145,29 @@ export class Keeper {
       this.running = false;
       await this.release();
     }
+  }
+
+  /** Does what is due now. Says whether the machine is still worth keeping. */
+  private async look(): Promise<boolean> {
+    const status = await this.hold();
+    if (status.keeper !== this.id) {
+      await this.pause(500);
+      return true;
+    }
+    const why = await this.trouble(status);
+    if (why !== undefined) {
+      try {
+        return await this.recover(why);
+      } catch (error) {
+        // One that was held up for long enough finds another at work, and leaves it to that one.
+        if ((await this.hold()).keeper === this.id && !this.stopping.signal.aborted) throw error;
+        return true;
+      }
+    }
+    this.patience = 0;
+    if (Date.now() >= this.due(status)) await this.takePoint();
+    else if (!this.alarmed) await this.quiet(Math.min(1000, this.nextPoint - Date.now()));
+    return true;
   }
 
   /** Says that this keeper is at work, unless another one is. The answer tells which one it is. */
@@ -223,7 +236,7 @@ export class Keeper {
 
   /** Says why the machine has to be brought back, if it has to. */
   private async trouble(status: GateStatus): Promise<string | undefined> {
-    const machine = await this.current();
+    const machine = await this.seat.taken();
     if (machine?.phase === "paused" || machine?.phase === "hibernated") return undefined;
     switch (status.state) {
       case "live":
@@ -238,11 +251,6 @@ export class Keeper {
       default:
         return "a recovery was cut short";
     }
-  }
-
-  private async current(): Promise<OciMachine | undefined> {
-    const [machine] = await this.client.machine.list({ labels: { [FOR]: this.kept.name } });
-    return machine?.kind === "oci" ? machine : undefined;
   }
 
   /**
@@ -270,7 +278,8 @@ export class Keeper {
   }
 
   async takePoint(): Promise<string | undefined> {
-    const name = await (this.running ? this.atWork(() => this.capture()) : this.capture());
+    const name = await this.atWork(() => this.capture());
+    if (!this.running) await this.release();
     // What is left over now goes the next time. The new point is good either way.
     if (name) await this.prune().catch(() => undefined);
     return name;
@@ -279,14 +288,14 @@ export class Keeper {
   private async capture(): Promise<string | undefined> {
     this.lastPoint = Date.now();
     this.nextPoint = this.lastPoint + this.every;
-    const machine = await this.current();
+    const machine = await this.seat.taken();
     if (!machine) return undefined;
     const name = `${this.kept.name}-${Date.now().toString(36)}-${++this.taken}`;
     const began = performance.now();
     let point: OciPoint | undefined;
     try {
       await this.gate.command("mark-begin", name);
-      point = await this.client.machine.capture(machine, { name, labels: { [FOR]: this.kept.name } });
+      point = await this.client.machine.capture(machine, { name, labels: { ...toLabels(this.kept), [FOR]: this.kept.name } });
       const answered = performance.now() - began;
       await this.ready(point);
       await this.gate.command("mark-end", name);
@@ -361,11 +370,11 @@ export class Keeper {
   async replace(point: OciPoint): Promise<void> {
     await this.stillAtWork();
     await this.atWork(async () => {
-      const disks = await this.copies(point);
+      const disks = await this.seat.copies(point);
       await this.stillAtWork();
-      const was = await this.clear();
+      const was = await this.seat.clear();
       await this.stillAtWork();
-      await this.start(disks, await this.placeFor(point, was));
+      await this.seat.start(disks, this.placeFor(point, was));
       await this.stillAtWork();
       await removeMachine(this.client, this.gate.machine.id, "all");
       for (const p of await this.points()) await this.client.point.remove(p);
@@ -402,38 +411,43 @@ export class Keeper {
       const { point, paced } = next;
       const name = point.name ?? "";
       try {
-        const disks = this.copies(point);
+        const disks = this.seat.copies(point);
         disks.catch(() => undefined);
         await this.stillAtWork();
-        const was = await this.clear();
+        const was = await this.seat.clear();
         from ??= was;
         clock.lap("cleared");
         const image = await disks;
         clock.lap("copied");
         await this.stillAtWork();
-        const to = await this.placeFor(point, was);
-        await this.start(image, to);
+        const to = await this.seat.start(image, this.placeFor(point, was ?? from));
         clock.lap("started");
         await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "by", this.id);
         // The gate may wait long for a copy to answer, since it cannot know that there is none.
         const status = await this.gate.settled(async () => {
-          const phase = (await this.current())?.phase;
+          const phase = (await this.seat.taken())?.phase;
           if (phase === undefined || phase === "stopped") throw new Error("the copy was lost before it caught up");
         });
         clock.lap("caught_up");
         if (status.state === "live" || status.state === "suspect") {
           const age = lostAt - takenAt(name);
           this.tell({ what: "recovered", recovery: { why, point: name, paced, ...(from ? { from } : {}), ...(to ? { to } : {}), age, took: clock.laps, gate: status.recovery } });
+          this.patience = 0;
           this.nextPoint = Date.now();
           this.proven = { point: name, until: this.nextPoint + PROVEN_MS };
           await this.sweep().catch(() => undefined);
           return true;
         }
         last = status.why ?? status.state;
+        this.tell({ what: "refused", point: name, paced, why: last });
       } catch (error) {
         last = reason(error);
+        if (passes(error)) {
+          attempts.unshift(next);
+          await this.wait(last);
+          if (this.stopping.signal.aborted) throw error;
+        } else this.tell({ what: "refused", point: name, paced, why: last });
       }
-      this.tell({ what: "refused", point: name, paced, why: last });
       const again = await this.gate.command("lost", this.id);
       if (again.cut) {
         // The copies died of a request, and it is gone now. Every point that is left is worth a try again.
@@ -442,7 +456,7 @@ export class Keeper {
       }
     }
     // A copy that was refused is of no use to anyone.
-    await this.clear().then(() => this.sweep()).catch(() => undefined);
+    await this.seat.clear().then(() => this.sweep()).catch(() => undefined);
     this.tell({ what: "given-up", why: last });
     return false;
   }
@@ -454,54 +468,22 @@ export class Keeper {
     return [...usable.map((point) => ({ point, paced: false })), ...usable.slice(0, 1).map((point) => ({ point, paced: true }))];
   }
 
-  /** Removes whatever runs in the machine's place, and says on which worker that was. Its disks stay. */
-  private async clear(): Promise<NodeName | undefined> {
-    let was: NodeName | undefined;
-    for (const machine of await this.client.machine.list({ labels: { [FOR]: this.kept.name } })) {
-      was = machine.on;
-      await removeMachine(this.client, machine.id);
-    }
-    return was;
+  /** What the cluster cannot do now it may do soon, and clients wait. So no point is given up for that, however long it takes. */
+  private async wait(why: string): Promise<void> {
+    if (this.patience === 0) this.tell({ what: "waiting", why });
+    await this.sweep().catch(() => undefined);
+    await this.pause((this.patience = Math.min(PASSES_MS, this.patience * 2 + 250)));
   }
 
-  private async placeFor(point: OciPoint, was: NodeName | undefined): Promise<NodeName | undefined> {
-    const gate = await this.client.machine.get(this.gate.machine);
-    return place(this.client, point.needs, gate.on, was);
-  }
-
-  private async copies(point: OciPoint): Promise<Copies> {
-    const labels = { [FOR]: this.kept.name };
-    const copy = async (disk: DiskId) => this.client.disk.copy(disk, { name: this.kept.name, labels }, WAIT);
-    const { boot, ...others } = point.disks;
-    if (!boot) throw new Error(`${point.name ?? point.id} has no boot disk`);
-    const [image, ...blocks] = await Promise.all([
-      copy(boot).then((disk) => this.client.image.point(point, { disk })),
-      ...Object.entries(others).map(async ([name, disk]) => {
-        const mountAt = this.kept.mounts[name];
-        return this.client.machine.device.block({ name, disk: await copy(disk), ...(mountAt ? { mountAt } : {}) });
-      }),
-    ]);
-    return { image, blocks };
-  }
-
-  private async start({ image, blocks }: Copies, on?: NodeName): Promise<void> {
-    const { name, labels, network, nic, ip, egress, names } = this.kept;
-    const net = this.client.machine.device.net({ name: nic, network, ip, egress, names });
-    for (let tries = 0; ; tries++) {
-      try {
-        const made = await this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks], ...(on ? { on } : {}) }, WAIT);
-        if (!("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
-        return;
-      } catch (error) {
-        // The cluster may take a moment to let the address go.
-        if (tries >= 50 || !(failed(error) && error.failure.code === "address-taken")) throw error;
-        await this.pause(50);
-      }
-    }
+  private placeFor(point: OciPoint, was: NodeName | undefined) {
+    return async (full: ReadonlySet<NodeName>): Promise<NodeName | undefined> => {
+      const gate = await this.client.machine.get(this.gate.machine);
+      return place(this.client, { needs: point.needs, memory: point.shape.memory, apart: gate.on, rather: was, full });
+    };
   }
 
   private sweep(): Promise<void> {
-    return sweep(this.client, this.kept.name, () => this.alone());
+    return this.seat.sweep(() => this.alone());
   }
 
   private tell(event: Said<KeeperEvent>): void {
@@ -509,30 +491,25 @@ export class Keeper {
   }
 }
 
-/**
- * Removes the disks of copies that are gone, once no point holds them any more. The disk the machine was first made with is not
- * one of them.
- */
-async function sweep(client: Client, name: string, first: () => Promise<void>): Promise<void> {
-  const labels = { [FOR]: name };
-  const used = new Set<DiskId>();
-  // The disks are listed first: one that is made after that is not looked at.
-  const disks = await client.disk.list({ labels });
-  for (const machine of await client.machine.list({ labels })) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
-  for (const point of await client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
-  for (const disk of disks) {
-    if (used.has(disk.id)) continue;
-    await first();
-    await client.disk.remove(disk).catch(() => undefined);
-  }
+/** The machine that runs in this place, if there is one. A worker that is gone cannot say that its machines are gone too. */
+async function runs(client: Client, name: string): Promise<OciMachine | undefined> {
+  const gone = new Set((await client.node.list({ kind: "worker" })).filter((w) => w.health === "dead").map((w) => w.name));
+  const machines = await client.machine.list({ labels: { [FOR]: name } });
+  return machines.find((m): m is OciMachine => m.kind === "oci" && m.phase !== "stopped" && !gone.has(m.on));
 }
 
-/** Takes the gate away again. The machine stays as it is, and clients reach it at its own address. */
-export async function unprotect(client: Client, name: string): Promise<void> {
+/**
+ * Takes the gate away again. The machine stays as it is, and clients reach it at its own address. While no machine
+ * is there, its points are all that is left of it, so they go only if `evenIfLost` says so.
+ */
+export async function unprotect(client: Client, name: string, { evenIfLost = false } = {}): Promise<void> {
   const labels = { [FOR]: name };
+  const points = await client.point.list({ labels });
+  if (!evenIfLost && points.length > 0 && !(await runs(client, name)))
+    throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
   for (const gate of await client.machine.list({ labels: { [GATE_FOR]: name } })) await removeMachine(client, gate.id, "all");
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
-  await sweep(client, name, async () => undefined);
+  await new Seat(client, { name } as Kept).sweep();
   for (const machine of await client.machine.list({ labels })) {
     const { [FOR]: _, ...rest } = machine.labels ?? {};
     await client.machine.update(machine, { labels: rest });
@@ -540,20 +517,36 @@ export async function unprotect(client: Client, name: string): Promise<void> {
 }
 
 /**
- * For when no point brings the machine back. Restores the newest one as it is, as an ordinary restore
- * does: open connections break, and what happened since that point is lost.
+ * For when no point brings the machine back, or when the gate is lost together with it. Restores the newest point as
+ * it is, as an ordinary restore does: open connections break, and what happened since that point is lost. The new
+ * gate has the address of the old one.
  */
 export async function startOver(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
   const old = await Gate.find(client, name);
-  if (!old) throw new Error(`${name} has no gate`);
-  const kept = await old.kept();
   const [point] = (await client.point.list({ labels: { [FOR]: name } }))
     .filter((p): p is OciPoint => p.kind === "oci" && p.ready)
     .sort((a, b) => takenAt(b.name ?? "") - takenAt(a.name ?? ""));
   if (!point) throw new Error(`${name} has no point`);
-  const keeper = await Keeper.resume(client, name, options);
-  await keeper.replace(point);
-  return Keeper.protect(client, kept.name, gate, options);
+  const kept = fromLabels(point.labels) ?? (await old?.kept());
+  if (!kept) throw new Error(`${name} has no gate, and its point does not say how the machine was made`);
+  if (old && (await answers(old))) await (await Keeper.resume(client, name, options)).replace(point);
+  else {
+    if (await runs(client, name)) throw new Error(`${name} runs, and only its gate is gone: take that away, and put a new one in front of the machine`);
+    const seat = new Seat(client, kept);
+    const copies = await seat.copies(point);
+    const rather = await seat.clear();
+    if (old) await removeMachine(client, old.machine.id, "all");
+    await seat.start(copies, (full) => place(client, { needs: point.needs, memory: point.shape.memory, rather, full }));
+    for (const p of await client.point.list({ labels: { [FOR]: name } })) await client.point.remove(p);
+    await seat.sweep();
+  }
+  return Keeper.protect(client, name, { ...(kept.gate ? { address: kept.gate } : {}), ...gate }, options);
+}
+
+/** Whether the gate can still be asked. On a worker that is gone, a question may stay without any answer. */
+function answers(gate: Gate): Promise<boolean> {
+  const silent = new Promise<boolean>((resolve) => setTimeout(resolve, 2 * GATE_ANSWERS_MS, false).unref());
+  return Promise.race([gate.up(GATE_ANSWERS_MS).then(() => true, () => false), silent]);
 }
 
 async function theOne(client: Client, where: { name: string }, otherwise: string): Promise<OciMachine> {
@@ -562,32 +555,6 @@ async function theOne(client: Client, where: { name: string }, otherwise: string
   if (more.length > 0) throw new Error(`${more.length + 1} machines are called ${where.name}`);
   if (machine.kind !== "oci") throw new Error(`${where.name} brings its own system: only machines made from container images are kept`);
   return machine;
-}
-
-/**
- * Stops the machine and removes it. A worker that is gone never says that the machine stopped, so nothing here
- * waits to hear that: the cluster lets the machine be removed once it calls the worker dead.
- */
-async function removeMachine(client: Client, machine: OciMachine["id"], disks?: "all"): Promise<void> {
-  const began = Date.now();
-  let asked = 0;
-  for (let tries = 0; ; ) {
-    try {
-      const { phase, wanted } = await client.machine.get(machine);
-      // Asked again every second, in case a machine that was just crashing did not take notice.
-      if (phase !== "stopped" && (wanted !== "stopped" || Date.now() - asked > 1000)) {
-        asked = Date.now();
-        await client.machine.stop(machine, { force: true });
-      }
-      await (disks ? client.machine.remove(machine, { disks }) : client.machine.remove(machine));
-      return;
-    } catch (error) {
-      if (failed(error, "missing")) return;
-      const running = failed(error) && error.failure.code === "wrong-phase";
-      if (running ? Date.now() - began > WORKER_GONE_MS : ++tries > 50) throw error;
-      await new Promise((r) => setTimeout(r, running ? 20 : 50));
-    }
-  }
 }
 
 /** The time is in the point's name, so that it needs no other place. */

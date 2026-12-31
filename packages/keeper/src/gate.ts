@@ -1,4 +1,4 @@
-import type { Client, Egress, NetState, NetworkId, NodeName, OciMachine } from "virtax";
+import { failed, type Client, type Egress, type NetState, type NetworkId, type NodeName, type OciMachine } from "virtax";
 
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
 export const FOR = "twincut";
@@ -40,6 +40,27 @@ export interface Kept {
   readonly egress: Egress;
   readonly names: readonly string[];
   readonly mounts: Readonly<Record<string, string>>;
+  /** The gate's own address, once it has one. Clients know that one only. */
+  readonly gate?: string;
+}
+
+/** What a label holds, and how many of them this may take. */
+const LABEL = 255;
+const LABELS = 40;
+
+/**
+ * The same as labels, for each point: when the gate is lost together with the machine, the points are all that
+ * is left. Without them if there is too much to say. Then it takes the gate to start over.
+ */
+export function toLabels(kept: Kept): Record<string, string> {
+  const pieces = Buffer.from(JSON.stringify(kept)).toString("base64url").match(new RegExp(`.{1,${LABEL}}`, "g")) ?? [];
+  return pieces.length > LABELS ? {} : Object.fromEntries(pieces.map((piece, i) => [`${FOR}-kept-${i}`, piece]));
+}
+
+export function fromLabels(labels: Readonly<Record<string, string>> = {}): Kept | undefined {
+  let text = "";
+  for (let i = 0; labels[`${FOR}-kept-${i}`]; i++) text += labels[`${FOR}-kept-${i}`]!;
+  return text ? (JSON.parse(Buffer.from(text, "base64url").toString()) as Kept) : undefined;
 }
 
 /** The port on which the machine finds the gate, and where the service behind it really is. */
@@ -60,6 +81,8 @@ export interface GateOptions {
   readonly sync?: boolean;
   /** Output that may differ in a replay, as `twincut-gate --excuse` takes it, such as `http-date`. */
   readonly excuse?: readonly string[];
+  /** The gate's own address, to have the one that clients know from an earlier gate. */
+  readonly address?: string;
   readonly image?: string;
   readonly cpus?: number;
   readonly memory?: number;
@@ -71,6 +94,22 @@ export function netOf(machine: OciMachine): NetState {
   if (!net || more.length > 0) throw new Error(`${machine.name ?? machine.id} has ${nets.length} networks: one is needed`);
   return net;
 }
+
+/** The cluster may take a moment to let the address of a machine go that was just removed. */
+const ADDRESS_MS = 5_000;
+
+export async function onceFree<T>(make: () => Promise<T>): Promise<T> {
+  for (const began = Date.now(); ; await new Promise((r) => setTimeout(r, 50))) {
+    try {
+      return await make();
+    } catch (error) {
+      if (!failed(error) || error.failure.code !== "address-taken" || Date.now() - began > ADDRESS_MS) throw error;
+    }
+  }
+}
+
+/** In bytes, unless it is said otherwise. */
+export const GATE_MEMORY = 512 << 20;
 
 /** The gate's own machine, which stands in front of the one that is protected. */
 export class Gate {
@@ -90,25 +129,22 @@ export class Gate {
     return this.client.machine.fs.exists(this.machine, `${HOME}/run`).catch(() => true);
   }
 
-  static async create(client: Client, kept: Kept, options: GateOptions, on?: NodeName): Promise<Gate> {
+  static async create(client: Client, kept: Kept, options: GateOptions, memory: number, on?: NodeName): Promise<Gate> {
     const labels = { [GATE_FOR]: kept.name };
-    const memory = options.memory ?? 512 << 20;
     const image = await client.image.oci(options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
-    const made = await client.machine.create(
-      {
-        name: `${kept.name}-gate`,
-        labels,
-        ...(on ? { on } : {}),
-        from: image,
-        cpus: options.cpus ?? 1,
-        memory,
-        // It starts the gate again whenever it ends, and then from the log.
-        command: ["sh", "-c"],
-        args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`],
-        devices: [client.machine.device.net({ name: "eth0", network: kept.network })],
-      },
-      { wait: true },
-    );
+    const machine = {
+      name: `${kept.name}-gate`,
+      labels,
+      ...(on ? { on } : {}),
+      from: image,
+      cpus: options.cpus ?? 1,
+      memory,
+      // It starts the gate again whenever it ends, and then from the log.
+      command: ["sh", "-c"],
+      args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`],
+      devices: [client.machine.device.net({ name: "eth0", network: kept.network, ...(options.address ? { ip: options.address } : {}) })],
+    };
+    const made = await onceFree(() => client.machine.create(machine, { wait: true }));
     if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the gate's machine did not start");
     const gate = new Gate(client, made.arrived, netOf(made.arrived).ip);
     await gate.install(kept, options, memory);
@@ -135,7 +171,7 @@ export class Gate {
       words.push(`--excuse '${what}'`);
     }
     await fs.mkdir(this.machine, HOME);
-    await fs.write(this.machine, `${HOME}/kept.json`, JSON.stringify(kept));
+    await fs.write(this.machine, `${HOME}/kept.json`, JSON.stringify({ ...kept, gate: this.address }));
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
     await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${words.join(" ")} $again\n`);
     await fs.rename(this.machine, `${HOME}/run.new`, `${HOME}/run`);

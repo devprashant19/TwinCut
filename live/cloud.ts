@@ -172,7 +172,7 @@ export class Watched {
     await this.leave();
     const log = await this.cloud.sh(this.gate.machine, "tail -c 2000 /twincut/out");
     if (log.out.trim()) console.log(`the gate said: ${log.out}`);
-    await unprotect(this.cloud.client, this.name);
+    await unprotect(this.cloud.client, this.name, { evenIfLost: true });
   }
 }
 

@@ -17,13 +17,16 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --patience MS                 how long a request may keep its turn without an answer (1000)
       --excuse WHAT                 output that may differ in a replay: http-date, postgres-key or TEXT*LENGTH
       --sync                        wait for the disk before passing anything on
+      --address IP                  the gate's own address, to have the one of an earlier gate
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
   twincut status NAME               what the gate sees now
   twincut rewind NAME --before TEXT go back to right before the last request that holds TEXT: connections break
   twincut start-over NAME --port PORT ...   an ordinary restore of the newest point: connections break
+                                    (also when the gate is lost together with the machine)
   twincut unkeep NAME               take the gate and the points away; the machine stays
+      --even-if-lost                also when no machine is there: nothing brings it back after that
 `;
 
 export const KEEP_COMMANDS = new Set(["keep", "status", "rewind", "start-over", "unkeep"]);
@@ -44,6 +47,8 @@ export async function keep(command: string, args: string[]): Promise<number> {
       gate: { type: "string", default: PROGRAM },
       json: { type: "boolean", default: false },
       before: { type: "string" },
+      address: { type: "string" },
+      "even-if-lost": { type: "boolean", default: false },
     },
   });
   const [name] = positionals;
@@ -51,7 +56,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
   const gate = (): GateOptions => {
     if (values.port.length === 0) throw new Error("--port says which port of the machine clients use");
     if (values.turns !== "strict" && values.turns !== "free") throw new Error("--turns is strict or free");
-    if (!fs.existsSync(values.gate)) throw new Error(`${values.gate} is not there: make gate builds it`);
+    if (!fs.existsSync(values.gate)) throw new Error(`${values.gate} is not there: pnpm gate builds it`);
     return {
       program: fs.readFileSync(values.gate),
       ports: values.port.map((p) => number("--port", p, 65_535)),
@@ -60,6 +65,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
       patience: number("--patience", values.patience),
       excuse: values.excuse,
       sync: values.sync,
+      ...(values.address ? { address: values.address } : {}),
     };
   };
   const options = {
@@ -76,7 +82,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
         if (!values.before) throw new Error("--before says which request: a piece of it that no later one holds");
         return (await (await Keeper.resume(client, name, options)).rewind(values.before)) ? 0 : 1;
       case "unkeep":
-        await unprotect(client, name);
+        await unprotect(client, name, { evenIfLost: values["even-if-lost"] });
         return 0;
       case "start-over":
         (await startOver(client, name, gate(), options)).stop();
@@ -126,6 +132,8 @@ function inWords(e: KeeperEvent): string {
       return `${at} LOST: ${e.why}`;
     case "cut":
       return `${at} TAKEN OUT: ${e.why}`;
+    case "waiting":
+      return `${at} waiting for the cluster, and trying again: ${e.why}`;
     case "refused":
       return `${at} REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
     case "recovered": {
