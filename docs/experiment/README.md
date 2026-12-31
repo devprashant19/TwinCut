@@ -1,6 +1,6 @@
 # The restore experiment
 
-What goes wrong when machines that talk to each other are restored from points of different moments. This was the first part of TwinCut, and it is the reason for the gate that the [README](../README.md) describes.
+What goes wrong when machines that talk to each other are restored from points of different moments. This was the first part of TwinCut, and it is the reason for the gate that the [README](../../README.md) describes.
 
 **Crash-consistent point-in-time recovery rehearsal for distributed transactions using Virtax memory-bearing microVM forks.**
 
@@ -73,7 +73,7 @@ make reconcile RUN_ID=<uuid>
 
 - **Local Mode (`PASS`)**: All 24 matrix cells, shuffled order invariance, UCI `retail-v1` replay, Python SQLite guests, PostgreSQL relational journal/fencing, Fastify RBAC/SSE API, Next.js dashboard, and cleanup reconciliation pass locally.
 - **Live Hybrid Deployment (`PASS`)**: Verified end-to-end across a Nebius `eu-west1` management VM (`cpu-d3` `4vcpu-16gb`, Caddy TLS + Next.js + Fastify + PostgreSQL 16 + `serve-runner`) peered over an encrypted WireGuard tunnel (`10.99.0.1/24` <-> `10.99.0.2/24`) to an AWS `us-east-1` nested-KVM worker (`m8i-flex.2xlarge`, `virtax v0.1.25` bound strictly to `wg0`). All 72 scheduled live trials (`smoke`, `24` normal, `24` shuffled, `10` paired, `10` UCI `retail-v1`), cold-boot negative control, RBAC/SSE/cancel/backup-restore/restart drills, and post-evaluation cloud teardown (`0` remaining TwinCut resources) passed.
-- **Pure-Nebius Nested KVM Limitation**: Standard Nebius `cpu-d3` hypervisors in `eu-west1` do not expose nested AMD SVM (`/dev/kvm` absent), so pure-Nebius worker placement remains blocked until provider nested virtualization is enabled; `enable_worker = false` in [infra/terraform/nebius](../infra/terraform/nebius/variables.tf) pairs Nebius management with [infra/terraform/aws-worker](../infra/terraform/aws-worker/main.tf).
+- **Pure-Nebius Nested KVM Limitation**: Standard Nebius `cpu-d3` hypervisors in `eu-west1` do not expose nested AMD SVM (`/dev/kvm` absent), so pure-Nebius worker placement remains blocked until provider nested virtualization is enabled; `enable_worker = false` in [infra/terraform/nebius](../../infra/terraform/nebius/variables.tf) pairs Nebius management with [infra/terraform/aws-worker](../../infra/terraform/aws-worker/main.tf).
 
 ## Documentation
 
@@ -86,4 +86,4 @@ make reconcile RUN_ID=<uuid>
 
 ## License
 
-Apache License 2.0 — see [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES).
+Apache License 2.0 — see [LICENSE](../../LICENSE) and [THIRD_PARTY_NOTICES](../../THIRD_PARTY_NOTICES).

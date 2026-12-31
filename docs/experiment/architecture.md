@@ -1,6 +1,6 @@
 # Architecture of the restore experiment
 
-This page is about the [first part](experiment.md) of the project. The gate and the keeper are described in [How it works](how-it-works.md).
+This page is about the [first part](README.md) of the project. The gate and the keeper are described in [How it works](../how-it-works.md).
 
 ## Component Boundaries
 - **`packages/contracts`**: Versioned Zod schemas (`v1`), startup mode validation (`local` vs `live`), and role boundary enforcement (no network/DB imports).

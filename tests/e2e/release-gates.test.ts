@@ -19,15 +19,15 @@ describe("Phases 13-15 release security, secret hygiene, and failure gates", () 
       ".env.example",
       "infra/compose/release.yaml",
       "infra/terraform/nebius/main.tf",
-      "docs/deploy.md",
-      "docs/threat-model.md",
+      "docs/experiment/deploy.md",
+      "docs/experiment/threat-model.md",
     ];
     for (const rel of checkFiles) {
       const full = path.resolve(process.cwd(), rel);
       if (!fs.existsSync(full)) continue;
       const text = fs.readFileSync(full, "utf8");
       for (const lit of forbiddenLiterals) {
-        if (rel === ".env.example" || rel === "infra/compose/release.yaml" || rel === "docs/threat-model.md") {
+        if (rel === ".env.example" || rel === "infra/compose/release.yaml" || rel === "docs/experiment/threat-model.md") {
           continue;
         }
         expect(text).not.toContain(lit);

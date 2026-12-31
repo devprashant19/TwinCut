@@ -1,6 +1,6 @@
 # Demonstration of the restore experiment, 170 seconds
 
-This page is about the [first part](experiment.md) of the project.
+This page is about the [first part](README.md) of the project.
 
 ## Timeline (170 seconds)
 1. **0:00–0:15 (15s)** — Show two healthy services and explain how independent checkpoint skew creates hidden duplicate writes (`P2`) or confirmed missing orders (`A0`).
