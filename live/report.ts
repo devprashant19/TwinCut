@@ -108,11 +108,11 @@ const broken = table(
 );
 
 const x = workers.verdict;
-const moved = `On a cluster of ${workers.workers} workers the machine and its gate are kept apart, and we took the worker away that the machine was on:
+const moved = `A Virtax cluster of ${workers.workers} workers, with the machine and its gate kept apart. We took the worker away that the machine was on. The workers are containers on one server, each with an address, a disk and a system of its own ([how](live/cluster.sh)), so this shows what happens when a worker is lost, and not how fast a real network is:
 
 ${table(
   ["What happened to the worker", "The machine was on", "It came back on", "after", "from a point that was"],
-  workers.rounds.map((r) => [r.how, r.from, r.to, s(r.down_ms), `${s(r.point_age_ms)} old`]),
+  workers.rounds.map((r) => [r.how.includes("cut") ? "cut off from the network" : "killed", r.from, r.to, s(r.down_ms), `${s(r.point_age_ms)} old`]),
 )}
 
 Eight clients that never connect again were told of ${n(x.acknowledged_writes)} writes: ${x.forgotten} gone, ${x.doubled} doubled, ${x.broken} connections broken. Nearly all of the wait is Virtax making sure. It lets nobody remove a machine from a silent worker before it calls that worker dead, after ${workers.dead_after_s} s in this cluster and 30 s unless you say otherwise. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client.`;

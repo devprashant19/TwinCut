@@ -52,19 +52,19 @@ And with the parts of TwinCut itself:
 | the gate's machine dies, with --sync | connect again | 12,283 | 0 | 0 | 7.5 s |
 <!-- /broken -->
 
-With the whole server gone:
+With the whole worker gone:
 
 <!-- workers -->
-On a cluster of 3 workers the machine and its gate are kept apart, and we took the worker away that the machine was on:
+A Virtax cluster of 3 workers, with the machine and its gate kept apart. We took the worker away that the machine was on. The workers are containers on one server, each with an address, a disk and a system of its own ([how](live/cluster.sh)), so this shows what happens when a worker is lost, and not how fast a real network is:
 
 | What happened to the worker | The machine was on | It came back on | after | from a point that was |
 | --- | --- | --- | ---: | ---: |
-| its server killed | one | three | 7.8 s | 4.9 s old |
-| its server cut off | three | one | 13.9 s | 1.4 s old |
-| its server killed | one | three | 12.3 s | 2.7 s old |
-| its server cut off | three | one | 11.0 s | 1.4 s old |
-| its server killed | one | three | 15.6 s | 2.3 s old |
-| its server cut off | three | one | 6.5 s | 3.4 s old |
+| killed | one | three | 7.8 s | 4.9 s old |
+| cut off from the network | three | one | 13.9 s | 1.4 s old |
+| killed | one | three | 12.3 s | 2.7 s old |
+| cut off from the network | three | one | 11.0 s | 1.4 s old |
+| killed | one | three | 15.6 s | 2.3 s old |
+| cut off from the network | three | one | 6.5 s | 3.4 s old |
 
 Eight clients that never connect again were told of 119,122 writes: 0 gone, 0 doubled, 0 connections broken. Nearly all of the wait is Virtax making sure. It lets nobody remove a machine from a silent worker before it calls that worker dead, after 15 s in this cluster and 30 s unless you say otherwise. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client.
 <!-- /workers -->

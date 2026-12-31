@@ -42,7 +42,7 @@ try {
     const seen = await kept.next("lost", at);
     const back = await kept.next("recovered", at, 120_000);
     const { gate: figures, age, took, to } = back.recovery;
-    lost.push({ how: how === "kill" ? "its server killed" : "its server cut off", from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took });
+    lost.push({ how: how === "kill" ? "killed" : "cut off from the network", from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took });
     if (to === from || to === gate) throw new Error(`the machine came back on ${to}`);
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
