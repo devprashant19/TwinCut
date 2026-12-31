@@ -30,8 +30,8 @@ export class Cloud {
         cpus: options.cpus ?? 1,
         ...(options.env ? { env: options.env } : {}),
         ...(options.on ? { on: options.on } : {}),
-        // Without this, the image's own command stays and these are its arguments.
-        ...(first === "--" ? { args: rest } : { command: [first ?? "sleep"], args: rest }),
+        // With nothing given, the image starts as it would anywhere. After "--", its own command stays and these are the arguments.
+        ...(first === undefined ? {} : first === "--" ? { args: rest } : { command: [first], args: rest }),
         devices: [this.client.machine.device.net({ name: "eth0", network: this.network })],
       },
       { wait: true },

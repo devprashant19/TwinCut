@@ -25,12 +25,15 @@ interface Kind {
   readonly because?: string;
 }
 
+// The connection that asks for the last word is silent for the whole test, and Node would hang up on it after five seconds.
 const shop = `
   const { randomUUID } = require("node:crypto"), counts = new Map();
-  require("node:http").createServer((q, r) => {
+  const shop = require("node:http").createServer((q, r) => {
     const n = (counts.get(q.url) ?? 0) + (q.method === "POST" ? 1 : 0); counts.set(q.url, n);
     r.end(JSON.stringify({ n, id: randomUUID(), at: Date.now() }));
-  }).listen(8080);`;
+  });
+  shop.keepAliveTimeout = 0;
+  shop.listen(8080);`;
 const tls = `cd /tmp && echo "$PAIR" >pair && exec redis-server --save "" --port 0 --tls-port 6379 --tls-cert-file pair --tls-key-file pair --tls-ca-cert-file pair --tls-auth-clients no --protected-mode no`;
 /** A key for this run, and a certificate that nobody believes. */
 const pair = () => execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "-", "-out", "-", "-days", "9", "-subj", "/CN=redis"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
