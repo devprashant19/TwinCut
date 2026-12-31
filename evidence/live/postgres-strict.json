@@ -1,57 +1,57 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
-  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52883692752",
+  "commit": "3df1989870bdbb1bccf06a744ff42a58db02958b",
   "software": "postgres 17, pgbench -N -M prepared -c 8",
   "turns": "strict",
   "transactions_per_second": {
-    "direct": 1360.176404,
-    "gated": 222.587256
+    "direct": 972.946266,
+    "gated": 174.970673
   },
   "rounds": [
     {
       "how": "kernel panic",
-      "point_age_ms": 2038,
-      "fed_again": 50910,
-      "compared": 37889,
+      "point_age_ms": 1368,
+      "fed_again": 9892,
+      "compared": 7364,
       "excused": 0,
-      "probe_ms": 5,
-      "replay_ms": 753,
-      "down_ms": 2955
+      "probe_ms": 6,
+      "replay_ms": 339,
+      "down_ms": 2487
     },
     {
       "how": "hypervisor killed",
-      "point_age_ms": 2625,
-      "fed_again": 125697,
-      "compared": 93533,
+      "point_age_ms": 2638,
+      "fed_again": 106796,
+      "compared": 79549,
       "excused": 0,
-      "probe_ms": 8,
-      "replay_ms": 1734,
-      "down_ms": 2542
+      "probe_ms": 5,
+      "replay_ms": 1729,
+      "down_ms": 2662
     },
     {
       "how": "removed",
-      "point_age_ms": 3364,
-      "fed_again": 133965,
-      "compared": 99720,
+      "point_age_ms": 2169,
+      "fed_again": 91104,
+      "compared": 67789,
       "excused": 0,
-      "probe_ms": 8,
-      "replay_ms": 2139,
-      "down_ms": 2738
+      "probe_ms": 10,
+      "replay_ms": 1551,
+      "down_ms": 2260
     },
     {
       "how": "reset",
-      "point_age_ms": 3844,
-      "fed_again": 179950,
-      "compared": 133810,
+      "point_age_ms": 2865,
+      "fed_again": 115363,
+      "compared": 85928,
       "excused": 0,
-      "probe_ms": 6,
-      "replay_ms": 1953,
-      "down_ms": 4136
+      "probe_ms": 7,
+      "replay_ms": 1929,
+      "down_ms": 3925
     }
   ],
   "verdict": {
-    "pgbench_counted": 4642,
-    "history_holds": 4642,
+    "pgbench_counted": 4308,
+    "history_holds": 4308,
     "failed": 0,
     "clients_aborted": 0,
     "accounts_match_history": true,

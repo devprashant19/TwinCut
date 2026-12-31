@@ -11,21 +11,25 @@ const read = <T>(name: string) => JSON.parse(fs.readFileSync(at(`evidence/live/$
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
 const s = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const range = (ms: number[]) => `${(Math.min(...ms) / 1000).toFixed(1)} to ${s(Math.max(...ms))}`;
+const sum = (x: number[]) => x.reduce((a, b) => a + b, 0);
 const table = (head: string[], rows: (string | number)[][]) => [head, head.map((_, i) => (i && /^[*\d]/.test(String(rows[0]?.[i])) ? "---:" : "---")), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
 
 interface Verdict {
   acknowledged_writes: number;
+  counted: number;
   lost: number;
   forgotten: number | null;
   doubled: number;
   broken: number;
+  breaks: number;
   unanswered: number;
   connections: number;
-  longest_silence_s: number;
+  longest_wait_s: number;
 }
 interface Round {
   how: string;
   down_ms: number;
+  replay_ms: number;
   point_age_ms: number;
 }
 
@@ -41,11 +45,23 @@ interface Postgres {
 const postgres = { strict: read<Postgres>("postgres-strict"), free: read<Postgres>("postgres-free") };
 const faults = read<{ results: { fault: string; clients: string; verdict: Verdict }[] }>("faults");
 const rewind = read<{ verdict: { keys_before: number; keys_after_flushall: number; keys_after_rewind: number; took_ms: number } }>("rewind");
-const speed = read<{ rows: { way: string; connections: number; pipeline: number; requests_per_second: number; p50_ms: number }[] }>("speed");
+interface Workers {
+  workers: number;
+  dead_after_s: number;
+  rounds: (Round & { from: string; to: string; fed_again: number })[];
+  verdict: Verdict;
+}
+const workers = read<Workers>("workers");
+interface Speed { worker: string; rows: { way: string; connections: number; pipeline: number; requests_per_second: number; p50_ms: number; rounds: number[] }[] }
+const speed = read<Speed>("speed");
+// The same on a server with another processor, from another run.
+const elsewhere = read<Speed>("speed-elsewhere");
+const perSecond = (from: Speed, way: string, connections: number) => n(from.rows.find((r) => r.way === way && r.connections === connections && r.pipeline === 1)?.requests_per_second ?? NaN);
+const processor = (from: Speed) => from.worker.replace(/^\d+ x /, "").replace(/\((R|TM)\)/g, "").replace(/ \d+-Core Processor/, "").replace("INTEL XEON PLATINUM", "Intel Xeon Platinum");
 
 const tour = read<{ scenes: { lines: { who: string; text: string }[] }[] }>("tour");
 
-const runs = [...new Set([strict, plain, free, orders, postgres.strict, postgres.free, faults, rewind, speed, tour].map((r) => r.run))];
+const runs = [...new Set([strict, plain, free, orders, postgres.strict, postgres.free, faults, workers, rewind, speed, tour].map((r) => r.run))];
 const from = `Every figure on this page is from ${runs.map((r) => `[run ${r.split("/").at(-1)}](${r})`).join(", ")}, on servers that were installed for it. What the Redis clients wrote down was judged by [\`proof/check.py\`](proof/check.py), which shares no code with the rest. [\`live/report.ts\`](live/report.ts) writes the figures here from the files in [\`evidence/live\`](evidence/live).`;
 const kinds = [...new Set(strict.rounds.map((r) => r.how))].join(", ");
 
@@ -56,27 +72,29 @@ ${table(
   [
     ["Times the machine was lost", strict.rounds.length, plain.rounds],
     ["Writes that clients were told of", n(strict.verdict.acknowledged_writes), n(plain.verdict.acknowledged_writes)],
+    ["Values of a shared counter that they were told", n(strict.verdict.counted), n(plain.verdict.counted)],
     ["of those, gone afterwards", `**${n(strict.verdict.forgotten ?? NaN)}**`, n(plain.verdict.forgotten ?? NaN)],
-    ["Counter values given to two clients", `**${n(strict.verdict.doubled)}**`, n(plain.verdict.doubled)],
-    ["Connections broken", `**${strict.verdict.broken}** of ${strict.verdict.connections}`, "all, each time"],
-    ["Longest wait for an answer", `${strict.verdict.longest_silence_s.toFixed(1)} s`, `${plain.verdict.longest_silence_s.toFixed(1)} s`],
+    ["given to two clients", `**${n(strict.verdict.doubled)}**`, n(plain.verdict.doubled)],
+    ["Connections broken", `**${strict.verdict.broken}** of ${strict.verdict.connections}`, `${plain.verdict.breaks}, all ${plain.verdict.connections} at a time`],
+    ["Longest wait for an answer", `${strict.verdict.longest_wait_s.toFixed(1)} s`, `${plain.verdict.longest_wait_s.toFixed(1)} s`],
   ],
 )}
 
-The machine was away for ${range(strict.rounds.map((r) => r.down_ms))}, and the points it came back from were ${range(strict.rounds.map((r) => r.point_age_ms))} old. More was written in the other column because no gate stood in the way ([what it costs](#what-it-does-not-do)).`;
+The machine was away for ${range(strict.rounds.map((r) => r.down_ms))}, and the points it came back from were ${range(strict.rounds.map((r) => r.point_age_ms))} old. The copies went through the log ${Math.round(sum(strict.rounds.map((r) => r.point_age_ms)) / sum(strict.rounds.map((r) => r.replay_ms)))} times as fast as it was written, so the wait grows with the age of the point. More was written in the other column because no gate stood in the way ([what it costs](#what-it-does-not-do)).`;
 
 const o = orders.verdict;
 const other = `- **A shop in Node.js that keeps its orders in memory and calls a payment service**: ${orders.rounds.length} losses, ${n(o.confirmed ?? NaN)} orders confirmed, ${n(o.charges ?? NaN)} cards charged, ${o.charged_twice} charged twice, ${o.confirmed_and_not_stored} orders gone.
-- **Postgres 17 under pgbench, eight clients in the middle of transactions**:
+- **Postgres 17 under pgbench, eight clients in the middle of transactions** (\`pgbench -N\`: without the updates that wait for each other):
 
 ${table(
-  ["", "Losses", "Transactions pgbench counted", "Rows in the history table", "Clients cut off", "Transactions per second", "without the gate"],
+  ["", "Losses", "Transactions pgbench counted", "Rows in the history table", "Clients cut off", "Away for", "Transactions per second", "without the gate"],
   Object.entries(postgres).map(([turns, { rounds, verdict: v, transactions_per_second: tps }]) => [
     `\`--turns ${turns}\``,
     rounds.length,
     n(v.pgbench_counted),
     n(v.history_holds),
     v.clients_aborted,
+    range(rounds.map((r) => r.down_ms)),
     n(tps.gated),
     n(tps.direct),
   ]),
@@ -86,8 +104,18 @@ A transaction that had made a temporary table before the first loss was still op
 
 const broken = table(
   ["What was killed", "Clients", "Writes told", "Gone", "Doubled", "Longest wait"],
-  faults.results.map(({ fault, clients, verdict: v }) => [fault, clients, n(v.acknowledged_writes), v.forgotten ?? "?", v.doubled, `${v.longest_silence_s.toFixed(1)} s`]),
+  faults.results.map(({ fault, clients, verdict: v }) => [fault, clients, n(v.acknowledged_writes), v.forgotten ?? "?", v.doubled, `${v.longest_wait_s.toFixed(1)} s`]),
 );
+
+const x = workers.verdict;
+const moved = `On a cluster of ${workers.workers} workers the machine and its gate are kept apart, and we took the worker away that the machine was on:
+
+${table(
+  ["What happened to the worker", "The machine was on", "It came back on", "after", "from a point that was"],
+  workers.rounds.map((r) => [r.how, r.from, r.to, s(r.down_ms), `${s(r.point_age_ms)} old`]),
+)}
+
+Eight clients that never connect again were told of ${n(x.acknowledged_writes)} writes: ${x.forgotten} gone, ${x.doubled} doubled, ${x.broken} connections broken. Nearly all of the wait is Virtax making sure. It lets nobody remove a machine from a silent worker before it calls that worker dead, after ${workers.dead_after_s} s in this cluster and 30 s unless you say otherwise. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client.`;
 
 const w = rewind.verdict;
 const back = `- **Redis after \`FLUSHALL\`**: ${n(w.keys_before)} keys, then ${w.keys_after_flushall} that was written since. After \`twincut rewind\`, ${n(w.keys_after_rewind)} again, in ${s(w.took_ms)}.`;
@@ -105,16 +133,16 @@ const cost = `${table(
   ]),
 )}
 
-One connection waits ${speed.rows.find((r) => r.way === "strict" && r.connections === 1)?.p50_ms.toFixed(2)} ms for an answer instead of ${speed.rows.find((r) => r.way === "direct" && r.connections === 1)?.p50_ms.toFixed(2)} ms.`;
+Each figure is the middle one of ${speed.rows[0]?.rounds.length} rounds, on a virtual server with two cores of an ${processor(speed)} for everything. The processor matters much: on an ${processor(elsewhere)} ([run ${elsewhere.run.split("/").at(-1)}](${elsewhere.run})), eight connections had ${perSecond(elsewhere, "strict", 8)} through the gate and ${perSecond(elsewhere, "free", 8)} with free turns, of ${perSecond(elsewhere, "direct", 8)}. One connection waits ${speed.rows.find((r) => r.way === "strict" && r.connections === 1)?.p50_ms.toFixed(2)} ms for an answer instead of ${speed.rows.find((r) => r.way === "direct" && r.connections === 1)?.p50_ms.toFixed(2)} ms.`;
 
-const refusals = `In our test it came back ${free.recovered} times out of ${free.recovered + (free.refused ? 1 : 0)}${free.refused ? " and then refused every point, as it should when answers differ" : ""}: ${n(free.verdict.acknowledged_writes)} writes told, ${free.verdict.lost} lost, ${free.verdict.doubled} doubled.`;
+const refusals = `it came back ${free.recovered} times out of ${free.recovered + (free.refused ? 1 : 0)}${free.refused ? " and then refused every point, as it should when answers differ" : ""}: ${n(free.verdict.acknowledged_writes)} writes told, ${free.verdict.lost} lost, ${free.verdict.doubled} doubled.`;
 
 const keeper = (tour.scenes[0]?.lines ?? []).filter((l) => l.who === "keeper").map((l) => l.text);
 const loss = keeper.findIndex((l) => l.startsWith("LOST"));
 const said = ["```", ...keeper.slice(loss - 1, loss + 2), "```"].join("\n");
 
 let text = fs.readFileSync(at("README.md"), "utf8");
-for (const [name, figures] of Object.entries({ from, redis, said, other, broken, rewind: back, cost, refusals })) {
+for (const [name, figures] of Object.entries({ from, redis, said, other, broken, workers: moved, rewind: back, cost, refusals })) {
   const [begin, end] = [`<!-- ${name} -->\n`, `\n<!-- /${name} -->`];
   const [a, b] = [text.indexOf(begin), text.indexOf(end)];
   if (a < 0 || b < a) throw new Error(`README.md has no place for ${name}`);

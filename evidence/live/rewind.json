@@ -1,6 +1,6 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52841072652",
-  "commit": "f34ba1377d39bc0d9b144e2235983367c018ba8d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52883692752",
+  "commit": "3df1989870bdbb1bccf06a744ff42a58db02958b",
   "software": "redis 7.4, nothing on disk",
   "verdict": {
     "keys_before": 3000,
@@ -8,8 +8,8 @@
     "keys_after_rewind": 3000,
     "last_key": "3000",
     "written_after_flushall": "0",
-    "took_ms": 747,
-    "newest_point": "redis-myamye2b-2",
-    "came_back_from": "redis-myamye2b-2"
+    "took_ms": 501,
+    "newest_point": "redis-myaxg2jm-2",
+    "came_back_from": "redis-myaxg2jm-2"
   }
 }
