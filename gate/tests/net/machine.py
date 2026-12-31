@@ -13,7 +13,7 @@ def inq(s):
     import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x541b, b"\0" * 4))[0]
 
 class Conn:
-    def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin = s, b"", b"", b"", False, False, False
+    def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin, self.stream = s, b"", b"", b"", False, False, False, False
     def save(self):
         s = self.s
         try:
@@ -98,6 +98,16 @@ def handle(c, w):
         for _ in range(int(k)):
             s = socket.create_connection(SERVICE); s.setsockopt(1, 13, struct.pack("ii", 1, 0)); s.close()
         return b"+OK\r\n"
+    # Like a server that learns only from a failed write that nobody listens any more.
+    if op == "STREAM": c.stream = True; return b"+OK\r\n"
+    if op == "PART":
+        s = socket.create_connection(SERVICE); s.settimeout(5); got = b""
+        try:
+            s.sendall(b"part\n")
+            while (d := s.recv(100)): got += d
+            how = "end"
+        except OSError as e: how = type(e).__name__
+        s.close(); return b"+%s after %d\r\n" % (how.encode(), len(got))
     if op == "CONNS": return b":%d\r\n" % len(conns)
     if op == "QUIT": c.outb += b"+OK\r\n"; return None
     return b"-ERR\r\n"
@@ -106,14 +116,15 @@ def save(*_):
     # A machine's memory holds those as well that its kernel let in and the program has not seen yet.
     while select.select([l], [], [], 0)[0]: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
     saved = [c.save() for c in conns]
-    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c), k) for at, c, k in later]), open(name + ".part", "wb"))
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later]), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 if "--from" in sys.argv:
     data, saved, p, i, left, late = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
-    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j], k) for at, j, k in late]
+    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j] if j is not None else Conn(None), k) for at, j, k in late]
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
+open("up", "w").close()
 while "--one-by-one" in sys.argv:
     s, _ = l.accept(); b, q = b"", None
     while q is None and (d := s.recv(65536)): q, b = parse(b + d)
@@ -124,7 +135,8 @@ while True:
     if want: want.clear(); save()
     if doom and time.time() > doom: os._exit(1)
     for x in sorted(x for x in later if x[0] <= time.time()): later.remove(x); data[x[2]] = data.get(x[2], 0) + 1; x[1].outb += b":%d\r\n" % data[x[2]]
-    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .005 if later else .05)
+    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb and not c.stream], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .005 if later or any(c.stream for c in conns) else .05)
+    for c in conns: c.outb = c.outb or b"tick\r\n" * c.stream
     if l in r:
         s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
     for c in list(conns):
@@ -144,7 +156,7 @@ while True:
             if c.outb:
                 n = c.s.send(c.outb); c.sent = (c.sent + c.outb[:n])[-(4 << 20):]; c.outb = c.outb[n:]
             if c.quit and not c.outb and not c.fin: c.s.shutdown(1); c.fin = True
-            if c.ended and not c.outb and c not in payers and not any(x[1] is c for x in later):
+            if c.ended and not c.stream and not c.outb and c not in payers and not any(x[1] is c for x in later):
                 c.s.close(); conns.remove(c)
         except BlockingIOError: pass
-        except OSError as e: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); payers[:] = [p for p in payers if p is not c]
+        except OSError as e: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); c.outb, payers[:] = b"", [p if p is not c else Conn(None) for p in payers]

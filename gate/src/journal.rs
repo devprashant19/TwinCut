@@ -55,6 +55,10 @@ pub enum Entry {
         id: Id,
         at: u64,
     },
+    Break {
+        id: Id,
+        at: u64,
+    },
     Closed {
         id: Id,
     },
@@ -181,6 +185,7 @@ impl Entry {
                 o.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
             }
             Entry::Cut { id, lsn } => o.n(14).n(*id).n(*lsn),
+            Entry::Break { id, at } => o.n(16).n(*id).n(*at),
             Entry::Kernel(by) => o.n(15).n(u64::from(by[0])).n(u64::from(by[1])),
         };
         o.0
@@ -231,6 +236,7 @@ impl Entry {
             },
             14 => Entry::Cut { id: i.n()?, lsn: i.n()? },
             15 => Entry::Kernel([i.n()? as u32, i.n()? as u32]),
+            16 => Entry::Break { id: i.n()?, at: i.n()? },
             _ => return None,
         };
         i.0.is_empty().then_some(e)

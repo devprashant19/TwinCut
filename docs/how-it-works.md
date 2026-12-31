@@ -18,7 +18,8 @@ What the cursor does at each record:
 | Bytes out | Waits until the copy has said them, and compares |
 | A client connected | Connects, unless the copy already holds that connection |
 | The machine connected | Waits until the copy does it too |
-| An end or a break | The same, on the side that it came from |
+| An end | The same, on the side that it came from |
+| A break | Breaks the connection off on the machine's side, once everything before it was sent |
 
 Three rules hold at every step:
 
@@ -63,6 +64,14 @@ So the gate does two things. It connects to each port one client at a time, in t
 An attempt that was dropped would be repeated by the kernel after one second, then two. The gate notices sooner: when the machine answers a look that began after the attempt, the attempt was dropped, and the gate tries again at once.
 
 A point can be taken while clients are at the door. The gate notes which, since the copy does not have to know them.
+
+## Ends and breaks
+
+A connection can end, or it can break, and the machine is told which. A server that takes half of an answer for all of it would do something else than it should. One that is never told that its client left would talk to nobody for ever.
+
+A break is delivered like anything else in the log, but it differs in one way: a reset takes with it what was not sent yet. The log says that the machine got those bytes, so the gate waits until its kernel has sent them. A client that breaks off while its request is in the machine keeps its turn until the answer begins or the patience is over. The break would hide that answer, and then nobody could say when the next request may follow.
+
+Some are gone without a word, because their host lost its power or its network. The machine could never find out by itself, because the gate's kernel answers in their place when it asks. So the gate asks the clients and services, and after 60 seconds without an answer it takes the connection for broken.
 
 ## Turns
 

@@ -39,10 +39,14 @@ class Lab:
             for line in s.makefile("rb"):
                 if line.startswith(b"flood"): return [s.sendall(bytes(1 << 20)) for _ in range(600)]
                 if line.startswith(b"mute"): continue
+                if line.startswith(b"part"): s.sendall(b"half of an ans"); time.sleep(.2); return broken(s)
                 self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
         except OSError: pass  # The machine at the other end was killed.
     def start(self, *a):
-        p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a")); time.sleep(.25); return p
+        p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a"))
+        # A machine from a point has its connections from the first moment. This one has to make them first.
+        while p.poll() is None and not os.path.exists(self.dir + "/up"): time.sleep(.005)
+        os.remove(self.dir + "/up"); return p
     def start_gate(self, *more):
         p = subprocess.Popen(["ip", "netns", "exec", "gate", GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001",
                               "--control", self.dir + "/ctl", *self.flags, *more], stderr=open(self.dir + "/gate.err", "a"))
@@ -98,6 +102,7 @@ def hear(s, end=b"\r\n"):
         if not d: raise EOFError(b)
         b += d
     return b
+def broken(s): s.setsockopt(1, 13, struct.pack("ii", 1, 0)); s.shutdown(0); s.close()
 def good(v, l): assert v["ok"], (v, l.why); return v
 
 def under_load(l):
@@ -401,8 +406,33 @@ def mute(l):
 def orphan(l):
     "a keeper dies while it takes a point: clients that end wait for a while and not for ever"
     assert "error" not in l.ctl("mark-begin", "p"); s = talk("NOTE", "n"); s.shutdown(1); s.settimeout(20); t = time.time(); assert s.recv(9) == b""; t = time.time() - t; assert 5 < t < 12, t; assert "not marked" in l.ctl("mark-end", "p")["error"]; return f"{t:.1f} s"
+def vanished(l):
+    "the hosts of 20 clients are gone without a word: the machine is told, also of those that wait for an answer"
+    sh("ip addr add 10.77.0.9/24 dev c0"); cs = [socket.create_connection(("10.77.0.2", 6379), timeout=15, source_address=("10.77.0.9", 0)) for _ in range(20)]
+    for c in cs: talk("INCR", "a", s=c); hear(c)
+    talk("NEVER", s=cs[0]); w = talk("CONNS"); assert hear(w) == b":21\r\n"; sh("ip addr del 10.77.0.9/24 dev c0"); t = time.time()
+    while (n := hear(talk("CONNS", s=w))) != b":1\r\n": assert time.time() < t + 15, n; time.sleep(.2)
+    t = time.time() - t; assert t > 4, t; p = l.point(); l.die(); s = l.recover(p); assert s["state"] == "live", s; assert hear(talk("CONNS", s=w)) == b":1\r\n"; return f"{t:.1f} s"
+def streams(l):
+    "clients leave while the machine goes on talking to them: it is told, and a copy hears of it at the same place"
+    p = l.point(); cs = [talk("STREAM") for _ in range(5)]; [hear(c) for c in cs]; w = talk("CONNS"); assert hear(w) == b":6\r\n"; [c.close() for c in cs]; t = time.time()
+    while (n := hear(talk("CONNS", s=w))) != b":1\r\n": assert time.time() < t + 5, n; time.sleep(.05)
+    t = time.time() - t; l.die(); s = l.recover(p); assert s["state"] in ("live", "refused"), s; return f"{t:.2f} s, then {s['state']}"
+def half(l):
+    "a service breaks off in the middle of an answer, or is not there: neither passes for an end, also in a replay"
+    p = l.point(); s = talk("PART"); assert (a := hear(s)) == b"+ConnectionResetError after 14\r\n", a; l.server.shutdown(2); l.server.close(); assert (a := hear(talk("PART", s=s))) in (b"+ConnectionResetError after 0\r\n", b"+BrokenPipeError after 0\r\n"), a
+    l.die(); r = l.recover(p); assert r["state"] == "live", r; l.server = socket.create_server(("10.77.0.1", 9001)); return hear(talk("INCR", "a", s=s)).decode().strip()
+def breakers(l):
+    "clients break off all the time, most of them before they have their answer, and the machine dies"
+    l.clients(); stop = time.time() + 5; n = [0]
+    def one(r):
+        while time.time() < stop:
+            try: s = talk("INCR", "z"); r.random() < .3 and hear(s); time.sleep(r.random() * .02); broken(s); n[0] += 1
+            except OSError: pass
+    ts = [threading.Thread(target=one, args=(random.Random(i),)) for i in range(4)]; [t.start() for t in ts]; time.sleep(1); p = l.point(); time.sleep(1.5); l.die(); time.sleep(.2); r = l.recover(p); assert r["state"] == "live", r
+    [t.join() for t in ts]; v = good(l.verdict(), l); w = talk("CONNS"); c = hear(w); assert c == b":1\r\n", c; assert 0 < int(hear(talk("INCR", "z", s=w))[1:]) <= n[0] + 1; return f"{n[0]} broke off, {v['acknowledged_writes']} writes"
 
-TESTS = dict(slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
 failed = 0

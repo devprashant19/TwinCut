@@ -35,6 +35,8 @@ struct Socket {
     unsent: VecDeque<u8>,
     heard_end: bool,
     ended: bool,
+    /// Its kernel forgot it. What came in before that can still be read.
+    broken: bool,
 }
 
 /// Counts orders. `add` answers with the shared count; `pay` asks the service first; `quit` ends.
@@ -57,6 +59,10 @@ impl Machine {
     /// Handles one byte of one connection.
     fn step(&mut self, id: Id) {
         let Some(byte) = self.sockets.get_mut(&id).and_then(|s| s.unread.pop_front()) else {
+            if self.sockets.get(&id).is_some_and(|s| s.broken) {
+                self.sockets.remove(&id);
+                return;
+            }
             if let Some(s) = self.sockets.get_mut(&id).filter(|s| s.heard_end && !s.ended)
                 && !self.payers.contains(&id)
             {
@@ -74,7 +80,9 @@ impl Machine {
             let payer = self.payers.pop_front().expect("an answer nobody asked for");
             self.count += 1;
             let answer = format!("{line} {}\n", self.count);
-            self.sockets.get_mut(&payer).unwrap().unsent.extend(answer.bytes());
+            if let Some(s) = self.sockets.get_mut(&payer) {
+                s.unsent.extend(answer.bytes());
+            }
         } else if let Some(order) = line.strip_prefix("pay ") {
             self.payers.push_back(id);
             self.to_service.extend(format!("charge {order}\n").bytes());
@@ -112,6 +120,9 @@ struct Client {
     leaves: bool,
     left: bool,
     said_bye: bool,
+    /// It broke off, and this many of its requests may have been counted without a word to anyone.
+    broke: bool,
+    owed: u64,
     /// It asked for something that never comes.
     waits: bool,
     /// Its connection broke while it waited for an answer, because the machine died of the question, or
@@ -141,6 +152,7 @@ struct World {
     now: u64,
     deaths: u64,
     cuts: u64,
+    broke: u64,
     /// Requests that were taken out and killed nobody.
     innocent: u64,
     /// The machine has a request that it will not answer. Time goes by until the next one may ask.
@@ -173,6 +185,7 @@ impl World {
             now: 0,
             deaths: 0,
             cuts: 0,
+            broke: 0,
             innocent: 0,
             idle: false,
             disk: Vec::new(),
@@ -207,7 +220,16 @@ impl World {
                             self.core.near_closed(id);
                         }
                     }
-                    Action::ResetNear(id) | Action::DropNear(id) => {
+                    Action::ResetNear(id) => {
+                        self.door.retain(|waits| *waits != id);
+                        self.settle(id);
+                        self.wire.remove(&id);
+                        self.wire_end.remove(&id);
+                        if let Some(s) = self.machine.as_mut().and_then(|m| m.sockets.get_mut(&id)) {
+                            s.broken = true;
+                        }
+                    }
+                    Action::DropNear(id) => {
                         self.door.retain(|waits| *waits != id);
                         self.wire.remove(&id);
                         self.wire_end.remove(&id);
@@ -228,6 +250,10 @@ impl World {
                         }
                         let c = self.clients.get_mut(&id).unwrap();
                         c.ready = false;
+                        if c.broke {
+                            self.core.far_silent(id);
+                            continue;
+                        }
                         let n = if self.hasty { 1 + self.rng.below(40) as usize } else { usize::MAX }.min(c.outbox.len());
                         let bytes: Vec<u8> = c.outbox.drain(..n).collect();
                         let (more, left) = (!c.outbox.is_empty(), c.left);
@@ -249,12 +275,17 @@ impl World {
                         if Some(id) == self.service {
                             self.service_in.extend(bytes);
                         } else {
-                            self.clients.get_mut(&id).unwrap().inbox.extend(bytes);
+                            let c = self.clients.get_mut(&id).unwrap();
+                            assert!(!c.broke, "client {id} is not there any more");
+                            c.inbox.extend(bytes);
                         }
                     }
                     Action::EndFar(id) => {
                         if let Some(c) = self.clients.get_mut(&id) {
-                            assert!(c.left || c.said_bye || String::from_utf8_lossy(&c.inbox).contains("bye\n"), "client {id} was cut off");
+                            assert!(
+                                !c.broke && (c.left || c.said_bye || String::from_utf8_lossy(&c.inbox).contains("bye\n")),
+                                "client {id} was cut off"
+                            );
                         }
                     }
                     Action::ResetFar(id) => {
@@ -262,6 +293,7 @@ impl World {
                         assert!(!c.asked.is_empty(), "client {id} was reset, and waited for nothing");
                         self.innocent += u64::from(!c.asked.iter().any(|a| a.starts_with("boom")));
                         c.reset = true;
+                        c.owed = 0;
                         c.asked.clear();
                         c.to_ask.clear();
                         self.cuts += 1;
@@ -306,6 +338,9 @@ impl World {
             self.machine.as_mut().expect("nobody waits at the door of a dead machine").sockets.insert(id, Socket::default());
             self.core.near_connected(id);
             self.act();
+        }
+        if !self.calm && self.rng.below(150) == 0 {
+            self.break_off();
         }
         match self.rng.below(if self.calm { 86 } else { 100 }) {
             0..15 => {
@@ -356,7 +391,7 @@ impl World {
                 // The program works.
                 let n = 1 + self.rng.below(20);
                 for _ in 0..n {
-                    let busy = |s: &Socket| !s.unread.is_empty() || (s.heard_end && !s.ended);
+                    let busy = |s: &Socket| !s.unread.is_empty() || (s.heard_end && !s.ended) || s.broken;
                     let ids = self.machine.iter().flat_map(|m| m.sockets.iter().filter(|(_, s)| busy(s)).map(|(id, _)| *id)).collect();
                     if let (Some(id), Some(m)) = (self.pick(ids), self.machine.as_mut()) {
                         m.step(id);
@@ -378,7 +413,7 @@ impl World {
                 let ids = self
                     .machine
                     .iter()
-                    .flat_map(|m| m.sockets.iter().filter(|(_, s)| !s.unsent.is_empty() || s.ended).map(|(id, _)| *id))
+                    .flat_map(|m| m.sockets.iter().filter(|(_, s)| !s.broken && (!s.unsent.is_empty() || s.ended)).map(|(id, _)| *id))
                     .collect();
                 if let Some(id) = self.pick(ids) {
                     let n = 1 + self.rng.below(30);
@@ -495,6 +530,24 @@ impl World {
         self.reread += 1;
     }
 
+    /// The host of a client is gone, or it had enough. What the gate has not read is gone with it.
+    fn break_off(&mut self) {
+        self.collect();
+        let ids = self.clients.iter().filter(|(_, c)| !c.broke && !c.reset && !c.said_bye).map(|(id, _)| *id).collect();
+        let Some(id) = self.pick(ids) else { return };
+        let c = self.clients.get_mut(&id).unwrap();
+        if !self.hasty && !c.outbox.is_empty() {
+            c.asked.clear();
+        }
+        c.broke = true;
+        c.owed = c.asked.len() as u64;
+        c.outbox.clear();
+        c.to_ask.clear();
+        self.core.far_broke(id);
+        self.broke += 1;
+        self.act();
+    }
+
     /// With everything on the wire.
     fn die(&mut self) {
         self.machine = None;
@@ -542,15 +595,15 @@ impl World {
             .into_iter()
             .map(|id| {
                 let answer = match copy.sockets.get(&id) {
-                    Some(s) => Answer::Holds { read: s.read, written: s.written },
-                    None => Answer::Unknown,
+                    Some(s) if !s.broken => Answer::Holds { read: s.read, written: s.written },
+                    _ => Answer::Unknown,
                 };
                 (id, answer)
             })
             .collect();
         // Bytes the copy had written but the gate had not logged are sent again by its TCP.
         self.core.restored(&name, false, &answers).unwrap_or_else(|e| panic!("{name}: {e}"));
-        for (id, s) in &mut copy.sockets {
+        for (id, s) in copy.sockets.iter_mut().filter(|(_, s)| !s.broken) {
             let logged = self.core.conns.get(id).map_or(s.written, |c| c.written);
             assert!(s.written <= logged || self.core.conns[id].output.end() == logged, "a gap on connection {id}");
         }
@@ -587,12 +640,12 @@ impl World {
                 self.recover(false);
             }
             self.step();
-            if self.clients.values().all(|c| c.to_ask.is_empty() && (c.waits || c.asked.is_empty())) {
+            if self.clients.values().all(|c| c.to_ask.is_empty() && (c.waits || c.broke || c.asked.is_empty())) {
                 break;
             }
         }
         let mut numbers: Vec<u64> = self.clients.values().flat_map(|c| c.numbers.iter().copied()).collect();
-        let unanswered: usize = self.clients.values().map(|c| c.to_ask.len() + if c.waits { 0 } else { c.asked.len() }).sum();
+        let unanswered: usize = self.clients.values().map(|c| c.to_ask.len() + if c.waits || c.broke { 0 } else { c.asked.len() }).sum();
         if unanswered > 0 {
             for (id, c) in self.clients.iter().filter(|(_, c)| !c.asked.is_empty() || !c.to_ask.is_empty()) {
                 let k = &self.core.conns[id];
@@ -612,8 +665,10 @@ impl World {
         }
         assert_eq!(unanswered, 0, "state {:?}, cursor {} of {}", self.core.state, self.core.cursor(), self.core.end());
         numbers.sort_unstable();
-        let right: Vec<u64> = (1..=numbers.len() as u64).collect();
-        assert_eq!(numbers, right, "an answer is missing or was given twice");
+        // A number is missing only where its client was not there any more to hear it.
+        let owed: u64 = self.clients.values().map(|c| c.owed).sum();
+        assert!(numbers.windows(2).all(|n| n[0] < n[1]), "an answer was given twice");
+        assert!(numbers.last().is_none_or(|last| *last <= numbers.len() as u64 + owed), "an answer is missing");
         let mut charges = self.charges.clone();
         charges.sort();
         charges.dedup();
@@ -641,21 +696,21 @@ fn run(seed: u64, turns: Turns) -> World {
 #[test]
 fn no_answer_is_lost_or_given_twice() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
-    let (mut deaths, mut cuts, mut innocent, mut reread, mut given_up) = (0, 0, 0, 0, 0);
+    let (mut deaths, mut cuts, mut broke, mut innocent, mut reread, mut given_up) = (0, 0, 0, 0, 0, 0);
     for seed in 1..=seeds {
         let r = std::panic::catch_unwind(|| {
             let mut w = run(seed, Turns::Strict { patience: PATIENCE });
             assert!(!matches!(w.core.state, State::Refused(_)), "{:?}", w.core.state);
             w.finish();
-            (w.deaths, w.cuts, w.innocent, w.reread, w.given_up)
+            (w.deaths, w.cuts, w.broke, w.innocent, w.reread, w.given_up)
         });
-        let (d, c, i, r, g) = r.unwrap_or_else(|_| panic!("seed {seed}"));
-        (deaths, cuts, innocent, reread, given_up) = (deaths + d, cuts + c, innocent + i, reread + r, given_up + g);
+        let (d, c, b, i, r, g) = r.unwrap_or_else(|_| panic!("seed {seed}"));
+        (deaths, cuts, broke, innocent, reread, given_up) = (deaths + d, cuts + c, broke + b, innocent + i, reread + r, given_up + g);
     }
     println!(
-        "{seeds} runs, {deaths} deaths, {cuts} requests taken out ({innocent} of them killed nobody), {reread} logs read again, {given_up} times over the limit"
+        "{seeds} runs, {deaths} deaths, {cuts} requests taken out ({innocent} of them killed nobody), {broke} clients that broke off, {reread} logs read again, {given_up} times over the limit"
     );
-    assert!(deaths > seeds && cuts > 0 && reread > seeds && given_up > 0);
+    assert!(deaths > seeds && cuts > 0 && broke > seeds && reread > seeds && given_up > 0);
 }
 
 fn refused_or_right(turns: Turns) {

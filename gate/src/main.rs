@@ -20,6 +20,7 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --control SOCKET        where to take commands (/run/twincut-gate.sock)
       --probe-timeout MS      how long a restored machine may take to answer (15000)
       --stall MS              how long a replay may stand still (10000)
+      --silence S             how long a client or service may be gone without a word (60)
   twincut-gate ctl [--control SOCKET] COMMAND
       status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
       restored POINT [paced] [by KEEPER]
@@ -56,6 +57,7 @@ fn run(args: &[String]) -> Result<(), String> {
         resume: false,
         probe_timeout: 15_000,
         stall: 10_000,
+        silence: 60,
         limit: 128 << 20,
     };
     let (mut patience, mut free) = (1000, false);
@@ -92,6 +94,9 @@ fn run(args: &[String]) -> Result<(), String> {
             "--probe-timeout" => config.probe_timeout = number(value()?)?,
             "--hold" => config.limit = number(value()?)?.max(1) << 20,
             "--stall" => config.stall = number(value()?)?,
+            "--silence" => {
+                config.silence = value()?.parse().ok().filter(|s| (1..=30_000).contains(s)).ok_or("--silence: 1 to 30000 seconds")?
+            }
             other => return Err(format!("{other}?\n\n{USAGE}")),
         }
     }

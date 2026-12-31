@@ -142,6 +142,18 @@ fn no_delay(fd: RawFd) {
     let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, &1);
 }
 
+/// Has the kernel ask a peer that says nothing whether it is still there, and give it up once it has not
+/// answered for that many seconds. Our kernel answers for the peer when the machine's asks, so the
+/// machine would never find out by itself.
+pub fn keep_asking(fd: RawFd, seconds: u32) {
+    let (first, then) = ((seconds / 2).max(1) as i32, (seconds / 6).max(1) as i32);
+    // Without it, those that vanish stay until the machine is sent something for them.
+    let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, &first);
+    let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, &then);
+    let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_KEEPCNT, &3);
+    let _ = set(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE, &1);
+}
+
 pub fn take_error(fd: RawFd) -> Option<Error> {
     match get(fd, libc::SOL_SOCKET, libc::SO_ERROR, 0i32) {
         Ok(0) => None,
@@ -155,6 +167,15 @@ pub fn unacknowledged(fd: RawFd) -> u64 {
     let mut n = 0i32;
     // SAFETY: TIOCOUTQ writes one int.
     unsafe { libc::ioctl(fd, libc::TIOCOUTQ, &mut n) };
+    n.max(0) as u64
+}
+
+/// Bytes, and an end, that the kernel has not sent for the first time yet.
+pub fn unsent(fd: RawFd) -> u64 {
+    const SIOCOUTQNSD: libc::c_ulong = 0x894b;
+    let mut n = 0i32;
+    // SAFETY: SIOCOUTQNSD writes one int.
+    unsafe { libc::ioctl(fd, SIOCOUTQNSD as _, &mut n) };
     n.max(0) as u64
 }
 

@@ -41,7 +41,11 @@ pub enum Kind {
     },
     InEnd,
     OutEnd,
+    /// The machine broke it off, or what followed was left out.
     Reset,
+    /// The far side broke off, without an end or after one. The machine is told so as well: it could
+    /// otherwise take half of an answer for all of it, or go on talking to nobody.
+    Break,
     /// Taken back: it came from a copy that was refused or lost before it caught up.
     Void,
 }
@@ -62,6 +66,7 @@ pub enum Action {
     EndNear(Id),
     /// Both directions ended. Report [`Core::near_closed`] once the machine acknowledged it all.
     CloseNear(Id),
+    /// Break it off, once everything before that is on its way.
     ResetNear(Id),
     /// Close without a word on the wire.
     DropNear(Id),
@@ -91,6 +96,7 @@ pub struct Conn {
     pub opened: Lsn,
     pub in_end: Option<Lsn>,
     pub out_end: Option<Lsn>,
+    /// Where it broke, on either side.
     pub reset: Option<Lsn>,
     /// Both directions ended and the machine acknowledged all of it.
     pub closed: Option<Lsn>,
@@ -318,6 +324,7 @@ struct LeftOut {
     input: Vec<u8>,
     in_end: Option<Lsn>,
     closed: Option<Lsn>,
+    reset: Option<Lsn>,
     end_held: bool,
     records: Vec<(Lsn, Kind)>,
 }
@@ -525,6 +532,7 @@ impl Core {
                 Kind::InEnd => Entry::InEnd { id, at },
                 Kind::OutEnd => Entry::OutEnd { id, at },
                 Kind::Reset => Entry::Reset { id, at },
+                Kind::Break => Entry::Break { id, at },
                 Kind::Void => Entry::Gap { at },
             })?;
         }
@@ -587,6 +595,10 @@ impl Core {
                 record(id, Kind::Reset, at);
                 self.conn(id).reset = Some(lsn);
             }
+            Entry::Break { id, at } => {
+                record(id, Kind::Break, at);
+                self.conn(id).reset = Some(lsn);
+            }
             Entry::Closed { id } => {
                 if let Some(c) = self.conns.get_mut(&id) {
                     c.closed.get_or_insert(lsn);
@@ -637,7 +649,7 @@ impl Core {
         self.cursor = self.cursor.max(self.first);
     }
 
-    /// Writes down the ends of the far sides that can be delivered now. An end waits while a point is
+    /// Writes down the ends and breaks of the far sides that can be delivered now. An end waits while a point is
     /// taken, since the kernel in that point could not say whether it heard it. And it waits until the
     /// machine has let its connection in: nothing else could be delivered before that.
     fn log_ends(&mut self) {
@@ -645,18 +657,31 @@ impl Core {
             return;
         }
         for id in std::mem::take(&mut self.to_end) {
-            let Some(c) = self.conns.get(&id).filter(|c| (c.end_held || c.far_gone) && c.in_end.is_none() && c.reset.is_none()) else {
+            let Some(c) = self.conns.get(&id).filter(|c| c.reset.is_none()) else {
                 continue;
             };
-            if !c.is_through() {
+            let ends = c.end_held && c.in_end.is_none();
+            let breaks = c.far_gone && !((ends || c.in_end.is_some()) && c.out_end.is_some());
+            if (ends || breaks) && !c.is_through() {
                 self.to_end.insert(id);
                 continue;
             }
-            let lsn = self.append(id, Kind::InEnd);
-            let c = self.conn(id);
-            (c.in_end, c.end_held) = (Some(lsn), false);
-            if c.out_end.is_some() {
-                self.end_turn(id);
+            // Its last request is answered first, or its turn runs out. A break would hide the answer from
+            // us, and nobody could say when the next request may follow.
+            let answers = self.turn.as_ref().is_some_and(|t| t.id == id && t.asked);
+            if ends {
+                let lsn = self.append(id, Kind::InEnd);
+                let c = self.conn(id);
+                (c.in_end, c.end_held) = (Some(lsn), false);
+                if c.out_end.is_some() {
+                    self.end_turn(id);
+                }
+            }
+            if breaks && answers {
+                self.to_end.insert(id);
+            } else if breaks {
+                let lsn = self.append(id, Kind::Break);
+                self.conn(id).reset = Some(lsn);
             }
         }
     }
@@ -699,13 +724,28 @@ impl Core {
             return;
         };
         c.end_held = true;
+        self.over_there(id);
+    }
+
+    /// The far side broke off, or was never there.
+    pub fn far_broke(&mut self, id: Id) {
+        let Some(c) = self.conns.get_mut(&id) else {
+            return;
+        };
+        c.far_up = false;
+        c.far_gone = true;
+        self.over_there(id);
+    }
+
+    fn over_there(&mut self, id: Id) {
         self.to_end.insert(id);
         self.log_ends();
         // Its last request may still be on the way through the machine, and then nobody may overtake it.
         // An end alone is soon dealt with, and most software has nothing to say to it.
         if let Some(t) = self.turn.as_mut().filter(|t| t.id == id && !t.asked) {
             t.until = t.until.min(self.now + END_PATIENCE_MS);
-            if self.conns.get(&id).is_some_and(|c| c.end_held) {
+            // Nobody waits for an end that cannot be told yet, and to a break there is no answer.
+            if self.conns.get(&id).is_none_or(|c| c.end_held || c.far_gone) {
                 self.turn = None;
             }
         }
@@ -716,15 +756,6 @@ impl Core {
     pub fn far_silent(&mut self, id: Id) {
         self.end_turn(id);
         self.admit();
-    }
-
-    /// The far side broke off. The machine sees a normal end, so that a replay sees the same.
-    pub fn far_broke(&mut self, id: Id) {
-        if let Some(c) = self.conns.get_mut(&id) {
-            c.far_up = false;
-            c.far_gone = true;
-        }
-        self.far_ended(id);
     }
 
     pub fn far_connected(&mut self, id: Id) {
@@ -808,6 +839,7 @@ impl Core {
             let to = c.output.end();
             self.append(id, Kind::Out { from, to });
             self.end_turn(id);
+            self.log_ends();
         }
         self.advance();
     }
@@ -830,6 +862,7 @@ impl Core {
             let lsn = self.append(id, Kind::OutEnd);
             self.conn(id).out_end = Some(lsn);
             self.end_turn(id);
+            self.log_ends();
         }
         self.ended.push_back(self.now);
         if self.ended.len() > MOST_REMEMBERED + 1 {
@@ -915,7 +948,7 @@ impl Core {
                 Kind::Open => c.near == Near::Up,
                 Kind::In { to, .. } => sure[&r.id] >= to,
                 Kind::InEnd => sure[&r.id] > c.input.end(),
-                Kind::Out { .. } | Kind::OutEnd | Kind::Reset | Kind::Void => true,
+                Kind::Out { .. } | Kind::OutEnd | Kind::Reset | Kind::Break | Kind::Void => true,
             }
         };
         let low = self.records().find(|(_, r)| !certain(r)).map_or(self.end(), |(lsn, _)| lsn).min(self.cursor);
@@ -1071,6 +1104,9 @@ impl Core {
                         answering.insert(r.id, r.at);
                     }
                 }
+                // The machine did not die of a request that it broke off. A client that broke off itself
+                // may still have asked for just that.
+                Kind::Reset => *asks = Asks::default(),
                 _ => {}
             }
         }
@@ -1085,7 +1121,7 @@ impl Core {
         let before = std::mem::take(&mut self.suspects);
         // A point that may hold the request would bring it back.
         let oldest = self.points.iter().filter_map(|p| p.end).min().unwrap_or(Lsn::MAX);
-        let waits = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.reset.is_none() && c.out_end.is_none());
+        let waits = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.out_end.is_none());
         for (id, asks) in open.iter().filter(|(id, _)| waits(id)) {
             for (at, came) in asks.since.into_iter().chain(asks.behind).filter(|(at, _)| *at >= oldest) {
                 let first = Suspect { times: 0, fresh: self.now < came + FRESH_MS, word: last_word, answer: last_answer };
@@ -1154,7 +1190,7 @@ impl Core {
             }
             let c = self.conn(o.id);
             c.input.push(&o.input);
-            (c.in_end, c.closed, c.end_held, c.reset, c.near) = (o.in_end, o.closed, o.end_held, None, Near::None);
+            (c.in_end, c.closed, c.end_held, c.reset, c.near) = (o.in_end, o.closed, o.end_held, o.reset, Near::None);
         }
         self.points.extend(t.points);
     }
@@ -1199,7 +1235,8 @@ impl Core {
         let input = c.input.copy(from, c.input.end());
         c.input.cut(from);
         let later = |end: &mut Option<Lsn>| end.take_if(|at| *at >= lsn);
-        let o = LeftOut { id, lsn, input, in_end: later(&mut c.in_end), closed: later(&mut c.closed), end_held: c.end_held, records };
+        let (in_end, closed, broke) = (later(&mut c.in_end), later(&mut c.closed), later(&mut c.reset));
+        let o = LeftOut { id, lsn, input, in_end, closed, reset: broke, end_held: c.end_held, records };
         (c.end_held, c.reset) = (false, Some(reset));
         o
     }
@@ -1449,6 +1486,7 @@ impl Core {
             } else {
                 self.overtaken += u64::from(t.asked);
                 self.turn = None;
+                self.log_ends();
             }
         }
         let due = self.pace.and_then(|pace| self.at_cursor().map(|r| r.at + pace)).unwrap_or(0);
@@ -1500,6 +1538,7 @@ impl Core {
             Kind::InEnd => Entry::InEnd { id, at: self.now },
             Kind::OutEnd => Entry::OutEnd { id, at: self.now },
             Kind::Reset => Entry::Reset { id, at: self.now },
+            Kind::Break => Entry::Break { id, at: self.now },
             Kind::Void => unreachable!("records are only voided later"),
         });
         lsn
@@ -1636,9 +1675,12 @@ impl Core {
                         break;
                     }
                 }
-                Kind::Reset => {
+                Kind::Reset | Kind::Break => {
                     self.actions.push(Action::ResetNear(r.id));
                     c.near = Near::Gone;
+                    // What it said beyond the log before it knew of the break was for nobody.
+                    c.early.clear();
+                    (c.early_end, c.early_reset) = (false, false);
                 }
                 Kind::Void => {}
             }

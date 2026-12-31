@@ -321,7 +321,7 @@ fn a_client_that_leaves_from_the_door_holds_nobody_up() {
     ask(&mut c, a, b"q\n");
     assert_eq!(c.cursor(), c.end(), "the machine got the question");
     c.near_connected(x);
-    assert!(drain(&mut c).contains(&Action::EndNear(x)));
+    assert!(drain(&mut c).contains(&Action::ResetNear(x)));
 }
 
 #[test]
@@ -721,4 +721,153 @@ fn a_visit_after(before: usize) -> std::time::Duration {
 fn those_who_left_long_ago_slow_nobody_down() {
     let (few, many) = (a_visit_after(100), a_visit_after(20_000));
     assert!(many < few * 20, "{few:?} with a hundred in the log, {many:?} with twenty thousand");
+}
+
+fn service(c: &mut Core) -> Id {
+    let s = c.near_opened(9001);
+    assert!(drain(c).contains(&Action::ConnectFar(s)));
+    c.far_connected(s);
+    s
+}
+
+#[test]
+fn half_an_answer_does_not_pass_for_a_whole_one() {
+    let mut c = core();
+    point(&mut c, "p");
+    let s = service(&mut c);
+    c.near_bytes(s, b"get\n");
+    c.far_ready(s);
+    c.far_bytes(s, b"half of an ans");
+    drain(&mut c);
+    c.far_broke(s);
+    assert_eq!(drain(&mut c), [Action::ResetNear(s)], "a break, and not an end");
+    // A copy asks again, gets the same half, and sees the same break.
+    c.lost();
+    back(&mut c, "p", false, &[]);
+    assert_eq!(c.near_opened(9001), s);
+    c.near_bytes(s, b"get\n");
+    assert_eq!(drain(&mut c), [Action::SendNear(s, b"half of an ans".into()), Action::ResetNear(s)]);
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_service_that_is_not_there_is_not_one_that_has_nothing_to_say() {
+    let mut c = core();
+    let s = c.near_opened(9001);
+    drain(&mut c);
+    c.far_broke(s);
+    assert_eq!(drain(&mut c), [Action::ResetNear(s)]);
+}
+
+#[test]
+fn a_machine_that_talks_to_a_client_that_left_is_told() {
+    let mut c = core();
+    let a = client(&mut c);
+    ask(&mut c, a, b"stream\n");
+    c.near_bytes(a, b"tick\n");
+    c.far_ended(a);
+    drain(&mut c);
+    c.near_bytes(a, b"tick\n");
+    drain(&mut c);
+    // The client's kernel answers that with a reset.
+    c.far_broke(a);
+    assert_eq!(drain(&mut c), [Action::ResetNear(a)]);
+    c.near_bytes(a, b"tick\n");
+    assert_eq!(c.conns[&a].output.end(), 10, "what it said before it knew is for nobody");
+}
+
+#[test]
+fn a_break_waits_for_the_answer_to_the_last_request() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    ask(&mut c, a, b"incr\n");
+    c.far_broke(a);
+    c.far_ready(b);
+    assert_eq!(drain(&mut c), [], "the next request could overtake it otherwise");
+    c.near_bytes(a, b":1\n");
+    assert_eq!(drain(&mut c), [Action::ResetNear(a), Action::ReadFar(b)]);
+    // It does not wait for ever.
+    c.far_silent(b);
+    ask(&mut c, b, b"wait\n");
+    c.far_broke(b);
+    assert_eq!(drain(&mut c), []);
+    c.tick(200);
+    assert_eq!(drain(&mut c), [Action::ResetNear(b)]);
+}
+
+#[test]
+fn a_client_that_broke_off_costs_nobody_a_turn() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    c.far_ready(a);
+    c.far_broke(a);
+    c.far_silent(a);
+    c.far_ready(b);
+    assert!(drain(&mut c).contains(&Action::ReadFar(b)), "without waiting for any time to go by");
+}
+
+#[test]
+fn what_a_copy_says_after_a_break_is_not_believed() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"stream\n");
+    c.near_bytes(a, b"tick\n");
+    c.far_broke(a);
+    drain(&mut c);
+    let b = client(&mut c);
+    ask(&mut c, b, b"q\n");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"tick\ntick\n");
+    c.near_ended(a);
+    c.near_connected(b);
+    assert_eq!(c.state, State::Live);
+    assert_eq!((c.conns[&a].output.end(), c.conns[&a].out_end), (5, None));
+}
+
+#[test]
+fn a_request_that_kills_is_found_when_its_client_has_gone() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"BOOM\n");
+    c.far_broke(a);
+    for death in 1..=2 {
+        // Its turn is over by then, so the break is in the log as well.
+        c.tick(c.now() + 150);
+        assert!(c.records().any(|(_, r)| r.kind == Kind::Break), "death {death}");
+        c.lost();
+        assert_eq!(c.is_trying(), death == 2);
+        back(&mut c, "p", false, &[(a, 0, 0)]);
+    }
+    c.tick(c.now() + 2_000);
+    assert_eq!(c.state, State::Live);
+    assert_eq!(c.conns[&a].input.end(), 0);
+}
+
+#[test]
+fn a_break_is_put_back_with_the_request_before_it() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, a, b"start a job\n");
+    c.far_broke(a);
+    c.tick(150);
+    drain(&mut c);
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    ask(&mut c, b, b"jobs?\n");
+    c.near_bytes(b, b"1\n");
+    c.lost();
+    assert!(c.is_trying());
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_bytes(b, b"0\n");
+    c.lost();
+    assert!(!c.is_trying());
+    let answers = [(a, Answer::Holds { read: 0, written: 0 }), (b, Answer::Holds { read: 0, written: 0 })].into();
+    c.restored("p", false, &answers).unwrap();
+    drain(&mut c);
+    c.go_on();
+    assert_eq!(drain(&mut c)[..2], [Action::SendNear(a, b"start a job\n".into()), Action::ResetNear(a)]);
 }

@@ -28,6 +28,8 @@ pub struct Config {
     /// How long a restored machine may take to answer the probe, in milliseconds.
     pub probe_timeout: u64,
     pub stall: u64,
+    /// How long a client or service may be gone without a word, in seconds.
+    pub silence: u32,
     /// How many bytes the log may hold for the points.
     pub limit: u64,
 }
@@ -200,6 +202,8 @@ pub struct Gate {
     journal: Option<Journal>,
     probing: Option<Probing>,
     closing: HashSet<Id>,
+    /// Those that break as soon as the machine's kernel was sent what comes before that.
+    breaking: HashSet<Id>,
     /// What leaves once this much of the log is on the disk.
     held: VecDeque<(u64, Action)>,
     failed: Option<String>,
@@ -289,6 +293,7 @@ impl Gate {
             journal: None,
             probing: None,
             closing: HashSet::new(),
+            breaking: HashSet::new(),
             held: VecDeque::new(),
             failed: None,
             rewound: None,
@@ -363,7 +368,7 @@ impl Gate {
             if self.probing.is_some() {
                 wait = wait.min(20);
             }
-            if !self.closing.is_empty() {
+            if !self.closing.is_empty() || !self.breaking.is_empty() {
                 wait = wait.min(2);
             }
             if let Some(at) = self.quiet_at() {
@@ -427,6 +432,7 @@ impl Gate {
             self.core.pause(self.suspect.is_some() || self.pulse.is_late());
             self.probe(now)?;
             self.finish_closing();
+            self.finish_breaking();
             self.carry_out()?;
             if self.core.relieve() {
                 self.tidy()?;
@@ -459,6 +465,7 @@ impl Gate {
             }
             match sys::accept(self.listeners[i].as_raw_fd()) {
                 Ok(Some((fd, _))) => {
+                    sys::keep_asking(fd.as_raw_fd(), self.config.silence);
                     let id = self.core.far_opened(self.config.listen[i].1);
                     self.far.insert(id, Sock::new(fd, false));
                     self.watch_far(id);
@@ -954,9 +961,8 @@ impl Gate {
             }
             Action::CloseNear(id) => _ = self.closing.insert(id),
             Action::ResetNear(id) => {
-                if let Some(s) = self.drop_near(id) {
-                    sys::reset_on_close(s.fd.as_raw_fd());
-                }
+                self.breaking.insert(id);
+                self.finish_breaking();
                 self.queue.retain(|waits| *waits != id);
                 self.let_next_in(id);
             }
@@ -973,6 +979,7 @@ impl Gate {
                 let to = self.config.services.iter().find(|(at, _)| at.port == port).map(|(_, to)| *to);
                 match to.map(|to| sys::connect(to, false)) {
                     Some(Ok(fd)) => {
+                        sys::keep_asking(fd.as_raw_fd(), self.config.silence);
                         self.far.insert(id, Sock::new(fd, true));
                         self.watch_far(id);
                     }
@@ -999,6 +1006,18 @@ impl Gate {
                 if let Some(s) = self.drop_far(id) {
                     sys::reset_on_close(s.fd.as_raw_fd());
                 }
+            }
+        }
+    }
+
+    /// A reset takes with it what was not sent yet. The log says that the machine got that.
+    fn finish_breaking(&mut self) {
+        let sent = |s: &Sock| s.connecting || (s.out.is_empty() && sys::unsent(s.fd.as_raw_fd()) == 0);
+        let done: Vec<Id> = self.breaking.iter().filter(|id| self.near.get(id).is_none_or(sent)).copied().collect();
+        for id in done {
+            self.breaking.remove(&id);
+            if let Some(s) = self.drop_near(id) {
+                sys::reset_on_close(s.fd.as_raw_fd());
             }
         }
     }
@@ -1046,6 +1065,11 @@ impl Gate {
             format!("the machine died each time it had the request from {from} that begins \"{}\"{more}", begins.escape_ascii())
         });
         self.closing.clear();
+        for id in std::mem::take(&mut self.breaking) {
+            if let Some(s) = self.drop_near(id) {
+                sys::vanish(s.fd);
+            }
+        }
         self.times = Times { lost: self.now(), ..Times::default() };
     }
 
