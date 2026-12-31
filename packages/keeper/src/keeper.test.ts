@@ -281,6 +281,15 @@ describe("keeper", () => {
 
   const theGate = async () => (await client.machine.list({ labels: { [GATE_FOR]: "redis" } }))[0];
 
+  it("queues requests only for a machine with one processor that asks no services", async () => {
+    const queued = { program: new Uint8Array(1), ports: [6379], turns: "queued" } as const;
+    const from = await client.image.oci("docker.io/library/redis:7.4-alpine");
+    await client.machine.create({ name: "wide", cpus: 2, from, devices: [client.machine.device.net({ network: net })] }, { wait: true });
+    await expect(Keeper.protect(client, "wide", queued)).rejects.toThrow("wide has 2 processors");
+    await expect(Keeper.protect(client, "redis", { ...queued, services: [{ port: 9001, to: "10.0.0.9:80" }] })).rejects.toThrow("use strict turns");
+    expect(await theGate()).toBeUndefined();
+  });
+
   it("keeps the gate on another worker than the machine, and a copy where the machine was", async () => {
     const keeper = await protect();
     expect([(await kept())?.on, (await theGate())?.on]).toEqual(["worker-1", "worker-2"]);

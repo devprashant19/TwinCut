@@ -35,7 +35,7 @@ try {
     const net = plain.devices.find((d) => d.kind === "net");
     await measure("direct", net?.kind === "net" ? net.ip : "");
     await cloud.lose(name, "removed");
-    for (const way of [{ turns: "strict" }, { turns: "free" }, { turns: "strict", sync: true }] as const) {
+    for (const way of [{ turns: "strict" }, { turns: "queued" }, { turns: "free" }, { turns: "strict", sync: true }] as const) {
       const label = `${way.turns}${"sync" in way ? "-sync" : ""}`;
       const name = `${label}-${round}`;
       await cloud.machine(name, image, redis);

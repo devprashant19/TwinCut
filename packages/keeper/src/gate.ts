@@ -102,13 +102,20 @@ export interface Cover {
   readonly opening?: number;
 }
 
+export type Turns = "strict" | "queued" | "free";
+
 export interface GateOptions {
   /** The gate's program, built for Linux without any shared library. */
   readonly program: Uint8Array;
   /** Ports of the machine that clients use. The gate listens on the same ones. */
   readonly ports: readonly number[];
   readonly services?: readonly Service[];
-  readonly turns?: "strict" | "free";
+  /**
+   * `strict`, unless it says otherwise: one client request at a time. `queued`: as many as there are, in an order that
+   * software with one thread takes them in again, on a machine with one processor. `free`: all at once, and a copy may
+   * take them in another order and be refused.
+   */
+  readonly turns?: Turns;
   readonly patience?: number;
   /**
    * Ports, of the machine or of a service, whose answers no copy could give again, such as those with random numbers or

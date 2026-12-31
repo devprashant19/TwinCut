@@ -18,7 +18,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --gate-memory MIB             the gate's memory (512): a quarter of it is for the log
       --standby                     a second machine on another worker does everything again beside the first one, and
                                     takes over when that is lost: it takes as much memory and work as the first one
-      --turns strict|free           one client request at a time (default), or all at once
+      --turns strict|queued|free    one client request at a time (default); as many as there are, for software with
+                                    one thread on a machine with one processor; or all at once
       --patience MS                 how long a request may keep its turn without an answer (1000)
       --excuse WHAT                 output that may differ in a replay: http-date, postgres-key or TEXT*LENGTH
       --cover PORT                  answers at this port, of the machine or of a service, that no copy could give
@@ -85,7 +86,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
   if (!name) throw new Error(KEEP_USAGE);
   const gate = (): GateOptions => {
     if (values.port.length === 0) throw new Error("--port says which port of the machine clients use");
-    if (values.turns !== "strict" && values.turns !== "free") throw new Error("--turns is strict or free");
+    if (values.turns !== "strict" && values.turns !== "queued" && values.turns !== "free") throw new Error("--turns is strict, queued or free");
     if (!fs.existsSync(values.gate)) throw new Error(`${values.gate} is not there: pnpm gate builds it`);
     return {
       program: fs.readFileSync(values.gate),

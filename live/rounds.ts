@@ -10,12 +10,12 @@
  *
  * With "standby", a second machine does everything again beside the first one, and takes over.
  *
- *   tsx live/rounds.ts [ROUNDS] [strict|free] [ROUNDS OF REQUESTS PER SECOND AND CLIENT | full] [standby]
+ *   tsx live/rounds.ts [ROUNDS] [strict|queued|free] [ROUNDS OF REQUESTS PER SECOND AND CLIENT | full] [standby]
  */
 import { Cloud, DEATHS, MIB, save, sleep, Watched, type Death } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 8);
-const turns = process.argv[3] === "free" ? "free" : "strict";
+const turns = (["queued", "free"] as const).find((t) => t === process.argv[3]) ?? "strict";
 const full = process.argv[4] === "full";
 const standby = process.argv.includes("standby");
 const rate = full ? 0 : Number(process.argv[4] ?? 150);
@@ -48,7 +48,7 @@ try {
     const lost = await kept.next("lost", at);
     const back = await kept.next("recovered", at, full ? 180_000 : 60_000).catch((error: unknown) => {
       const end = kept.events.at(-1);
-      if (turns === "strict" || end?.what !== "given-up") throw error;
+      if (turns !== "free" || end?.what !== "given-up") throw error;
       refused = end.why;
     });
     if (!back) break;

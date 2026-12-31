@@ -22,6 +22,8 @@ use crate::journal::Entry;
 use crate::tape::Tape;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
+mod queue;
+
 mod second;
 pub use second::Following;
 
@@ -126,6 +128,12 @@ pub struct Conn {
     far_end_sent: bool,
     /// The far side ended, and that is not in the log yet: see [`Core::log_ends`].
     end_held: bool,
+    /// Where the last thing that it was told stands in the log.
+    said_at: Lsn,
+    /// It has sent a request in more than one part. And it does not wait for all of an answer before it asks again, or
+    /// hears more than answers.
+    in_parts: bool,
+    runs_on: bool,
     /// The far side is not there any more, so nobody waits for the output.
     far_gone: bool,
     /// What a copy said past the end of the log. It counts once the whole log was reproduced.
@@ -211,6 +219,9 @@ impl Conn {
             far_sent: 0,
             far_end_sent: false,
             end_held: false,
+            said_at: opened,
+            in_parts: false,
+            runs_on: false,
             far_gone: false,
             early: Vec::new(),
             early_end: false,
@@ -310,7 +321,20 @@ pub enum Turns {
     Strict {
         patience: u64,
     },
+    /// As many as there are, in an order that software with one thread takes them in again: see [`queue`].
+    Queued {
+        patience: u64,
+    },
     Free,
+}
+
+impl Turns {
+    fn patience(self) -> Option<u64> {
+        match self {
+            Self::Strict { patience } | Self::Queued { patience } => Some(patience),
+            Self::Free => None,
+        }
+    }
 }
 
 /// How long Linux remembers a connection that it ended itself, and how many of them for certain: half
@@ -458,6 +482,7 @@ pub struct Core {
     cursor: Lsn,
     next_id: Id,
     turn: Option<Turn>,
+    queue: queue::Queue,
     waiting: VecDeque<Id>,
     waiting_set: HashSet<Id>,
     /// Set for a replay at the original pace: gate time minus log time.
@@ -539,6 +564,7 @@ impl Core {
             cursor: 0,
             next_id: 1,
             turn: None,
+            queue: queue::Queue::default(),
             waiting: VecDeque::new(),
             waiting_set: HashSet::new(),
             pace: None,
@@ -848,7 +874,7 @@ impl Core {
             }
             // Its last request is answered first, or its turn runs out. A break would hide the answer from
             // us, and nobody could say when the next request may follow.
-            let answers = self.turn.as_ref().is_some_and(|t| t.id == id && t.asked);
+            let answers = self.turn.as_ref().is_some_and(|t| t.id == id && t.asked) || self.queue.waits_for(id);
             if ends {
                 let lsn = self.append(id, Kind::InEnd);
                 let c = self.conn(id);
@@ -885,8 +911,9 @@ impl Core {
     }
 
     pub fn far_bytes(&mut self, id: Id, bytes: &[u8]) {
+        self.queue.fetched(id);
         let Some(c) = self.conns.get_mut(&id).filter(|c| c.reset.is_none()) else {
-            return;
+            return self.far_silent(id);
         };
         c.asked_at = None;
         c.heard = true;
@@ -902,12 +929,14 @@ impl Core {
         if let Some(t) = self.turn.as_mut().filter(|t| t.id == id) {
             t.asked = true;
         }
+        self.queue.spoke(id, lsn, bytes.len());
         self.advance();
     }
 
     pub fn far_ended(&mut self, id: Id) {
+        self.queue.fetched(id);
         let Some(c) = self.conns.get_mut(&id).filter(|c| c.in_end.is_none() && c.reset.is_none()) else {
-            return;
+            return self.far_silent(id);
         };
         c.end_held = true;
         self.over_there(id);
@@ -915,8 +944,9 @@ impl Core {
 
     /// The far side broke off, or was never there.
     pub fn far_broke(&mut self, id: Id) {
+        self.queue.fetched(id);
         let Some(c) = self.conns.get_mut(&id) else {
-            return;
+            return self.far_silent(id);
         };
         c.far_up = false;
         c.far_gone = true;
@@ -928,10 +958,12 @@ impl Core {
         self.log_ends();
         // Its last request may still be on the way through the machine, and then nobody may overtake it.
         // An end alone is soon dealt with, and most software has nothing to say to it.
+        let noticed = self.conns.get(&id).is_some_and(|c| !c.end_held && !c.far_gone);
+        self.queue.ended(id, self.now, noticed);
         if let Some(t) = self.turn.as_mut().filter(|t| t.id == id && !t.asked) {
             t.until = t.until.min(self.now + END_PATIENCE_MS);
             // Nobody waits for an end that cannot be told yet, and to a break there is no answer.
-            if self.conns.get(&id).is_none_or(|c| c.end_held || c.far_gone) {
+            if !noticed {
                 self.turn = None;
             }
         }
@@ -940,7 +972,9 @@ impl Core {
 
     /// The far side was ready, but there was nothing to read after all.
     pub fn far_silent(&mut self, id: Id) {
-        self.end_turn(id);
+        self.queue.fetched(id);
+        self.queue.silent(id);
+        self.pass_turn(id);
         self.admit();
     }
 
@@ -1006,7 +1040,9 @@ impl Core {
             c.output.push(&bytes[old..]);
             let to = c.output.end();
             self.append(id, Kind::Out { from, to });
-            self.end_turn(id);
+            let asks_more = self.waiting_set.contains(&id);
+            self.queue.answer(id, self.conns.get_mut(&id).expect("it just spoke"), self.now, asks_more);
+            self.pass_turn(id);
             self.log_ends();
         }
         self.advance();
@@ -1704,6 +1740,7 @@ impl Core {
         self.covered = self.covered.min(lsn);
         self.cursor = self.cursor.min(lsn);
         self.turn = None;
+        self.queue = queue::Queue::default();
         self.suspects.clear();
         self.tried.clear();
         self.tried_all = false;
@@ -1952,6 +1989,9 @@ impl Core {
                 self.log_ends();
             }
         }
+        if self.state == State::Live && self.queue.tick(now) {
+            self.log_ends();
+        }
         let due = self.pace.and_then(|pace| self.at_cursor().map(|r| r.at + pace)).unwrap_or(0);
         let waits_for_it = self.trial.as_ref().is_some_and(|t| t.whole.is_some());
         if self.state == State::Replaying && !waits_for_it && now > self.progress.max(due) + self.stall {
@@ -1963,7 +2003,8 @@ impl Core {
 
     /// When [`Core::tick`] has something to do, if nothing else happens before.
     pub fn next_tick(&self) -> Option<u64> {
-        let turn = self.turn.as_ref().filter(|_| self.state == State::Live && !self.waiting.is_empty()).map(|t| t.until);
+        let turn = self.turn.as_ref().map(|t| t.until).or_else(|| self.queue.next_tick());
+        let turn = turn.filter(|_| self.state == State::Live && !(self.waiting.is_empty() && self.to_end.is_empty()));
         let paced = self.pace.filter(|_| self.state == State::Replaying).and_then(|pace| self.at_cursor().map(|r| r.at + pace));
         let paced = paced.filter(|at| *at > self.now);
         let proven = self.trial.as_ref().and_then(|t| t.whole).filter(|_| self.state == State::Replaying).map(|at| at + AT_ONCE_MS);
@@ -1975,8 +2016,7 @@ impl Core {
 
     /// How long a copy may take to say something where the machine did, if nobody knows what.
     fn hush(&self) -> u64 {
-        let patience = if let Turns::Strict { patience } = self.turns { patience } else { 1_000 };
-        patience.min(self.stall / 2)
+        self.turns.patience().unwrap_or(1_000).min(self.stall / 2)
     }
 
     // --- Inside ---
@@ -2003,6 +2043,9 @@ impl Core {
         self.grown += RECORD_BYTES;
         if let Kind::In { from, to } | Kind::Out { from, to } = kind {
             self.grown += to - from;
+        }
+        if let Kind::Out { .. } = kind {
+            self.conn(id).said_at = lsn;
         }
         let c = &self.conns[&id];
         self.entries.push(match kind {
@@ -2038,7 +2081,13 @@ impl Core {
         self.fell = true;
     }
 
+    /// Nothing more will be said to it, or not for now.
     fn end_turn(&mut self, id: Id) {
+        self.queue.drop(id);
+        self.pass_turn(id);
+    }
+
+    fn pass_turn(&mut self, id: Id) {
         if self.turn.as_ref().is_some_and(|t| t.id == id) {
             self.turn = None;
         }
@@ -2058,6 +2107,20 @@ impl Core {
                 Some(c) if c.side == Side::Client => live && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
                 _ => live,
             };
+            if let Turns::Queued { patience } = self.turns {
+                let may = |id: Id| match self.conns.get(&id) {
+                    Some(c) if c.side == Side::Client => (live && c.is_through()).then_some(Some(c)),
+                    _ => live.then_some(None),
+                };
+                let Some(i) = self.queue.next(&self.waiting, may) else { return };
+                let id = self.waiting.remove(i).expect("just found");
+                self.waiting_set.remove(&id);
+                if let Some(c) = self.conns.get_mut(&id).filter(|c| c.side == Side::Client) {
+                    self.overtaken += self.queue.fetch(id, c, self.now, patience);
+                }
+                self.actions.push(Action::ReadFar(id));
+                continue;
+            }
             let Some(mut i) = self.waiting.iter().position(may_speak) else { return };
             // Software that serves one connection at a time begins with the one that it let in first. If
             // another newcomer spoke before that one, it would wait for an answer that cannot come yet.
@@ -2094,9 +2157,11 @@ impl Core {
                 self.settle();
                 self.caught_up = self.now;
                 // The time that a request may take did not run while there was no machine.
-                if let (Some(t), Turns::Strict { patience }) = (&mut self.turn, self.turns) {
-                    (t.since, t.until) = (self.now, self.now + patience);
+                let until = self.now + self.turns.patience().unwrap_or(0);
+                if let Some(t) = &mut self.turn {
+                    (t.since, t.until) = (self.now, until);
                 }
+                self.queue.restart(self.now, until);
                 self.pace = None;
                 self.believe();
                 self.ask_again();

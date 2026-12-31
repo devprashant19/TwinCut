@@ -142,6 +142,9 @@ export class Keeper {
     if (known) await removeMachine(client, known.machine.id, "all");
     const machine = await theOne(client, { name }, `no machine is called ${name}`);
     if (machine.phase !== "running") throw new Error(`${name} is ${machine.phase}`);
+    // With more, each has packets of its own to take in, and one connection's may overtake another's.
+    if (gate.turns === "queued" && machine.cpus !== 1) throw new Error(`${name} has ${machine.cpus} processors: queued turns need a machine with one`);
+    if (gate.turns === "queued" && gate.services?.length) throw new Error("what a service answers would race with queued requests: use strict turns");
     const net = netOf(machine);
     const mounts = machine.devices.flatMap((d) => (d.kind === "block" && !d.boot && d.mountAt ? [[d.name, d.mountAt] as const] : []));
     const { [FACE]: face, ...labels } = machine.labels ?? {};

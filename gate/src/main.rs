@@ -11,7 +11,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
 
   twincut-gate run --machine IP --listen ADDRESS:PORT[=PORT] [options]
       --service ADDRESS:PORT=ADDRESS:PORT  where the machine reaches a service, and the service
-      --turns strict|free     one client request at a time (default), or all at once
+      --turns strict|queued|free  one client request at a time (default); as many as there are, in an order that
+                              software with one thread takes them in again; or all at once
       --patience MS           how long a request may keep the turn without an answer (1000)
       --excuse WHAT           output that may differ in a replay: http-date, postgres-key, or
                               TEXT*LENGTH for LENGTH bytes after TEXT; only for what nobody sends back
@@ -86,7 +87,7 @@ fn run(args: &[String]) -> Result<(), String> {
         limit: 128 << 20,
         inside: None,
     };
-    let (mut patience, mut free) = (1000, false);
+    let (mut patience, mut turns) = (1000, "strict");
     let (mut inside, mut paced) = (None, false);
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -107,10 +108,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 config.services.push((at.parse()?, to.parse()?));
             }
             "--turns" => {
-                free = match value()? {
-                    "free" => true,
-                    "strict" => false,
-                    other => return Err(format!("--turns {other}: strict or free")),
+                turns = value()?;
+                if !["strict", "queued", "free"].contains(&turns) {
+                    return Err(format!("--turns {turns}: strict, queued or free"));
                 }
             }
             "--patience" => patience = number(value()?)?,
@@ -140,7 +140,14 @@ fn run(args: &[String]) -> Result<(), String> {
     if config.machine.is_unspecified() || config.listen.is_empty() {
         return Err(USAGE.into());
     }
-    config.turns = if free { Turns::Free } else { Turns::Strict { patience } };
+    config.turns = match turns {
+        "queued" if !config.services.is_empty() => {
+            return Err("--turns queued: what a service answers would race with what clients ask, so there can be no --service".into());
+        }
+        "queued" => Turns::Queued { patience },
+        "free" => Turns::Free,
+        _ => Turns::Strict { patience },
+    };
     if (config.resume || inside.is_some()) && config.log.is_none() {
         return Err("--resume and --inside need --log".into());
     }
