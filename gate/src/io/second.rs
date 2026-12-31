@@ -27,6 +27,8 @@ pub(super) struct Beside {
     doors: HashMap<u16, (Id, Instant)>,
     /// Calls to a service that the first machine has not made yet.
     strangers: Vec<(u16, OwnedFd, Ends)>,
+    /// Those that are not read from until the first machine has caught up with them.
+    ahead: HashSet<Id>,
 }
 
 impl Gate {
@@ -72,6 +74,7 @@ impl Gate {
             queue: VecDeque::new(),
             doors: HashMap::new(),
             strangers: Vec::new(),
+            ahead: HashSet::new(),
         });
         self.beside_why = None;
         Ok(())
@@ -133,6 +136,7 @@ impl Gate {
         (self.times.asked, self.times.answered) = (self.now(), self.now());
         self.core.doubt();
         self.core.go_on();
+        b.ahead.into_iter().for_each(|id| self.pace_near(id));
         Ok(())
     }
 
@@ -241,9 +245,13 @@ impl Gate {
     /// It may not run far ahead of the first machine.
     fn pace_second(&mut self, id: Id) {
         let ahead = self.core.second_ahead(id);
-        if let Some(s) = self.beside.as_mut().and_then(|b| b.near.get_mut(&id))
-            && s.is_turned_by(ahead)
-        {
+        let Some(b) = &mut self.beside else { return };
+        let Some(s) = b.near.get_mut(&id) else {
+            b.ahead.remove(&id);
+            return;
+        };
+        if s.is_turned_by(ahead) {
+            _ = if s.paused { b.ahead.insert(id) } else { b.ahead.remove(&id) };
             self.watch_second(id);
         }
     }
@@ -347,6 +355,9 @@ impl Gate {
             self.finish_second();
             let actions = self.core.take_second_actions();
             if actions.is_empty() {
+                // The first machine may have said by now what the second one said before it.
+                let ahead: Vec<Id> = self.beside.iter().flat_map(|b| &b.ahead).copied().collect();
+                ahead.into_iter().for_each(|id| self.pace_second(id));
                 return self.open_doors();
             }
             for a in actions {
