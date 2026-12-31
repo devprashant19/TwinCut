@@ -4,12 +4,13 @@ import { failed, type Client, type Egress, type NetState, type NetworkId, type N
 export const FOR = "twincut";
 export const GATE_FOR = "twincut-gate";
 export const SECOND_FOR = "twincut-second";
+export const SCENE_FOR = "twincut-scene";
 /** On a point: the address of the machine that it is of. */
 export const AT = "twincut-at";
 /** On a machine: the address that its connections have, if that is not its own. */
 export const FACE = "twincut-face";
 
-const HOME = "/twincut";
+export const HOME = "/twincut";
 const IMAGE = "docker.io/library/alpine:3.20";
 
 export type GateState = "live" | "suspect" | "lost" | "probing" | "replaying" | "refused";
@@ -25,6 +26,10 @@ export interface GateStatus {
   readonly behind: number | null;
   readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
+  /** Points that somebody needs for now, however old they are. */
+  readonly pinned: readonly string[];
+  /** The gate's clock, in milliseconds. The log goes by it. */
+  readonly now: number;
   /** Where the machine is that counts now. */
   readonly machine: string;
   /** A copy that does everything again beside the machine, from `point` on. `late` says by how many milliseconds. */
@@ -194,27 +199,27 @@ export class Gate {
   private async install(kept: Kept, options: GateOptions, memory: number): Promise<void> {
     const fs = this.client.machine.fs;
     const words = [
-      `${HOME}/gate run`,
-      `--machine ${kept.ip}`,
-      ...options.ports.map((port) => `--listen ${this.address}:${port}`),
-      ...(options.services ?? []).map((s) => `--service ${this.address}:${s.port}=${s.to}`),
-      `--turns ${options.turns ?? "strict"}`,
-      `--patience ${options.patience ?? 1000}`,
-      `--log ${HOME}/log`,
-      // The rest is for what is on its way, and for the kernel.
-      `--hold ${Math.max(1, memory >> 22)}`,
-      ...(options.cover ?? []).map((c) => (c.opening ? `--cover-opening ${c.port}=${c.opening}` : `--cover ${c.port}`)),
-      ...(options.sync ? ["--sync"] : []),
+      ...["--machine", kept.ip],
+      ...options.ports.flatMap((port) => ["--listen", `${this.address}:${port}`]),
+      ...(options.services ?? []).flatMap((s) => ["--service", `${this.address}:${s.port}=${s.to}`]),
+      ...["--turns", options.turns ?? "strict"],
+      ...["--patience", String(options.patience ?? 1000)],
+      ...(options.cover ?? []).flatMap((c) => (c.opening ? ["--cover-opening", `${c.port}=${c.opening}`] : ["--cover", String(c.port)])),
     ];
-    if (words.some((word) => !/^[\w./:= -]+$/.test(word))) throw new Error("a port, address or number is not one");
+    if (words.some((word) => !/^[\w./:=-]+$/.test(word))) throw new Error("a port, address or number is not one");
     for (const what of options.excuse ?? []) {
       if (what.includes("'")) throw new Error(`${what}: write the quote as \\x27`);
-      words.push(`--excuse '${what}'`);
+      words.push("--excuse", what);
     }
+    // These are for the gate itself. A copy that lives the past again needs the others only. What is left of the memory
+    // is for what is on its way, and for the kernel.
+    const own = ["--log", `${HOME}/log`, "--hold", String(Math.max(1, memory >> 22)), ...(options.sync ? ["--sync"] : [])];
+    const run = [`${HOME}/gate`, "run", ...words, ...own].map((word) => (/^[\w./:=-]+$/.test(word) ? word : `'${word}'`)).join(" ");
     await fs.mkdir(this.machine, HOME);
     await this.keep(kept);
+    await fs.write(this.machine, `${HOME}/words.json`, JSON.stringify(words));
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
-    await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${words.join(" ")} $again\n`);
+    await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${run} $again\n`);
     await fs.rename(this.machine, `${HOME}/run.new`, `${HOME}/run`);
     await this.up();
   }
@@ -241,6 +246,11 @@ export class Gate {
     return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/kept.json`)) as Kept;
   }
 
+  /** How the gate was started, but for what concerns only itself. */
+  async words(): Promise<readonly string[]> {
+    return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/words.json`)) as string[];
+  }
+
   /** Waits until the gate takes commands, and starts its machine if that had stopped. */
   async up(patience = 30_000): Promise<GateStatus> {
     const end = Date.now() + patience;
@@ -256,16 +266,22 @@ export class Gate {
     }
   }
 
-  async command(...words: string[]): Promise<GateStatus> {
-    const { output, errors } = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "ctl", ...words], { timeout: 10 });
+  command(...words: string[]): Promise<GateStatus> {
+    return this.ask(["ctl", ...words], 10);
+  }
+
+  /** Runs the gate's program beside the gate, and takes what it says. */
+  async ask<T extends object>(words: readonly string[], timeout: number): Promise<T> {
+    const { output, errors } = await this.client.machine.exec(this.machine, [`${HOME}/gate`, ...words], { timeout });
     const text = Buffer.from(output).toString();
-    let answer: GateStatus | { error: string };
+    const asked = words.slice(0, 2).join(" ");
+    let answer: T | { error: string };
     try {
       answer = JSON.parse(text) as typeof answer;
     } catch {
-      throw new Error(`gate ${words.join(" ")}: ${text}${Buffer.from(errors).toString()}`.trim());
+      throw new Error(`gate ${asked}: ${text}${Buffer.from(errors).toString()}`.trim());
     }
-    if ("error" in answer) throw new Error(`gate ${words.join(" ")}: ${answer.error}`);
+    if ("error" in answer) throw new Error(`gate ${asked}: ${answer.error}`);
     return answer;
   }
 

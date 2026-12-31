@@ -74,8 +74,8 @@ export class Seat {
     return machine;
   }
 
-  async copies(point: OciPoint): Promise<Copies> {
-    const copy = async (disk: DiskId) => this.client.disk.copy(disk, { name: this.kept.name, labels: this.labels }, WAIT);
+  async copies(point: OciPoint, labels: Readonly<Record<string, string>> = this.labels): Promise<Copies> {
+    const copy = async (disk: DiskId) => this.client.disk.copy(disk, { name: this.kept.name, labels }, WAIT);
     const { boot, ...others } = point.disks;
     if (!boot) throw new Error(`${point.name ?? point.id} has no boot disk`);
     const [image, ...blocks] = await Promise.all([
@@ -97,6 +97,11 @@ export class Seat {
   /** Starts a copy beside the machine. It has whatever address is free. */
   startSecond(copies: Copies, choose: Choose): Promise<OciMachine> {
     return this.make(copies, choose, { name: `${this.kept.name}-second`, labels: this.secondLabels }, {});
+  }
+
+  /** Starts a copy that takes no part in anything. */
+  startScene(copies: Copies, choose: Choose, as: Described): Promise<OciMachine> {
+    return this.make(copies, choose, as, {});
   }
 
   /** On another worker if the one that `choose` names has no room after all. */
