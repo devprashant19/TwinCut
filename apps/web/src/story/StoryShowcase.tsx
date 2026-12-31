@@ -17,7 +17,10 @@ import { getRecordedRun } from "../lib/evidence";
 
 gsap.registerPlugin(ScrollTrigger);
 
-const REST_STOPS = [0, 0.065, 0.1, 0.138, 0.21, 0.305, 0.39, 0.47, 0.57, 0.67, 0.76, 0.85, 0.925, 1.0];
+const REST_STOPS = [
+  0, 0.065, 0.1, 0.138, 0.195, 0.235, 0.27, 0.302, 0.334, 0.39, 0.47, 0.57, 0.67, 0.76, 0.85, 0.925, 1.0,
+];
+const SCROLL_STEP_COOLDOWN_MS = 780;
 
 const FAQS = [
   {
@@ -67,6 +70,7 @@ export function StoryShowcase() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cursorRef = useRef<HTMLDivElement | null>(null);
   const lenisRef = useRef<Lenis | null>(null);
+  const stepLockUntilRef = useRef<number>(0);
 
   const [progress, setProgress] = useState(0);
   const [openFaq, setOpenFaq] = useState<number>(0);
@@ -74,9 +78,10 @@ export function StoryShowcase() {
   const jumpTo = useCallback((ratio: number) => {
     const track = trackRef.current;
     if (!track) return;
+    stepLockUntilRef.current = performance.now() + SCROLL_STEP_COOLDOWN_MS;
     const maxY = Math.max(1, track.scrollHeight - window.innerHeight);
     const y = ratio * maxY;
-    if (lenisRef.current) lenisRef.current.scrollTo(y, { duration: 1.0 });
+    if (lenisRef.current) lenisRef.current.scrollTo(y, { duration: 0.9 });
     else window.scrollTo({ top: y, behavior: "smooth" });
   }, []);
 
@@ -123,12 +128,73 @@ export function StoryShowcase() {
       };
     }
 
-    const lenis = new Lenis({ lerp: 0.07, wheelMultiplier: 0.85, smoothWheel: true });
+    const lenis = new Lenis({ lerp: 0.055, wheelMultiplier: 0.35, smoothWheel: false });
     lenisRef.current = lenis;
     lenis.on("scroll", ScrollTrigger.update);
     const tickerFn = (time: number) => lenis.raf(time * 1000);
     gsap.ticker.add(tickerFn);
     gsap.ticker.lagSmoothing(0);
+
+    // Paced single-stop scroll handler (0.78s cooldown prevents skipping multiple scenes on fast wheel/trackpad flicks)
+    let wheelAcc = 0;
+    const stepBy = (dir: 1 | -1) => {
+      const track = trackRef.current;
+      if (!track) return;
+      const now = performance.now();
+      if (now < stepLockUntilRef.current) return;
+      const maxY = Math.max(1, track.scrollHeight - window.innerHeight);
+      const curRatio = Math.min(1, Math.max(0, window.scrollY / maxY));
+      let nearest = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < REST_STOPS.length; i++) {
+        const d = Math.abs((REST_STOPS[i] ?? 0) - curRatio);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = i;
+        }
+      }
+      const nextIdx = Math.max(0, Math.min(REST_STOPS.length - 1, nearest + dir));
+      const target = REST_STOPS[nextIdx] ?? curRatio;
+      stepLockUntilRef.current = now + SCROLL_STEP_COOLDOWN_MS;
+      lenis.scrollTo(target * maxY, { duration: 0.82 });
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return;
+      const inner = e.target instanceof Element ? (e.target.closest(".pg-inner") as HTMLElement | null) : null;
+      if (inner && inner.scrollHeight > inner.clientHeight + 2) {
+        const atTop = inner.scrollTop <= 0 && e.deltaY < 0;
+        const atBot = inner.scrollTop + inner.clientHeight >= inner.scrollHeight - 2 && e.deltaY > 0;
+        if (!atTop && !atBot) return;
+      }
+      e.preventDefault();
+      const now = performance.now();
+      if (now < stepLockUntilRef.current) {
+        wheelAcc = 0;
+        return;
+      }
+      wheelAcc += e.deltaY;
+      if (Math.abs(wheelAcc) >= 24) {
+        const dir: 1 | -1 = wheelAcc > 0 ? 1 : -1;
+        wheelAcc = 0;
+        stepBy(dir);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowDown" || e.key === "PageDown" || (e.key === " " && !e.shiftKey)) {
+        e.preventDefault();
+        stepBy(1);
+      } else if (e.key === "ArrowUp" || e.key === "PageUp" || (e.key === " " && e.shiftKey)) {
+        e.preventDefault();
+        stepBy(-1);
+      }
+    };
+
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("keydown", onKeyDown);
 
     const ctx = gsap.context(() => {
       const q = (sel: string) => rootRef.current?.querySelectorAll(sel) ?? [];
@@ -259,14 +325,8 @@ export function StoryShowcase() {
         trigger: trackRef.current,
         start: "top top",
         end: "bottom bottom",
-        scrub: 0.6,
+        scrub: 0.75,
         animation: tl,
-        snap: {
-          snapTo: REST_STOPS,
-          duration: { min: 0.25, max: 0.7 },
-          delay: 0.08,
-          ease: "power2.inOut",
-        },
         onUpdate(self) {
           const p = self.progress;
           setProgress(p);
@@ -303,6 +363,8 @@ export function StoryShowcase() {
     }, rootRef);
 
     return () => {
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("keydown", onKeyDown);
       cancelAnimationFrame(cursorRaf);
       const cClean = (cursorEl as (HTMLDivElement & { _clean?: () => void }) | null)?._clean;
       cClean?.();
