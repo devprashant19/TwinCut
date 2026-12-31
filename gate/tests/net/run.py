@@ -3,7 +3,7 @@
 
     gate/tests/net/run.py [NAME ...]
 """
-import contextlib, ctypes, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+import contextlib, ctypes, itertools, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(HERE + "/../../.."); GATE = os.environ.get("GATE", ROOT + "/gate/target/release/twincut-gate")
 if os.environ.get("IN_NS") != "1":
     os.execvpe("unshare", ["unshare", "-rnm", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], {**os.environ, "IN_NS": "1"})
@@ -13,6 +13,8 @@ sh("mount --make-rprivate /; mount -t tmpfs t /run; mkdir /run/small; mount -t t
 
 class Lab:
     def __init__(self, *flags):
+        # What is said behind "--" is for the machine.
+        flags, self.words = [list(x) for _, x in itertools.groupby(flags, lambda f: f == "--")][::2] if "--" in flags else (flags, [])
         self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []; self.scenes = []
         self.machine = self.second = None; self.box = 2; self.house(); self.wire(); self.machine = self.start(); self.gate = self.start_gate()
         self.server = socket.create_server(("10.77.0.1", 9001)); threading.Thread(target=self.serve, daemon=True).start()
@@ -44,11 +46,11 @@ class Lab:
         except OSError: pass  # The machine at the other end was killed.
     def names(self, n): return ("box", "g1", "m0") if n == 2 else (f"box{n}", f"g{n}", f"m{n}")
     def start(self, *a, n=None):
-        p = subprocess.Popen(["ip", "netns", "exec", self.names(n or self.box)[0], "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a"))
+        p = subprocess.Popen(["ip", "netns", "exec", self.names(n or self.box)[0], "/usr/bin/python3", HERE + "/machine.py", *self.words, *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a"))
         # A machine from a point has its connections from the first moment. This one has to make them first.
         while p.poll() is None and not os.path.exists(self.dir + "/up"): time.sleep(.005)
         os.remove(self.dir + "/up"); return p
-    def gate_words(self): return [GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001"]
+    def gate_words(self): return [GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", *([] if "--epoll" in self.words else ["--service", "10.77.1.1:9001=10.77.0.1:9001"])]
     def start_gate(self, *more):
         p = subprocess.Popen(["ip", "netns", "exec", "gate", *self.gate_words(), "--control", self.dir + "/ctl", *self.flags, *more], stderr=open(self.dir + "/gate.err", "a"))
         for _ in range(100):
@@ -354,6 +356,20 @@ def shuffled_free(l):
     while int(ask("GET", "total").split(b"\r\n")[1] or 0) < 100: time.sleep(.05)
     p = l.point(); time.sleep(.5); l.die(); r = l.recover(p, "--shuffle")
     v = l.verdict(); assert not (v["lost"] or v["doubled"] or v["breaks"] or v["wrong"]), (v, l.why, r); assert r["state"] == "refused" and v["unanswered"] == 8, (r, v); return r["why"]
+def queued(l):
+    "an epoll server with many requests in it at a time, lost six times: each copy takes them in the same order"
+    l.clients("--rate", "0", n=16, seconds=10); r, ps = random.Random(), [l.point()]
+    for i in range(6):
+        time.sleep(r.random() * .6); ps = (ps + [l.point(r.random() * .02)])[-2:]; time.sleep(r.random() * .6); l.die(); p = r.choice(ps); s = l.recover(p); assert s["state"] == "live", (i, p, s); ps = [p]
+    v = good(l.verdict(), l); most = l.ctl("status")["most_at_once"]; assert most > 3, most; return f"{v['acknowledged_writes']} writes, up to {most} requests at once"
+def queued_beside(l):
+    "a second machine takes them in the same order as well, all the time, and then takes over"
+    l.clients("--rate", "0", n=16, seconds=8); time.sleep(.5); l.beside(l.point()); l.in_step(); time.sleep(3); s = l.ctl("status"); assert s["second"], s; s = l.change(); assert s["state"] == "live", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def unqueued(l):
+    "the same server and clients without a queue: a copy goes another way and is refused, and nobody hears it"
+    l.clients("--rate", "0", "--grace", "4", n=16, seconds=6)
+    while int(ask("GET", "total").split(b"\r\n")[1] or 0) < 1000: time.sleep(.05)
+    p = l.point(); time.sleep(2); l.die(); r = l.recover(p); v = l.verdict(); assert not (v["lost"] or v["doubled"] or v["breaks"] or v["wrong"]), (v, l.why, r); assert r["state"] == "refused", r; return r["why"]
 def older_first(l):
     "back from an older point, then a new point, and then the gate is lost as well"
     hear(talk("INCR", "z")); p0 = l.point(); s = talk("INCR", "a"); hear(s); p1 = l.point(); l.die(); assert (r := l.recover(p0))["state"] == "live", r
@@ -689,6 +705,7 @@ def masked(l):
     finally: other.kill(); other.wait()
 
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+             queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],

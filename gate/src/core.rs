@@ -657,6 +657,11 @@ impl Core {
         Some(self.worked - self.worked_at.get(&newest.name).copied().unwrap_or(0))
     }
 
+    /// How many requests the machine had at once when it was the most, with queued turns.
+    pub fn most_at_once(&self) -> usize {
+        self.queue.most
+    }
+
     /// Those that said something which no point that is ready holds, and where that begins.
     pub fn owed(&self) -> impl Iterator<Item = (Id, Lsn)> {
         self.owing.iter().filter_map(|id| Some((*id, self.conns.get(id)?.owed.front()?.lsn)))

@@ -6,6 +6,7 @@
 //! and when the machine is copied or lost is a matter of dice, and other ones for each copy.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use twincut_gate::core::*;
 
 struct Dice(u64);
@@ -17,6 +18,9 @@ impl Dice {
         (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) % n
     }
 }
+
+/// So much time goes by without anybody noticing.
+const MOMENT: u64 = 10;
 
 /// The door stands in the list as well.
 const DOOR: Id = 0;
@@ -128,6 +132,10 @@ struct World {
     waits: u32,
     /// The most requests that were with the machine at once.
     beside: usize,
+    /// One client in so many sends its requests in parts, and one in so many does not wait for answers. Most of what is
+    /// new about a client is so at its beginning, so in some worlds many come and each asks little.
+    odd: u64,
+    many: bool,
 }
 
 impl World {
@@ -147,7 +155,10 @@ impl World {
             losses: 0,
             waits: 0,
             beside: 0,
+            odd: 0,
+            many: false,
         };
+        (w.odd, w.many) = (1 + w.dice.below(8), w.dice.below(2) == 0);
         for _ in 0..2 + w.dice.below(7) {
             w.connect();
         }
@@ -156,8 +167,11 @@ impl World {
 
     fn connect(&mut self) {
         let id = self.core.far_opened(6379);
-        let (in_parts, hasty) = (self.dice.below(8) == 0, self.dice.below(8) == 0);
-        self.clients.insert(id, Client { to_ask: 40, in_parts, hasty, ..Client::default() });
+        let (in_parts, hasty) = (self.dice.below(self.odd) == 0, self.dice.below(self.odd) == 0);
+        self.clients.insert(
+            id,
+            Client { to_ask: if self.many { 2 + self.dice.below(12) as u32 } else { 40 }, in_parts, hasty, ..Client::default() },
+        );
         self.act();
     }
 
@@ -226,19 +240,22 @@ impl World {
             70..94 => self.ask(),
             94..98 => self.take(),
             98 if self.losses < 4 && self.dice.below(6) == 0 => self.lose(),
-            99 if self.clients.len() < 12 && self.dice.below(8) == 0 => self.connect(),
+            99 if self.clients.len() < if self.many { 40 } else { 12 } && (self.many || self.dice.below(8) == 0) => self.connect(),
             _ => {}
         }
         self.act();
-        // Somebody's time is up only when the machine has nothing left to do and no part of a request is on its way.
-        let idle =
-            self.wire.is_empty() && self.server.as_ref().is_some_and(Server::is_idle) && self.clients.values().all(|c| c.rest.is_empty());
+        // Somebody's time is up only when the machine has nothing left to do. A moment goes by at any time then, and more
+        // if no part of a request is on its way.
+        let idle = self.wire.is_empty() && self.server.as_ref().is_some_and(Server::is_idle);
+        let whole = self.clients.values().all(|c| c.rest.is_empty());
         if idle && self.core.state == State::Live {
-            if let Some(at) = self.core.next_tick() {
+            if let Some(at) = self.core.next_tick().filter(|at| whole || *at <= self.now + MOMENT) {
                 self.waits += 1;
                 self.now = self.now.max(at);
             }
-            self.now = self.now.max(self.lives);
+            if whole {
+                self.now = self.now.max(self.lives);
+            }
             self.core.tick(self.now);
             self.act();
         }
@@ -336,28 +353,47 @@ fn run(seed: u64, turns: Turns) -> (World, Option<String>) {
     (w, None)
 }
 
+fn number(name: &str, otherwise: u64) -> u64 {
+    std::env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or(otherwise)
+}
+
 fn seeds() -> u64 {
-    std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(400)
+    number("SEEDS", 400)
+}
+
+/// Every world from `FROM` on, on so many processors.
+fn worlds<T: Send>(turns: Turns, look: impl Fn(u64, World, Option<String>) -> T + Sync) -> Vec<T> {
+    let (next, end) = (AtomicU64::new(number("FROM", 1)), number("FROM", 1) + seeds());
+    let one = || {
+        let mut seen = Vec::new();
+        while let Some(seed) = Some(next.fetch_add(1, Relaxed)).filter(|seed| *seed < end) {
+            let (w, refused) = run(seed, turns);
+            seen.push(look(seed, w, refused));
+        }
+        seen
+    };
+    std::thread::scope(|s| {
+        let threads: Vec<_> = (0..number("THREADS", 4)).map(|_| s.spawn(one)).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("a world came out wrong")).collect()
+    })
 }
 
 #[test]
 fn a_copy_takes_queued_requests_in_the_same_order() {
-    let (mut losses, mut beside, mut waits, mut answers) = (0, 0, 0, 0);
-    for seed in 1..=seeds() {
-        let (w, refused) = run(seed, Turns::Queued { patience: 1_000_000 });
+    let all = worlds(Turns::Queued { patience: 1_000_000 }, |seed, w, refused| {
         assert_eq!(refused, None, "seed {seed}");
-        losses += w.losses;
-        beside = beside.max(w.beside);
-        (waits, answers) = (waits + w.waits, answers + w.told.len());
-    }
+        (w.losses, w.beside, w.waits, w.told.len())
+    });
+    let beside = all.iter().map(|w| w.1).max().unwrap_or(0);
+    let (losses, waits, answers) = all.iter().fold((0, 0, 0), |sum, w| (sum.0 + w.0, sum.1 + w.2, sum.2 + w.3));
     let sum = format!("{losses} losses, {answers} answers, {waits} waits, and at most {beside} requests at once");
-    assert!(losses as u64 > seeds() && beside > 4 && (waits as usize) < answers / 20, "{sum}");
+    assert!(losses as u64 > seeds() && beside > 4 && (waits as usize) < answers / 10, "{sum}");
     println!("{sum}");
 }
 
 #[test]
 fn without_a_queue_it_often_does_not() {
-    let refused = (1..=seeds()).filter(|seed| run(*seed, Turns::Free).1.is_some()).count();
+    let refused = worlds(Turns::Free, |_, _, refused| refused.is_some()).into_iter().filter(|r| *r).count();
     assert!(refused as u64 > seeds() / 4, "only {refused} were refused");
     println!("{refused} of {} worlds came to an end that way", seeds());
 }

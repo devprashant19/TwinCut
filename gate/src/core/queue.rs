@@ -9,6 +9,10 @@
 //! own last answer. To read that one, the server has waited for new ones since, and this connection is off the list.
 //! Until then it waits for its turn, alone. All of this can be read from the log, so it holds for a copy as well, which
 //! gets an input only after the output that came before it.
+//!
+//! Some clients ask for the next thing before they have an answer, or send half of it. Then an answer does not say that
+//! the server has read all they said. The next answer to anything that was given later does: that was read together with
+//! the rest or after it. And one more of those has to come before the connection is surely off the list.
 
 use super::{Conn, Id, Lsn};
 use std::collections::{BTreeMap, VecDeque};
@@ -22,7 +26,8 @@ const END_PATIENCE_MS: u64 = 100;
 /// How many times its patience a request may hold up others while more of it still comes in.
 const LONG_REQUEST: u64 = 2;
 
-/// If nothing else shows it, a server has read a request this long after it said something to that client.
+/// If nothing else shows it, a server has read a request this long after it said something to that client. That is so for
+/// this machine only. A copy gets things faster, so it says nothing of who may speak beside others.
 const SETTLED_MS: u64 = 10;
 
 struct Given {
@@ -50,10 +55,15 @@ struct Given {
 pub struct Queue {
     /// Requests that the machine may not have read yet.
     given: BTreeMap<Id, Given>,
-    /// The newest request that has an answer.
+    /// Those that said something to which no answer belongs for sure: from where on something has to be asked and
+    /// answered, and whether that shows that the server has waited since it read this, or only that it read this.
+    loose: BTreeMap<Id, (Lsn, bool)>,
+    /// The newest request that has an answer. Everything before it was read as well.
     answered: Lsn,
     /// Whose bytes the gate fetches. Only then it is known how many they are.
     fetches: Option<Id>,
+    /// How many were in the machine at once when it was the most.
+    pub most: usize,
 }
 
 impl Queue {
@@ -87,7 +97,7 @@ impl Queue {
                     return Some(i);
                 }
                 closed = true;
-            } else if free || !self.is_early(c) {
+            } else if free || !self.is_early(*id, c) {
                 if !closed {
                     return Some(i);
                 }
@@ -105,13 +115,13 @@ impl Queue {
     }
 
     /// Whether the server may still have this connection on its list since it last read from it.
-    fn is_early(&self, c: &Conn) -> bool {
-        c.input.end() > 0 && self.answered <= c.said_at
+    fn is_early(&self, id: Id, c: &Conn) -> bool {
+        c.input.end() > 0 && (self.answered <= c.said_at || self.loose.contains_key(&id))
     }
 
     /// Asks a client for what it has to say. Says how many more requests may race with others from now on.
     pub fn fetch(&mut self, id: Id, c: &mut Conn, now: u64, patience: u64) -> u64 {
-        let (new, early, goes_on) = (c.input.end() == 0, self.is_early(c), self.goes_on(id));
+        let (new, early, goes_on) = (c.input.end() == 0, self.is_early(id, c), self.goes_on(id));
         c.in_parts |= goes_on;
         let mut races = 0;
         if early || c.in_parts {
@@ -147,6 +157,7 @@ impl Queue {
             }
             (g.more, g.asked, g.last) = (g.more || g.asked, true, lsn);
             g.alone |= length > AT_ONCE;
+            self.most = self.most.max(self.given.values().filter(|g| g.asked && !g.heard).count());
         }
     }
 
@@ -174,22 +185,32 @@ impl Queue {
         c.runs_on |= asks_more || given.is_none();
         let Some(g) = given else { return };
         (g.heard, g.alone, g.late, g.until) = (true, false, false, now + SETTLED_MS);
-        let (read, whole) = (if g.proves { g.first } else { 0 }, g.proves && !g.more);
+        let (read, whole) = (g.proves.then_some(g.first), g.proves && !g.more);
         if whole {
-            self.given.remove(&id);
+            self.drop(id);
         }
-        self.has_read(read);
+        if let Some(lsn) = read {
+            self.has_read(lsn, c.said_at);
+        }
     }
 
-    /// This was read, and so was all that was given before it.
-    fn has_read(&mut self, lsn: Lsn) {
+    /// The machine has read this, and so all that was given before it. The answer at `at` shows that.
+    fn has_read(&mut self, lsn: Lsn, at: Lsn) {
         self.answered = self.answered.max(lsn);
-        self.given.retain(|_, g| !g.heard || g.last >= self.answered);
+        self.loose.retain(|_, (after, read)| {
+            let goes = lsn > *after && *read;
+            if lsn > *after {
+                (*after, *read) = (at, true);
+            }
+            !goes
+        });
+        self.loose.extend(self.given.extract_if(.., |_, g| g.heard && g.last < lsn).map(|(id, _)| (id, (at, true))));
     }
 
     /// Nobody waits for an answer to it any more.
     pub fn drop(&mut self, id: Id) {
         self.given.remove(&id);
+        self.loose.remove(&id);
     }
 
     pub fn waits_for(&self, id: Id) -> bool {
@@ -198,9 +219,9 @@ impl Queue {
 
     /// Says whether somebody is late now who was not before.
     pub fn tick(&mut self, now: u64) -> bool {
-        let settled = self.given.extract_if(.., |_, g| g.heard && g.until <= now).map(|(_, g)| g.last).max();
-        self.has_read(settled.unwrap_or(0));
-        let mut any = settled.is_some();
+        let before = self.given.len();
+        self.loose.extend(self.given.extract_if(.., |_, g| g.heard && g.until <= now).map(|(id, g)| (id, (g.last, false))));
+        let mut any = self.given.len() < before;
         for g in self.given.values_mut().filter(|g| !g.late && g.until <= now) {
             (g.late, any) = (true, true);
         }

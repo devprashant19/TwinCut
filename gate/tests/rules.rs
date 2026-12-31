@@ -1310,3 +1310,88 @@ fn a_second_machine_that_falls_behind_goes_before_any_point_does() {
     assert_eq!(c.following(), None);
     assert_eq!(c.points.iter().map(|p| &p.name).collect::<Vec<_>>(), ["q"]);
 }
+
+// --- Queued turns ---
+
+/// Three clients that were answered once.
+fn queued() -> (Core, [Id; 3]) {
+    let mut c = Core::new(Turns::Queued { patience: 1_000 });
+    c.tick(1);
+    let ids = [0; 3].map(|_| client(&mut c));
+    for id in ids {
+        says(&mut c, id, b"hello\n");
+        c.near_bytes(id, b"yes\n");
+    }
+    (c, ids)
+}
+
+/// Whether the gate asks this client now for what it has to say.
+fn may_speak(core: &mut Core, id: Id) -> bool {
+    core.far_ready(id);
+    drain(core).contains(&Action::ReadFar(id))
+}
+
+fn says(core: &mut Core, id: Id, bytes: &[u8]) {
+    assert!(may_speak(core, id), "{id} has to wait");
+    core.far_bytes(id, bytes);
+    drain(core);
+}
+
+#[test]
+fn an_answered_client_speaks_beside_others_once_a_later_request_was_answered() {
+    let (mut c, [a, b, d]) = queued();
+    says(&mut c, a, b"1\n");
+    says(&mut c, b, b"1\n");
+    // The last one that was answered may still be on the list, ahead of both.
+    assert!(!may_speak(&mut c, d));
+    c.near_bytes(a, b"1\n");
+    assert!(drain(&mut c).contains(&Action::ReadFar(d)));
+}
+
+#[test]
+fn a_request_that_a_server_may_read_in_parts_has_the_machine_to_itself() {
+    for (length, alone) in [(4_096, false), (4_097, true)] {
+        let (mut c, [a, b, _]) = queued();
+        says(&mut c, a, &vec![b'x'; length]);
+        assert_eq!(!may_speak(&mut c, b), alone, "{length} bytes");
+        c.near_bytes(a, b"1\n");
+        assert_eq!(drain(&mut c).contains(&Action::ReadFar(b)), alone, "{length} bytes");
+    }
+}
+
+#[test]
+fn half_a_request_keeps_its_sender_waiting_for_two_answers_to_others() {
+    let (mut c, [a, b, d]) = queued();
+    // This one does not wait for answers, and the gate has seen that.
+    says(&mut c, a, b"1\n2\n");
+    c.near_bytes(a, b"1\n");
+    c.near_bytes(a, b"2\n");
+    says(&mut c, a, b"3\n4\n");
+    c.near_bytes(a, b"3\n");
+    says(&mut c, a, b"5");
+    c.near_bytes(a, b"4\n");
+    c.tick(20);
+    // A copy may read this one together with the half before it. Then that one is still on the list.
+    says(&mut c, b, b"1\n");
+    c.near_bytes(b, b"1\n");
+    says(&mut c, d, b"1\n");
+    assert!(!may_speak(&mut c, a));
+    c.near_bytes(d, b"1\n");
+    assert!(drain(&mut c).contains(&Action::ReadFar(a)));
+}
+
+#[test]
+fn that_a_machine_was_quick_to_read_says_nothing_of_its_copies() {
+    let (mut c, [a, b, d]) = queued();
+    says(&mut c, a, b"1\n2\n");
+    says(&mut c, b, b"1\n");
+    c.near_bytes(a, b"1\n");
+    c.near_bytes(b, b"1\n");
+    c.near_bytes(a, b"2\n");
+    says(&mut c, a, b"3\n");
+    c.near_bytes(a, b"3\n");
+    // By now it has read that surely, and so it has waited since it answered the other one. A copy may not have.
+    c.tick(20);
+    says(&mut c, d, b"1\n");
+    assert!(!may_speak(&mut c, b));
+}

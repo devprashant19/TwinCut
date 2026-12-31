@@ -14,11 +14,11 @@ def inq(s):
 
 class Conn:
     def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin, self.stream = s, b"", b"", b"", False, False, False, False
-    def save(self):
+    def save(self, read=True):
         s = self.s
         try:
-            while (d := s.recv(1 << 20)): self.inb += d
-            self.ended = True
+            while read and (d := s.recv(1 << 20)): self.inb += d
+            self.ended = self.ended or read
         except BlockingIOError: pass
         opt(s, 19, 1)
         opt(s, 20, 2); snd = struct.unpack("I", s.getsockopt(T, 21, 4))[0]
@@ -52,7 +52,7 @@ class Conn:
         if c.fin: s.shutdown(1)
         return c
 
-data, conns, payers, later, service, doom = {}, [], [], [], None, None
+data, conns, payers, later, first, service, doom = {}, [], [], [], [], None, None
 odd = "--odd" in sys.argv
 # Like a server with a thread for each client: which of two requests is served first is chance.
 shuffle = "--shuffle" in sys.argv
@@ -118,17 +118,17 @@ def handle(c, w):
     if op == "CONNS": return b":%d\r\n" % len(conns)
     if op == "QUIT": c.outb += b"+OK\r\n"; return None
     return b"-ERR\r\n"
-def save(*_):
+def save(first=(), read=True):
     name = open("save-as").read().strip()
     # A machine's memory holds those as well that its kernel let in and the program has not seen yet.
     while select.select([l], [], [], 0)[0]: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
-    saved = [c.save() for c in conns]
-    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later]), open(name + ".part", "wb"))
+    saved = [c.save(read) for c in conns]
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later], [conns.index(c) for c in first]), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 if "--from" in sys.argv:
-    data, saved, p, i, left, late = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
+    data, saved, p, i, left, late, first = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
     conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j] if j is not None else Conn(None), k) for at, j, k in late]
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
 open("up", "w").close()
@@ -138,6 +138,29 @@ while "--one-by-one" in sys.argv:
     if q: time.sleep(.005); s.sendall(handle(None, q))
     s.close()
 l.setblocking(False)
+# Like Redis: whose turn it is comes from Linux, in the order in which Linux has them on its list.
+if "--epoll" in sys.argv:
+    ep, known = select.epoll(), {l.fileno(): None}; ep.register(l, select.EPOLLIN)
+    def know():
+        for c in conns:
+            if known.get(c.s.fileno()) is not c: known[c.s.fileno()] = c; ep.register(c.s, select.EPOLLIN)
+    know(); turn = [conns[j] for j in first]
+    while True:
+        for c in turn or [known[n] for n, _ in ep.poll(.005)]:
+            if c is None: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s)); know(); continue
+            try:
+                if not turn: d = c.s.recv(65536); c.inb += d; c.ended = not d
+                while (q := parse(c.inb))[0]: c.inb = q[1]; c.outb += handle(c, q[0])
+                while c.outb: select.select([], [c.s], []); n = c.s.send(c.outb); c.sent = (c.sent + c.outb[:n])[-(4 << 20):]; c.outb = c.outb[n:]
+            except OSError: c.ended = True
+            if c.ended: conns.remove(c); del known[c.s.fileno()]; c.s.close()
+        turn = []
+        if want:
+            # Who is next is in a machine's memory as well. And this one may not notice that it is saved: whoever
+            # speaks meanwhile keeps its place, and is not in the save.
+            want.clear(); turn = [c for c in (known[n] for n, _ in ep.poll(0)) if c]
+            for c in turn: d = c.s.recv(65536); c.inb += d; c.ended = not d
+            save(turn, read=False); know()
 while True:
     if want: want.clear(); save()
     if doom and time.time() > doom: os._exit(1)
