@@ -118,6 +118,7 @@ const CONTROL: u64 = 5 << 56;
 const PROBE: u64 = 6 << 56;
 const PULSE: u64 = 7 << 56;
 const DISK: u64 = 8 << 56;
+const REWRITE: u64 = 9 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// Whoever is this far behind stops the other side from writing to it.
@@ -410,6 +411,7 @@ impl Gate {
                     PROBE => self.hear(),
                     PULSE => self.feel()?,
                     DISK => self.let_go()?,
+                    REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
                     _ => {
                         if self.command()? {
                             return Ok(());
@@ -1272,8 +1274,21 @@ impl Gate {
             ends.retain(|id, _| self.core.conns.contains_key(id));
         }
         let held = self.core.held_bytes();
-        let stale = self.journal.as_ref().is_some_and(|j| j.is_stale(held));
-        if stale { self.write_anew() } else { Ok(()) }
+        if self.core.state != State::Live || self.journal.as_ref().is_none_or(|j| !j.is_stale(held)) {
+            return Ok(());
+        }
+        self.write_down()?;
+        let mut j = self.journal.take().expect("just seen");
+        let bell = j.begin_rewrite(|put| self.snapshot(put));
+        self.journal = Some(j);
+        match bell {
+            Ok(bell) => bell.map_or(Ok(()), |bell| self.poll.watch(bell, REWRITE, libc::EPOLLIN)),
+            // The log is longer than it has to be, and complete.
+            Err(e) => {
+                eprintln!("the log cannot be made shorter: {e}");
+                Ok(())
+            }
+        }
     }
 
     fn status(&self) -> String {

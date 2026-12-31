@@ -14,7 +14,7 @@
 
 use crate::journal::Entry;
 use crate::tape::Tape;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 pub type Id = u64;
 /// A place in the log. It never changes, also when the front of the log is dropped.
@@ -387,6 +387,10 @@ pub struct Core {
     pub overtaken: u64,
     /// Whether the machine may be gone. What clients ask then stays with them.
     paused: bool,
+    /// Those that may have something for the far side, and those whose far side ended and that wait for
+    /// a place in the log. A log keeps thousands that are long over, and nobody looks through them all.
+    to_send: BTreeSet<Id>,
+    to_end: BTreeSet<Id>,
     actions: Vec<Action>,
     entries: Vec<Entry>,
 }
@@ -427,6 +431,8 @@ impl Core {
             tried_all: false,
             overtaken: 0,
             paused: false,
+            to_send: BTreeSet::new(),
+            to_end: BTreeSet::new(),
             actions: Vec::new(),
             entries: Vec::new(),
         }
@@ -638,9 +644,14 @@ impl Core {
         if self.state != State::Live || self.window_open() {
             return;
         }
-        let ended = |c: &Conn| (c.end_held || c.far_gone) && c.is_through() && c.in_end.is_none() && c.reset.is_none();
-        let ids: Vec<Id> = self.conns.iter().filter(|(_, c)| ended(c)).map(|(id, _)| *id).collect();
-        for id in ids {
+        for id in std::mem::take(&mut self.to_end) {
+            let Some(c) = self.conns.get(&id).filter(|c| (c.end_held || c.far_gone) && c.in_end.is_none() && c.reset.is_none()) else {
+                continue;
+            };
+            if !c.is_through() {
+                self.to_end.insert(id);
+                continue;
+            }
             let lsn = self.append(id, Kind::InEnd);
             let c = self.conn(id);
             (c.in_end, c.end_held) = (Some(lsn), false);
@@ -688,6 +699,7 @@ impl Core {
             return;
         };
         c.end_held = true;
+        self.to_end.insert(id);
         self.log_ends();
         // Its last request may still be on the way through the machine, and then nobody may overtake it.
         // An end alone is soon dealt with, and most software has nothing to say to it.
@@ -717,6 +729,7 @@ impl Core {
 
     pub fn far_connected(&mut self, id: Id) {
         self.conn(id).far_up = true;
+        self.to_send.insert(id);
         self.flush_far();
     }
 
@@ -733,7 +746,8 @@ impl Core {
 
     /// The machine opened a connection to a service. In a replay it is one that it opened before.
     pub fn near_opened(&mut self, port: u16) -> Id {
-        let known = self.conns.iter().find(|(_, c)| c.side == Side::Service && c.port == port && c.near == Near::None);
+        let missing = |c: &Conn| c.side == Side::Service && c.port == port && c.near == Near::None;
+        let known = self.conns.iter().find(|(_, c)| self.state != State::Live && missing(c));
         let id = match known.map(|(id, _)| *id) {
             Some(id) => id,
             None => self.open(Side::Service, port),
@@ -1473,6 +1487,7 @@ impl Core {
     fn append(&mut self, id: Id, kind: Kind) -> Lsn {
         let lsn = self.end();
         self.log.push_back(Record { id, kind, at: self.now });
+        self.to_send.insert(id);
         self.grown += RECORD_BYTES;
         if let Kind::In { from, to } | Kind::Out { from, to } = kind {
             self.grown += to - from;
@@ -1565,6 +1580,8 @@ impl Core {
                 }
                 self.pace = None;
                 self.believe();
+                self.to_send = self.conns.keys().copied().collect();
+                self.to_end = self.to_send.clone();
                 self.log_ends();
                 continue;
             };
@@ -1641,21 +1658,22 @@ impl Core {
         if self.state != State::Live {
             return;
         }
-        for (id, c) in &mut self.conns {
+        for id in std::mem::take(&mut self.to_send) {
+            let Some(c) = self.conns.get_mut(&id) else { continue };
             if c.side == Side::Service && !c.far_up && !c.far_wanted {
                 c.far_wanted = true;
-                self.actions.push(Action::ConnectFar(*id));
+                self.actions.push(Action::ConnectFar(id));
             }
             if !c.far_up || c.far_end_sent || c.reset.is_some() {
                 continue;
             }
             if c.far_sent < c.output.end() {
-                self.actions.push(Action::SendFar(*id, c.output.copy(c.far_sent, c.output.end())));
+                self.actions.push(Action::SendFar(id, c.output.copy(c.far_sent, c.output.end())));
                 c.far_sent = c.output.end();
             }
             if c.out_end.is_some() {
                 c.far_end_sent = true;
-                self.actions.push(Action::EndFar(*id));
+                self.actions.push(Action::EndFar(id));
             }
         }
     }

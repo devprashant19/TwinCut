@@ -692,3 +692,33 @@ fn going_back_keeps_what_came_in_one_piece_with_the_mistake() {
     back(&mut c, "p", false, &[(a, 0, 0)]);
     assert_eq!((c.state.clone(), c.conns[&a].fed), (State::Live, 8));
 }
+
+/// How long a client takes that comes, asks and goes, with this many that did so before and are still in the log.
+fn a_visit_after(before: usize) -> std::time::Duration {
+    let mut c = core();
+    point(&mut c, "p");
+    let visit = |c: &mut Core| {
+        let id = client(c);
+        ask(c, id, b"q\n");
+        c.near_bytes(id, b"r\n");
+        c.far_ended(id);
+        c.near_ended(id);
+        c.near_closed(id);
+        drain(c);
+    };
+    (0..before).for_each(|_| visit(&mut c));
+    let some = |_| {
+        let began = std::time::Instant::now();
+        (0..50).for_each(|_| visit(&mut c));
+        began.elapsed() / 50
+    };
+    let fastest = (0..5).map(some).min().unwrap();
+    assert_eq!(c.conns.len(), before + 250);
+    fastest
+}
+
+#[test]
+fn those_who_left_long_ago_slow_nobody_down() {
+    let (few, many) = (a_visit_after(100), a_visit_after(20_000));
+    assert!(many < few * 20, "{few:?} with a hundred in the log, {many:?} with twenty thousand");
+}

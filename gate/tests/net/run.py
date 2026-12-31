@@ -35,14 +35,12 @@ class Lab:
             except OSError: return
             threading.Thread(target=self.one, args=(s,), daemon=True).start()
     def one(self, s):
-        f = s.makefile("rb")
-        for line in f:
-            if line.startswith(b"flood"):
-                try: [s.sendall(bytes(1 << 20)) for _ in range(600)]
-                except OSError: pass
-                return
-            if line.startswith(b"mute"): continue
-            self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
+        try:
+            for line in s.makefile("rb"):
+                if line.startswith(b"flood"): return [s.sendall(bytes(1 << 20)) for _ in range(600)]
+                if line.startswith(b"mute"): continue
+                self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
+        except OSError: pass  # The machine at the other end was killed.
     def start(self, *a):
         p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a")); time.sleep(.25); return p
     def start_gate(self, *more):
@@ -309,6 +307,18 @@ def long_log(l):
     r = l.ctl("status"); assert r["log"]["bytes"] < 33 << 20 and r["points"] == [], r; size = os.path.getsize(l.dir + "/log") >> 20; assert size < 160, size; p = l.point(); much(); live = peak()
     l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); again = peak(); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r; assert live < 150 and again < 100, (live, again)
     assert ask("INCR", "a") == b":2\r\n"; return f"300 MB went by, {size} MB on disk, {live} MB in memory, {again} MB when it started again"
+def shorter_log(l):
+    "a log of 220 MB is written anew with the 100 MB that are still needed, and nobody waits for that; then gate and machine are lost"
+    s = talk("INCR", "a"); hear(s); p1 = l.point()
+    def much(times):
+        for _ in range(times):
+            talk("BIG", 10_000_000, s=s); g = 0
+            while g < 10_000_013: g += len(s.recv(1 << 20))
+    much(12); p2 = l.point(); much(10); before = os.path.getsize(l.dir + "/log"); waits = []; n = 1; end = time.time() + 4; told = threading.Thread(target=lambda: (time.sleep(.5), l.ctl("forget", p1))); told.start()
+    while time.time() < end: t = time.time(); talk("INCR", "a", s=s); n += 1; assert hear(s) == b":%d\r\n" % n; waits.append(time.time() - t)
+    told.join(); after = os.path.getsize(l.dir + "/log"); assert before > 219e6 and after < 110e6, (before, after)
+    l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p2); l.ctl("restored", p2); r = l.settle(); assert r["state"] == "live", r; assert ask("INCR", "a") == b":%d\r\n" % (n + 1)
+    waits.sort(); assert waits[-1] < .1, waits[-3:]; return f"{n} requests meanwhile, the longest took {waits[-1] * 1000:.0f} ms, half of them less than {waits[len(waits) // 2] * 1000:.2f}"
 def keepers(l):
     "only one keeper at a time brings the machine back"
     assert l.ctl("hold", "a")["keeper"] == "a" and l.ctl("hold", "b")["keeper"] == "a"; r = l.ctl("lost", "b"); assert "keeper a is at work" in r["error"] and l.ctl("status")["state"] == "live", r
@@ -394,7 +404,7 @@ def orphan(l):
 
 TESTS = dict(slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
-             long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
+             long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

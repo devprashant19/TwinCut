@@ -521,3 +521,74 @@ pub fn address_towards(to: Ipv4Addr) -> Result<Ipv4Addr> {
     check(unsafe { libc::connect(fd.as_raw_fd(), (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) })?;
     Ok(name(fd.as_raw_fd(), false)?.ip)
 }
+
+/// A copy of this process that works with the memory as it was when it began, while this one goes on.
+pub struct Fork {
+    pid: i32,
+    said: std::fs::File,
+}
+
+impl Fork {
+    /// Nothing is left open for the copy but `keep`: a connection ends only when nobody has it open.
+    pub fn start(keep: &[RawFd], work: impl FnOnce() -> Result<u64>) -> Result<Self> {
+        let mut pipe = [0; 2];
+        // SAFETY: there is room for two descriptors, and both are owned from here on.
+        let (said, says) = unsafe {
+            check(libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC))?;
+            (std::fs::File::from_raw_fd(pipe[0]), std::fs::File::from_raw_fd(pipe[1]))
+        };
+        let parent = std::process::id();
+        // SAFETY: the copy has one thread and takes no lock that another one could have held. It never
+        // returns from here. The C library lets it allocate.
+        let pid = check(unsafe { libc::fork() })?;
+        if pid > 0 {
+            return Ok(Self { pid, said });
+        }
+        let work = std::panic::AssertUnwindSafe(|| -> Result<()> {
+            // SAFETY: plain calls. Whatever is closed is not used by the copy.
+            unsafe {
+                // It must not outlive the gate, since the next one writes to the same place.
+                check(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL))?;
+                if libc::getppid() as u32 != parent {
+                    return Err(ErrorKind::BrokenPipe.into());
+                }
+                let mut keep = [keep, &[pipe[1]]].concat();
+                keep.sort_unstable();
+                let mut from = 3;
+                for fd in keep {
+                    if fd > from {
+                        check(libc::syscall(libc::SYS_close_range, from, fd - 1, 0) as i32)?;
+                    }
+                    from = fd + 1;
+                }
+                check(libc::syscall(libc::SYS_close_range, from, u32::MAX, 0) as i32)?;
+                libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            }
+            std::io::Write::write_all(&mut &says, &work()?.to_ne_bytes())
+        });
+        let done = matches!(std::panic::catch_unwind(work), Ok(Ok(())));
+        // SAFETY: nothing of the copy has to be cleaned up.
+        unsafe { libc::_exit(i32::from(!done)) }
+    }
+
+    /// Rings when the copy is done, or gone.
+    pub fn bell(&self) -> RawFd {
+        self.said.as_raw_fd()
+    }
+
+    /// What it has to say, unless it failed.
+    pub fn end(self) -> Option<u64> {
+        let mut said = [0; 8];
+        std::io::Read::read_exact(&mut &self.said, &mut said).ok().map(|()| u64::from_ne_bytes(said))
+    }
+}
+
+impl Drop for Fork {
+    fn drop(&mut self) {
+        // SAFETY: it is a child that nobody waited for yet.
+        unsafe {
+            libc::kill(self.pid, libc::SIGKILL);
+            libc::waitpid(self.pid, std::ptr::null_mut(), 0);
+        }
+    }
+}
