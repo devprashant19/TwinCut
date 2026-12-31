@@ -202,6 +202,10 @@ Three problems took most of the work:
 - **Calls to other services.** The copy makes its calls again. The gate answers those from the log, so a card is charged once.
 - **A request that kills the machine kills the copy too.** When the copy dies as well, the gate leaves out a request that waited for its answer each time, and tries again. Such a copy has to say every byte that anyone was ever told, and to stay alive after that. Only then is the request gone, and its client loses its connection.
 
+<!-- controls -->
+
+<!-- /controls -->
+
 [How it works](docs/how-it-works.md) has the rest: where a point lies in the log, what the gate does when it is lost itself, and why each step is safe.
 
 ## What it uses of Virtax

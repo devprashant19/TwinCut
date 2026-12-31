@@ -16,9 +16,13 @@ export const PROOF = { "/clients.py": "../proof/clients.py", "/check.py": "../pr
 export interface Verdict {
   readonly ok: boolean;
   readonly lost: number;
+  /** Nothing if nobody could be asked in the end. */
+  readonly forgotten: number | null;
   readonly doubled: number;
+  /** Clients that were cut off for good, or that still waited when the time was up. */
   readonly broken: number;
-  readonly wrong: object;
+  readonly breaks: number;
+  readonly wrong: Readonly<Record<string, number>>;
 }
 
 export class Cloud {

@@ -5,6 +5,7 @@
  *   tsx live/report.ts --check   fails when they are not what the runs say
  */
 import fs from "node:fs";
+import { rows, type Side } from "./safeguards.js";
 
 const at = (path: string) => new URL(`../${path}`, import.meta.url);
 interface Run { run: string; commit: string; about?: { virtax: string; kernel: string } }
@@ -71,6 +72,9 @@ interface Cores { worker: string; rows: { where: string; connections: number; re
 const [cores, coresElsewhere] = [read<Cores>("cores"), read<Cores>("cores-elsewhere")];
 const processor = (from: { worker: string }) => from.worker.replace(/^\d+ x /, "").replace(/\((R|TM)\)/g, "").replace(/ \d+-Core Processor/, "").replace("INTEL XEON PLATINUM", "Intel Xeon Platinum");
 
+// Only once there was such a run.
+const controls = fs.existsSync(at("evidence/live/controls.json")) ? read<{ results: Side[] }>("controls") : undefined;
+
 const tour = read<{ scenes: { lines: { at: number; who: string; text: string }[] }[] }>("tour");
 
 /** Some runs are from before the evidence said it itself. This is what live/install.sh installed at their commits. */
@@ -84,11 +88,11 @@ const virtax = (r: Run) => {
   if (!version) throw new Error(`${r.run} does not say with which Virtax it was`);
   return version;
 };
-const all: Run[] = [strict, full, plain, free, orders, postgres.strict, postgres.free, faults, workers, rewind, speed, tour, long, longFree, elsewhere, cores, coresElsewhere];
+const all: Run[] = [strict, full, plain, free, orders, postgres.strict, postgres.free, faults, workers, rewind, speed, tour, long, longFree, elsewhere, cores, coresElsewhere, ...(controls ? [controls] : [])];
 const runs = [...new Set(all.map((r) => r.run))];
 const histories = fs.readdirSync(at("evidence/live")).filter((f) => f.endsWith(".history.json.gz")).length;
 const again = histories
-  ? `\`python3 proof/check.py evidence/live/\` judges the ${histories} histories that are kept there once more, on any computer with Python.`
+  ? `\`python3 proof/check.py evidence/live/\` judges the ${histories} histories that are kept there once more, on any computer with Python.${all.every((r) => r.about) ? "" : " The older runs kept none."}`
   : "These runs are from before the histories were kept, so nobody can judge them again from here.";
 const versions = [...new Set(all.map(virtax))].sort().join(" and ");
 const from = `Every figure on this page is from ${runs.map((r) => `[run ${r.split("/").at(-1)}](${r})`).join(", ")}, on servers that were installed for it with Virtax ${versions}. What the Redis clients wrote down was judged by [\`proof/check.py\`](proof/check.py), which shares no code with the rest. ${again} [\`live/report.ts\`](live/report.ts) writes the figures here from the files in [\`evidence/live\`](evidence/live).`;
@@ -190,6 +194,12 @@ const cameBack = both.map((f) => {
 });
 const refusals = `${cameBack.join(" ")} Of the ${n(sum(both.map((f) => f.verdict.acknowledged_writes)))} writes that clients were told of in both runs, ${sum(both.map((f) => f.verdict.lost))} were lost and ${sum(both.map((f) => f.verdict.doubled))} doubled.`;
 
+const needed = controls
+  ? `**What each safeguard is good for.** The same losses, once with the gate as it is and once with one that was built without the safeguard ([\`live/controls.ts\`](live/controls.ts), and the patches in [\`gate/tests/broken\`](gate/tests/broken)):
+
+${table(["Safeguard", "The machine was lost by", "Without it", "With it"], rows(controls.results))}`
+  : "";
+
 const keeper = (tour.scenes[0]?.lines ?? []).filter((l) => l.who === "keeper");
 const loss = keeper.findIndex((l) => l.text.startsWith("LOST"));
 // The time in front of it is what `keep` adds.
@@ -207,7 +217,7 @@ const rawReadme = fs.readFileSync(at("README.md"), "utf8");
 const eol = rawReadme.includes("\r\n") ? "\r\n" : "\n";
 let text = rawReadme.replaceAll("\r\n", "\n");
 const origNorm = text;
-for (const [name, figures] of Object.entries({ from, redis, tried, said, other, broken, workers: moved, rewind: back, cost, refusals })) {
+for (const [name, figures] of Object.entries({ from, redis, tried, said, other, broken, workers: moved, rewind: back, cost, refusals, controls: needed })) {
   const [begin, end] = [`<!-- ${name} -->\n`, `\n<!-- /${name} -->`];
   const [a, b] = [text.indexOf(begin), text.indexOf(end)];
   if (a < 0 || b < a) throw new Error(`README.md has no place for ${name}`);

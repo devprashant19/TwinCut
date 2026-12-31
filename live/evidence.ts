@@ -41,7 +41,7 @@ function about(): object {
     date: new Date().toISOString(),
     run: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}.${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local.${process.pid}`,
     virtax: known.virtax ?? null,
-    gate: { commit: git("rev-parse", "HEAD"), changed: git("status", "--porcelain", "gate") !== "", sha256: fs.existsSync(GATE) ? digest(fs.readFileSync(GATE)) : null },
+    gate: { commit: git("rev-parse", "HEAD"), changed: git("status", "--porcelain", "gate/src", "gate/Cargo.toml", "gate/Cargo.lock") !== "", sha256: fs.existsSync(GATE) ? digest(fs.readFileSync(GATE)) : null },
     kernel: os.release(),
     kernel_in_the_machine: known.guest ?? null,
     processor: os.cpus()[0]?.model ?? null,
