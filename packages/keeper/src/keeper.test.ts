@@ -159,6 +159,43 @@ describe("keeper", () => {
     expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual([expect.stringMatching(/^lost \w{8}$/), `restored ${gate.points[0]}`]);
   });
 
+  const theGate = async () => (await client.machine.list({ labels: { [GATE_FOR]: "redis" } }))[0];
+
+  it("keeps the gate on another worker than the machine, and a copy where the machine was", async () => {
+    const keeper = await protect();
+    expect([(await kept())?.on, (await theGate())?.on]).toEqual(["worker-1", "worker-2"]);
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1);
+    });
+    expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to: "worker-1" } }]);
+  });
+
+  it("waits until the cluster gives up a worker that is gone, and goes on another one", async () => {
+    const keeper = await protect();
+    const machine = cloud.state["machines"].get((await kept())!.id);
+    const [worker] = cloud.state["members"];
+    // Nothing on that worker is ever heard of again. The cluster still calls it alive for a while.
+    Object.defineProperty(machine, "phase", { get: () => (worker.health === "HEALTH_DEAD" ? "PHASE_STOPPED" : "PHASE_RUNNING"), set: () => undefined });
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("lost").length === 1);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(events.map((e) => e.what)).toEqual(["protected", "point", "lost"]);
+      worker.health = "HEALTH_DEAD";
+      await until(() => named("recovered").length === 1);
+    });
+    expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to: "worker-2" } }]);
+    expect((await kept())?.on).toBe("worker-2");
+    // Both halves are on one worker now. The next loss takes them apart again.
+    worker.health = "HEALTH_ALIVE";
+    await during(await resume(), async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 2);
+    });
+    expect((await kept())?.on).toBe("worker-1");
+  });
+
   it("says which request was taken out, before it brings the machine back", async () => {
     const keeper = await protect();
     gate.cut = "the machine died each time it had the request from 10.0.0.9:4000";

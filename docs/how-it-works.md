@@ -86,7 +86,15 @@ While the machine is suspect, or has not answered for 200 ms, nothing more is re
 
 The secret is part of the memory, so a copy has it too. A copy counts as brought up to date only after the gate has seen it there, and a point counts only after a look that began once the point was ready. Otherwise a machine that came up empty at the wrong moment could pass for the copy, or be captured as if it were the machine.
 
-The keeper hears of the rest from Virtax: machines that stop, are removed or go away with their server.
+The keeper hears of the rest from Virtax: machines that stop or are removed.
+
+## When a worker is gone
+
+The keeper puts the gate on another worker than the machine, if there is one ([`place.ts`](../packages/keeper/src/place.ts)). A copy goes where the machine was, unless that worker is dead or the gate is there. So after the loss of a worker the two may share one for a while, and the next recovery takes them apart again.
+
+A point is used only once it is ready, which means that all of it is in the pool, where every worker can read it. A copy on another worker therefore starts like any other. What takes long is to be rid of the old machine. Its address is free only when it has been removed, and Virtax refuses to remove a machine that its worker has not stopped, until it calls the worker dead (`dead_after`). The keeper asks again and again until then, and does not wait to hear that the machine stopped, since nobody is there to say so.
+
+A silent worker need not be dead. It may be cut off from the others and run the old machine all along. That machine cannot do harm: clients speak to the gate, and the gate let go of the old machine before the copy was made. When the worker is reached again, Virtax tells it that the machine is gone, and it stops it some seconds later. Until then two machines say that they have one address, and Virtax sends what is meant for it to the new one. The old one has had no input since it was cut off, so what it sends again was said by the copy long before, and the gate's kernel drops it as a repetition. Software that talks without being asked, by a clock, could get a few bytes in at the wrong moment here. If the old one reaches a service by itself and not through the gate, that is not covered.
 
 ## Calls to services
 
@@ -153,4 +161,5 @@ It tries the newest point, then the older ones, then the newest one again at the
 - [`model.rs`](../gate/tests/model.rs) runs the decisions against a simulated world: a server with shared state, clients, a payment service, points at any moment, deaths at any moment, requests that kill the server, and others that wait for something that never comes. It keeps its own books of what each client was told. `SEEDS=5000 cargo test --release` runs more of it.
 - [`run.py`](../gate/tests/net/run.py) runs the program with real sockets in network namespaces. The stand-in for a machine can save its memory and connections and start again from them.
 - [`live/`](../live) does it on Virtax with Redis, Postgres and Node.js, and kills machines in four ways: kernel panic, reset, the hypervisor's process killed, the machine removed.
+- [`live/workers.ts`](../live/workers.ts) does it on a cluster of three workers, and takes away the one that the machine is on: its server is killed, or it is cut off, lives on and comes back.
 - [`proof/check.py`](../proof/check.py) reads what the clients wrote down and says whether one server, asked every question once, could have given those answers.

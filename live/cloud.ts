@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { connect, type Client, type MachineId, type NetworkId, type OciMachine } from "virtax";
+import { connect, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
 
 /** What the live tests share: machines on one network, and ways to lose one. */
@@ -18,7 +18,7 @@ export class Cloud {
     return new Cloud(client, (await client.network.create({ name, labels: LABEL })).id);
   }
 
-  async machine(name: string, image: string, command: string[], options: { memory?: number; env?: Record<string, string>; cpus?: number } = {}): Promise<OciMachine> {
+  async machine(name: string, image: string, command: string[], options: { memory?: number; env?: Record<string, string>; cpus?: number; on?: NodeName } = {}): Promise<OciMachine> {
     const from = await this.client.image.oci(image, { name, labels: LABEL });
     const [first, ...rest] = command;
     const made = await this.client.machine.create(
@@ -29,6 +29,7 @@ export class Cloud {
         memory: options.memory ?? 256 * MIB,
         cpus: options.cpus ?? 1,
         ...(options.env ? { env: options.env } : {}),
+        ...(options.on ? { on: options.on } : {}),
         // Without this, the image's own command stays and these are its arguments.
         ...(first === "--" ? { args: rest } : { command: [first ?? "sleep"], args: rest }),
         devices: [this.client.machine.device.net({ name: "eth0", network: this.network })],

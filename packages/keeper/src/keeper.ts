@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { failed, type BlockDevice, type Client, type DiskId, type OciMachine, type OciPoint, type OciResume } from "virtax";
+import { failed, type BlockDevice, type Client, type DiskId, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
 import { FOR, Gate, GATE_FOR, netOf, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { place } from "./place.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -14,6 +15,9 @@ export interface Recovery {
   readonly why: string;
   readonly point: string;
   readonly paced: boolean;
+  /** The worker that the machine was on, if it was still there to be asked, and the one it is on now. */
+  readonly from?: NodeName;
+  readonly to?: NodeName;
   /** How old the point was when the machine was lost, in milliseconds. */
   readonly age: number;
   /** Milliseconds for each step, as the keeper saw them. */
@@ -41,6 +45,9 @@ interface Copies {
 }
 
 const WAIT = { wait: true } as const;
+
+/** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
+const WORKER_GONE_MS = 180_000;
 
 /** A machine that lived this long after it came back is not dying of what it was fed. */
 const PROVEN_MS = 30_000;
@@ -93,7 +100,7 @@ export class Keeper {
       mounts: Object.fromEntries(mounts),
     };
     await client.machine.update(machine, { labels: kept.labels });
-    const made = await Gate.create(client, kept, gate);
+    const made = await Gate.create(client, kept, gate, await place(client, machine.needs, machine.on));
     const keeper = new Keeper(client, made, kept, options);
     keeper.tell({ what: "protected", address: made.address, machine: machine.id });
     await keeper.takePoint();
@@ -356,9 +363,9 @@ export class Keeper {
     await this.atWork(async () => {
       const disks = await this.copies(point);
       await this.stillAtWork();
-      await this.clear();
+      const was = await this.clear();
       await this.stillAtWork();
-      await this.start(disks);
+      await this.start(disks, await this.placeFor(point, was));
       await this.stillAtWork();
       await removeMachine(this.client, this.gate.machine.id, "all");
       for (const p of await this.points()) await this.client.point.remove(p);
@@ -390,6 +397,7 @@ export class Keeper {
     clock.lap("told");
     let attempts = await this.attempts(points);
     let last = "there is no point to go back to";
+    let from: NodeName | undefined;
     for (let next = attempts.shift(); next; next = attempts.shift()) {
       const { point, paced } = next;
       const name = point.name ?? "";
@@ -397,12 +405,14 @@ export class Keeper {
         const disks = this.copies(point);
         disks.catch(() => undefined);
         await this.stillAtWork();
-        await this.clear();
+        const was = await this.clear();
+        from ??= was;
         clock.lap("cleared");
         const image = await disks;
         clock.lap("copied");
         await this.stillAtWork();
-        await this.start(image);
+        const to = await this.placeFor(point, was);
+        await this.start(image, to);
         clock.lap("started");
         await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "by", this.id);
         // The gate may wait long for a copy to answer, since it cannot know that there is none.
@@ -413,7 +423,7 @@ export class Keeper {
         clock.lap("caught_up");
         if (status.state === "live" || status.state === "suspect") {
           const age = lostAt - takenAt(name);
-          this.tell({ what: "recovered", recovery: { why, point: name, paced, age, took: clock.laps, gate: status.recovery } });
+          this.tell({ what: "recovered", recovery: { why, point: name, paced, ...(from ? { from } : {}), ...(to ? { to } : {}), age, took: clock.laps, gate: status.recovery } });
           this.nextPoint = Date.now();
           this.proven = { point: name, until: this.nextPoint + PROVEN_MS };
           await this.sweep().catch(() => undefined);
@@ -444,9 +454,19 @@ export class Keeper {
     return [...usable.map((point) => ({ point, paced: false })), ...usable.slice(0, 1).map((point) => ({ point, paced: true }))];
   }
 
-  /** Removes whatever runs in the machine's place. Its disks stay. */
-  private async clear(): Promise<void> {
-    for (const machine of await this.client.machine.list({ labels: { [FOR]: this.kept.name } })) await removeMachine(this.client, machine.id);
+  /** Removes whatever runs in the machine's place, and says on which worker that was. Its disks stay. */
+  private async clear(): Promise<NodeName | undefined> {
+    let was: NodeName | undefined;
+    for (const machine of await this.client.machine.list({ labels: { [FOR]: this.kept.name } })) {
+      was = machine.on;
+      await removeMachine(this.client, machine.id);
+    }
+    return was;
+  }
+
+  private async placeFor(point: OciPoint, was: NodeName | undefined): Promise<NodeName | undefined> {
+    const gate = await this.client.machine.get(this.gate.machine);
+    return place(this.client, point.needs, gate.on, was);
   }
 
   private async copies(point: OciPoint): Promise<Copies> {
@@ -464,12 +484,12 @@ export class Keeper {
     return { image, blocks };
   }
 
-  private async start({ image, blocks }: Copies): Promise<void> {
+  private async start({ image, blocks }: Copies, on?: NodeName): Promise<void> {
     const { name, labels, network, nic, ip, egress, names } = this.kept;
     const net = this.client.machine.device.net({ name: nic, network, ip, egress, names });
     for (let tries = 0; ; tries++) {
       try {
-        const made = await this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks] }, WAIT);
+        const made = await this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks], ...(on ? { on } : {}) }, WAIT);
         if (!("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
         return;
       } catch (error) {
@@ -544,17 +564,23 @@ async function theOne(client: Client, where: { name: string }, otherwise: string
   return machine;
 }
 
+/**
+ * Stops the machine and removes it. A worker that is gone never says that the machine stopped, so nothing here
+ * waits to hear that: the cluster lets the machine be removed once it calls the worker dead.
+ */
 async function removeMachine(client: Client, machine: OciMachine["id"], disks?: "all"): Promise<void> {
-  for (let tries = 0; ; tries++) {
+  const began = Date.now();
+  for (let tries = 0; ; ) {
     try {
-      const { phase } = await client.machine.get(machine);
-      if (phase !== "stopped") await client.machine.stop(machine, { force: true, wait: true });
+      const { phase, wanted } = await client.machine.get(machine);
+      if (phase !== "stopped" && wanted !== "stopped") await client.machine.stop(machine, { force: true });
       await (disks ? client.machine.remove(machine, { disks }) : client.machine.remove(machine));
       return;
     } catch (error) {
       if (failed(error, "missing")) return;
-      if (tries >= 50) throw error;
-      await new Promise((r) => setTimeout(r, 50));
+      const running = failed(error) && error.failure.code === "wrong-phase";
+      if (running ? Date.now() - began > WORKER_GONE_MS : ++tries > 50) throw error;
+      await new Promise((r) => setTimeout(r, running ? 20 : 50));
     }
   }
 }

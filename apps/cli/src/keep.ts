@@ -129,8 +129,9 @@ function inWords(e: KeeperEvent): string {
     case "refused":
       return `${at} REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
     case "recovered": {
-      const { point, age, gate } = e.recovery;
-      return `${at} BACK from ${point}, ${(age / 1000).toFixed(1)} s old: ${gate.fed_again} bytes fed again, ${gate.compared} compared, away for ${gate.down_ms} ms`;
+      const { point, age, gate, from, to } = e.recovery;
+      const moved = from && to && from !== to ? ` on ${to}, not ${from}` : "";
+      return `${at} BACK${moved} from ${point}, ${(age / 1000).toFixed(1)} s old: ${gate.fed_again} bytes fed again, ${gate.compared} compared, away for ${gate.down_ms} ms`;
     }
     case "given-up":
       return `${at} GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;

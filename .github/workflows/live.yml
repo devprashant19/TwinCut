@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [rounds 12, rounds 8 free, plain 12, orders 6, postgres 4, postgres 4 free, faults, rewind, speed, tour]
+        test: [rounds 12, rounds 8 free, plain 12, orders 6, postgres 4, postgres 4 free, faults, rewind, workers 6, speed, tour]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -33,8 +33,8 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
           df -h / | tail -1
-      - name: Install a one-node cluster on this runner
-        run: ./live/install.sh
+      - name: Install Virtax on this runner
+        run: ./live/${{ startsWith(matrix.test, 'workers') && 'cluster.sh up' || 'install.sh' }}
       - name: Run it
         run: |
           set -- ${{ matrix.test }}

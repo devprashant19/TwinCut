@@ -1,4 +1,4 @@
-import type { Client, Egress, NetState, NetworkId, OciMachine } from "virtax";
+import type { Client, Egress, NetState, NetworkId, NodeName, OciMachine } from "virtax";
 
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
 export const FOR = "twincut";
@@ -90,7 +90,7 @@ export class Gate {
     return this.client.machine.fs.exists(this.machine, `${HOME}/run`).catch(() => true);
   }
 
-  static async create(client: Client, kept: Kept, options: GateOptions): Promise<Gate> {
+  static async create(client: Client, kept: Kept, options: GateOptions, on?: NodeName): Promise<Gate> {
     const labels = { [GATE_FOR]: kept.name };
     const memory = options.memory ?? 512 << 20;
     const image = await client.image.oci(options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
@@ -98,6 +98,7 @@ export class Gate {
       {
         name: `${kept.name}-gate`,
         labels,
+        ...(on ? { on } : {}),
         from: image,
         cpus: options.cpus ?? 1,
         memory,
