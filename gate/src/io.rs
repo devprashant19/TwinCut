@@ -1,8 +1,9 @@
 //! The gate's sockets. It carries out what [`Core`] decides and tells it what happened.
 
 use crate::control::{self, Command};
-use crate::core::{Action, Answer, Core, Cover, Excuse, Id, Near, Side, State, Turns};
+use crate::core::{Action, Answer, Core, Cover, Excuse, Id, Near, Side, State, To, Turns};
 use crate::journal::{Entry, Journal, Sink};
+use crate::past::{self, EndsAt, Past};
 use crate::pulse::{Pulse, Verdict};
 use crate::sys::{self, Addr, Ends, Poll, Prober};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -13,6 +14,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod scene;
 mod second;
 use second::{Beside, moved};
 
@@ -37,6 +39,8 @@ pub struct Config {
     pub silence: u32,
     /// How many bytes the log may hold for the points.
     pub limit: u64,
+    /// This runs inside a copy of the machine and speaks for all others, from this address: see [`Gate::play`].
+    pub inside: Option<Ipv4Addr>,
 }
 
 struct Sock {
@@ -137,6 +141,9 @@ const MOST_UNREAD: usize = 1 << 20;
 /// How long a keeper is taken to be at work after it last said so.
 const KEEPER: Duration = Duration::from_secs(3);
 
+/// The longest that a point can be held for somebody at a time, in seconds.
+const DAY: u64 = 86_400;
+
 /// A point that nobody has said the end of for so long, with no keeper at work, never gets one.
 const ORPHAN: Duration = Duration::from_secs(10);
 
@@ -178,7 +185,7 @@ struct Probing {
 }
 
 impl Probing {
-    fn new(point: String, paced: bool, ask: Vec<Id>, ends: HashMap<Id, Ends>, now: u64) -> std::io::Result<Self> {
+    fn new(point: String, paced: bool, ask: Vec<Id>, ends: HashMap<Id, Ends>, now: u64, us: Option<Ipv4Addr>) -> std::io::Result<Self> {
         let (mut open, mut answers) = (HashMap::new(), BTreeMap::new());
         for id in ask {
             match ends.get(&id) {
@@ -186,7 +193,7 @@ impl Probing {
                 None => _ = answers.insert(id, Answer::Unknown),
             }
         }
-        Ok(Self { point, paced, prober: Prober::new()?, ends, open, answers, windows: HashMap::new(), began: now, again: 0 })
+        Ok(Self { point, paced, prober: Prober::new(us)?, ends, open, answers, windows: HashMap::new(), began: now, again: 0 })
     }
 
     fn hear(&mut self, core: &Core) {
@@ -264,9 +271,7 @@ pub struct Gate {
     near: HashMap<Id, Sock>,
     far: HashMap<Id, Sock>,
     ends: HashMap<Id, Ends>,
-    /// The ends as each point knows them. A replay from an older point opens some connections again,
-    /// with other ports and numbers.
-    ends_at: HashMap<String, HashMap<Id, Ends>>,
+    ends_at: EndsAt,
     listeners: Vec<OwnedFd>,
     service_listeners: Vec<OwnedFd>,
     /// A copy that is not to hear from them before the gate has asked it.
@@ -297,6 +302,8 @@ pub struct Gate {
     /// Points that are ready. They count once the machine was seen to be the same one after that.
     marks: Vec<(u64, UnixStream, String)>,
     keeper: Option<(String, Instant)>,
+    /// Points that somebody needs, and until when.
+    pins: HashMap<String, Instant>,
     /// When the newest point was begun.
     begun: Instant,
     no_room: Option<Instant>,
@@ -312,25 +319,19 @@ pub struct Gate {
 
 impl Gate {
     pub fn new(config: Config) -> std::io::Result<Self> {
+        let from = config.log.as_ref().filter(|_| config.resume);
+        let past = from.map_or(Ok(Past::new(config.turns)), |path| Past::read(path, config.turns))?;
+        Self::after(past, config)
+    }
+
+    /// Goes on from what an earlier one wrote down.
+    pub fn after(past: Past, config: Config) -> std::io::Result<Self> {
         sys::settings()?;
-        sys::guard(config.machine)?;
-        let mut ends = HashMap::new();
-        let mut ends_at = HashMap::new();
-        let mut kernel = None;
-        let mut core = Core::new(config.turns);
-        if let Some(path) = config.log.as_ref().filter(|_| config.resume) {
-            crate::journal::load(path, |e| {
-                match &e {
-                    Entry::Ends { id, ends: e } => _ = ends.insert(*id, *e),
-                    Entry::Point(p) if p.end.is_some() => _ = ends_at.insert(p.name.clone(), ends.clone()),
-                    Entry::Forget { name, .. } => _ = ends_at.remove(name),
-                    Entry::Kernel(by) => kernel = Some(*by),
-                    _ => {}
-                }
-                core.recall(e);
-            })?;
-            core.recalled();
+        // Inside the copy nothing takes the way that this is about.
+        if config.inside.is_none() {
+            sys::guard(config.machine)?;
         }
+        let Past { mut core, ends, ends_at, kernel } = past;
         core.stall = config.stall;
         core.limit = config.limit;
         core.excuses.clone_from(&config.excuses);
@@ -341,13 +342,13 @@ impl Gate {
         let poll = Poll::new()?;
         poll.watch(control.as_raw_fd(), CONTROL, libc::EPOLLIN)?;
         let mut listeners = Vec::new();
-        for (i, (at, _)) in config.listen.iter().enumerate() {
+        for (i, (at, _)) in config.listen.iter().enumerate().filter(|_| config.inside.is_none()) {
             let fd = sys::listen(*at, false)?;
             poll.watch(fd.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
             listeners.push(fd);
         }
         let machine = Addr { ip: config.machine, port: config.listen[0].1 };
-        let mut pulse = Pulse::new(machine)?;
+        let mut pulse = Pulse::new(machine, config.inside)?;
         if let Some(by) = kernel {
             pulse.recognise(by);
         }
@@ -382,6 +383,7 @@ impl Gate {
             up: false,
             marks: Vec::new(),
             keeper: None,
+            pins: HashMap::new(),
             begun: Instant::now(),
             no_room: None,
             suspect: None,
@@ -393,7 +395,7 @@ impl Gate {
             beside_why: None,
             config,
         };
-        if let Some(path) = gate.config.log.clone() {
+        if let Some(path) = gate.config.log.clone().filter(|_| gate.config.inside.is_none()) {
             let journal = Journal::create(&path, gate.config.sync, |put| gate.snapshot(put))?;
             if let Some(bell) = journal.bell() {
                 gate.poll.watch(bell, DISK, libc::EPOLLIN)?;
@@ -410,22 +412,8 @@ impl Gate {
         self.before + self.started.elapsed().as_millis() as u64
     }
 
-    /// Everything that is still needed. What the gate knows of the connections at a point goes before it.
     fn snapshot(&self, put: Sink) -> std::io::Result<()> {
-        let known = |ends: &HashMap<Id, Ends>, put: Sink| {
-            let mut known = ends.iter().filter(|(id, _)| self.core.conns.contains_key(id));
-            known.try_for_each(|(id, e)| put(Entry::Ends { id: *id, ends: *e }))
-        };
-        self.core.snapshot(|e| {
-            if let Entry::Point(p) = &e
-                && let Some(ends) = self.ends_at.get(&p.name)
-            {
-                known(ends, put)?;
-            }
-            put(e)
-        })?;
-        known(&self.ends, put)?;
-        self.pulse.known().map_or(Ok(()), |by| put(Entry::Kernel(by)))
+        past::snapshot(&self.core, &self.ends, &self.ends_at, self.pulse.known(), put)
     }
 
     fn open_services(&mut self) -> std::io::Result<()> {
@@ -443,87 +431,92 @@ impl Gate {
     pub fn run(&mut self) -> std::io::Result<()> {
         // SAFETY: all zeroes is a valid epoll_event.
         let mut events: Vec<libc::epoll_event> = vec![unsafe { std::mem::zeroed() }; 256];
-        loop {
-            let now = self.now();
-            let mut wait = self.core.next_tick().map_or(200, |at| at.saturating_sub(now).min(200));
-            if self.probing.is_some() {
-                wait = wait.min(20);
-            }
-            if !self.closing.is_empty() || !self.breaking.is_empty() {
-                wait = wait.min(2);
-            }
-            if let Some(at) = self.quiet_at() {
-                let left = at.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    for (id, how) in std::mem::take(&mut self.leaving) {
-                        self.claim(id, how);
-                    }
-                    for (from, ..) in self.marks.iter_mut().filter(|(from, ..)| *from == NOT_YET) {
-                        *from = self.pulse.look();
-                    }
-                } else {
-                    wait = wait.min(left.as_millis() as u64 + 1);
+        while !self.round(&mut events)? {}
+        Ok(())
+    }
+
+    /// Waits for whatever is next and deals with it. Says whether the gate should stop.
+    fn round(&mut self, events: &mut [libc::epoll_event]) -> std::io::Result<bool> {
+        let now = self.now();
+        let mut wait = self.core.next_tick().map_or(200, |at| at.saturating_sub(now).min(200));
+        if self.probing.is_some() {
+            wait = wait.min(20);
+        }
+        if !self.closing.is_empty() || !self.breaking.is_empty() {
+            wait = wait.min(2);
+        }
+        if let Some(at) = self.quiet_at() {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                for (id, how) in std::mem::take(&mut self.leaving) {
+                    self.claim(id, how);
                 }
-            }
-            if self.core.state != State::Lost {
-                self.pulse.beat();
-                wait = wait.min(self.pulse.wait().as_millis() as u64 + 1);
-            }
-            if let Some(left) = self.knock_again() {
+                for (from, ..) in self.marks.iter_mut().filter(|(from, ..)| *from == NOT_YET) {
+                    *from = self.pulse.look();
+                }
+            } else {
                 wait = wait.min(left.as_millis() as u64 + 1);
             }
-            if let Some(left) = self.tend_second() {
-                wait = wait.min(left.as_millis() as u64);
+        }
+        if self.core.state != State::Lost {
+            self.pulse.beat();
+            wait = wait.min(self.pulse.wait().as_millis() as u64 + 1);
+        }
+        if let Some(left) = self.knock_again() {
+            wait = wait.min(left.as_millis() as u64 + 1);
+        }
+        if let Some(left) = self.tend_second() {
+            wait = wait.min(left.as_millis() as u64);
+        }
+        if let Some(at) = self.no_room {
+            if at.elapsed() > NO_ROOM {
+                self.no_room = None;
+                self.watch_listeners(libc::EPOLLIN);
+            } else {
+                wait = wait.min(NO_ROOM.as_millis() as u64);
             }
-            if let Some(at) = self.no_room {
-                if at.elapsed() > NO_ROOM {
-                    self.no_room = None;
-                    self.watch_listeners(libc::EPOLLIN);
-                } else {
-                    wait = wait.min(NO_ROOM.as_millis() as u64);
-                }
-            }
-            let n = self.poll.wait(&mut events, wait as i32);
-            let now = self.now();
-            self.core.tick(now);
-            let since = self.keeper.as_ref().map_or(self.begun, |(_, held)| self.begun.max(*held));
-            if self.core.window_open() && since.elapsed() > ORPHAN {
-                self.core.abandon();
-            }
-            for e in &events[..n] {
-                let (token, what) = (e.u64, e.events as i32);
-                match token & KIND {
-                    NEAR => self.near_event(token & !KIND, what),
-                    FAR => self.far_event(token & !KIND, what),
-                    LISTEN => self.accept_client((token & !KIND) as usize),
-                    SERVICE => self.accept_machine((token & !KIND) as usize),
-                    PROBE => self.hear(),
-                    PULSE => self.feel()?,
-                    DISK => self.let_go()?,
-                    NEAR_2 | PROBE_2 | PULSE_2 => self.second_event(token, what),
-                    REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
-                    _ => {
-                        if self.command()? {
-                            return Ok(());
-                        }
+        }
+        let n = self.poll.wait(events, wait as i32);
+        let now = self.now();
+        self.core.tick(now);
+        let since = self.keeper.as_ref().map_or(self.begun, |(_, held)| self.begun.max(*held));
+        if self.core.window_open() && since.elapsed() > ORPHAN {
+            self.core.abandon();
+        }
+        for e in &events[..n] {
+            let (token, what) = (e.u64, e.events as i32);
+            match token & KIND {
+                NEAR => self.near_event(token & !KIND, what),
+                FAR => self.far_event(token & !KIND, what),
+                LISTEN => self.accept_client((token & !KIND) as usize),
+                SERVICE => self.accept_machine((token & !KIND) as usize),
+                PROBE => self.hear(),
+                PULSE => self.feel()?,
+                DISK => self.let_go()?,
+                NEAR_2 | PROBE_2 | PULSE_2 => self.second_event(token, what),
+                REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
+                _ => {
+                    if self.command()? {
+                        return Ok(true);
                     }
                 }
-                self.carry_out()?;
             }
-            let at_work = self.core.state == State::Replaying || (self.up && self.core.state == State::Live);
-            if at_work && self.suspect.is_none() && (self.pulse.is_silent() || self.second_outlives()) {
-                self.doubt(SILENT.into());
-            }
-            self.core.pause(self.suspect.is_some() || self.pulse.is_late());
-            self.probe(now)?;
-            self.finish_closing();
-            self.finish_breaking();
             self.carry_out()?;
-            if self.core.relieve() {
-                self.tidy()?;
-            }
-            self.give_up_marks();
         }
+        let at_work = self.core.state == State::Replaying || (self.up && self.core.state == State::Live);
+        if at_work && self.suspect.is_none() && (self.pulse.is_silent() || self.second_outlives()) {
+            self.doubt(SILENT.into());
+        }
+        self.core.pause(self.suspect.is_some() || self.pulse.is_late());
+        self.probe(now)?;
+        self.finish_closing();
+        self.finish_breaking();
+        self.carry_out()?;
+        if self.core.relieve() {
+            self.tidy()?;
+        }
+        self.give_up_marks();
+        Ok(false)
     }
 
     // --- Events ---
@@ -567,7 +560,7 @@ impl Gate {
                 Ok(Some((fd, from))) if self.beside.as_ref().is_some_and(|b| b.at == from.ip) => {
                     self.second_calls(self.config.services[i].0.port, fd);
                 }
-                Ok(Some((fd, from))) if from.ip == self.machine && self.core.state != State::Lost => {
+                Ok(Some((fd, from))) if (from.ip == self.machine || self.config.inside.is_some()) && self.core.state != State::Lost => {
                     let ends = sys::ends(fd.as_raw_fd()).ok();
                     self.claim(0, Claim::Opened(i, fd, ends));
                 }
@@ -719,7 +712,7 @@ impl Gate {
         self.claims.retain(|(_, of, _)| *of != id);
         self.knocks.insert(port, Knock { id, since: Instant::now(), look: None, dropped: false, broke: false });
         // Without a socket it is tried again soon.
-        if let Ok(fd) = sys::connect(Addr { ip: self.machine, port }, true) {
+        if let Ok(fd) = sys::connect(Addr { ip: self.machine, port }, true, self.config.inside) {
             self.near.insert(id, Sock::new(fd, true));
             self.watch_near(id);
         }
@@ -1067,7 +1060,7 @@ impl Gate {
                     return;
                 };
                 let to = self.config.services.iter().find(|(at, _)| at.port == port).map(|(_, to)| *to);
-                match to.map(|to| sys::connect(to, false)) {
+                match to.map(|to| sys::connect(to, false, None)) {
                     Some(Ok(fd)) => {
                         sys::keep_asking(fd.as_raw_fd(), self.config.silence);
                         self.far.insert(id, Sock::new(fd, true));
@@ -1170,7 +1163,9 @@ impl Gate {
         let ask = self.core.to_ask(&point)?;
         self.leave_second("a copy from a point takes the place of the machine");
         let at = at.unwrap_or(self.config.machine);
-        sys::guard(at).map_err(|e| e.to_string())?;
+        if self.config.inside.is_none() {
+            sys::guard(at).map_err(|e| e.to_string())?;
+        }
         self.settle_at(at)?;
         let ends = moved(self.ends_at.get(&point).cloned().unwrap_or_default(), at);
         self.failed = None;
@@ -1179,7 +1174,7 @@ impl Gate {
         self.write_ends()?;
         self.service_listeners.clear();
         self.deaf_to = None;
-        let probing = Probing::new(point, paced, ask, ends, self.now()).map_err(|e| e.to_string())?;
+        let probing = Probing::new(point, paced, ask, ends, self.now(), self.config.inside).map_err(|e| e.to_string())?;
         self.poll.watch(probing.prober.fd(), PROBE, libc::EPOLLIN).map_err(|e| e.to_string())?;
         self.times.asked = probing.began;
         self.probing = Some(probing);
@@ -1192,7 +1187,7 @@ impl Gate {
             return Ok(());
         }
         let known = self.pulse.known();
-        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }).map_err(|e| e.to_string())?;
+        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }, self.config.inside).map_err(|e| e.to_string())?;
         if let Some(by) = known {
             pulse.recognise(by);
         }
@@ -1302,6 +1297,13 @@ impl Gate {
         if keeper.is_none_or(|id| self.hold(id)) { Ok(()) } else { Err(format!("keeper {} is at work", self.keeper().unwrap_or_default())) }
     }
 
+    fn rewind(&mut self, to: To, before: String) -> Result<(), String> {
+        self.core.rewind(to)?;
+        self.lose();
+        self.rewound = Some(format!("it goes back to before {before}"));
+        self.write_anew().map_err(|e| format!("the log: {e}"))
+    }
+
     fn obey(&mut self, command: Command) -> Result<(), String> {
         match command {
             Command::Status | Command::Quit => Ok(()),
@@ -1319,6 +1321,14 @@ impl Gate {
                 self.core.mark_begin(&name, left).map(drop)
             }
             Command::MarkEnd(_) => unreachable!("it is answered later"),
+            Command::Pin(name, seconds) => {
+                if !self.core.points.iter().any(|p| p.name == name && p.end.is_some()) {
+                    return Err(format!("there is no point {name}"));
+                }
+                self.pins.insert(name, Instant::now() + Duration::from_secs(seconds.min(DAY)));
+                Ok(())
+            }
+            Command::Forget(name) if self.pins.get(&name).is_some_and(|until| *until > Instant::now()) => Ok(()),
             Command::Forget(name) => {
                 if self.probing.as_ref().is_some_and(|p| p.point == name) {
                     return Err(format!("a copy of {name} is being asked"));
@@ -1339,12 +1349,8 @@ impl Gate {
                 self.lose();
                 Ok(())
             }
-            Command::Rewind(text) => {
-                self.core.rewind(&text)?;
-                self.lose();
-                self.rewound = Some(format!("it goes back to before \"{}\"", text.escape_ascii()));
-                self.write_anew().map_err(|e| format!("the log: {e}"))
-            }
+            Command::Rewind(text) => self.rewind(To::Before(&text), format!("\"{}\"", text.escape_ascii())),
+            Command::RewindAt(place) => self.rewind(To::Place(place), format!("input {place}")),
             Command::Restored { point, paced, at, keeper } => {
                 self.let_work(keeper)?;
                 self.begin_probe(point, paced, at)
@@ -1424,11 +1430,13 @@ impl Gate {
             .iter()
             .map(|p| format!("{{\"name\":{},\"low\":{},\"ready\":{}}}", control::quote(&p.name), p.low, p.end.is_some()))
             .collect();
+        let pinned = self.pins.iter().filter(|(_, until)| **until > Instant::now()).map(|(name, _)| control::quote(name));
+        let pinned = pinned.collect::<Vec<_>>().join(",");
         let cut = self.cut.as_ref().map_or("null".into(), |w| control::quote(w));
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.overtaken,
             c.waits_for_point(),
@@ -1439,6 +1447,7 @@ impl Gate {
             c.held_bytes(),
             c.limit,
             points.join(","),
+            self.now(),
             self.machine,
             self.second_status(),
             self.keeper().map_or("null".into(), control::quote),

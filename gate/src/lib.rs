@@ -10,6 +10,7 @@ pub mod io;
 pub mod journal;
 pub mod mask;
 mod netlink;
+pub mod past;
 pub mod pulse;
 pub mod sys;
 pub mod tape;

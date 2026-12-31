@@ -686,7 +686,7 @@ fn going_back_keeps_what_came_in_one_piece_with_the_mistake() {
     point(&mut c, "p");
     ask(&mut c, a, b"set k 1\nflushall\n");
     c.near_bytes(a, b"ok\nok\n");
-    c.rewind(b"flushall").unwrap();
+    c.rewind(To::Before(b"flushall")).unwrap();
     assert_eq!(c.conns[&a].input.copy(0, 8), b"set k 1\n");
     assert_eq!((c.conns[&a].input.end(), c.end()), (8, 2));
     back(&mut c, "p", false, &[(a, 0, 0)]);
@@ -926,7 +926,7 @@ fn what_a_copy_took_back_is_there_again_for_the_next_one() {
     back(&mut c, "p", false, &[(a, 0, 0)]);
     c.near_bytes(a, b"r2\n");
     // No request holds this, and the copy that is on its way does not notice the question.
-    assert!(c.rewind(b"nothing").is_err());
+    assert!(c.rewind(To::Before(b"nothing")).is_err());
     c.lost();
     back(&mut c, "p2", false, &[(a, 2, 3), (b, 2, 0)]);
     c.near_bytes(b, b"s\n");

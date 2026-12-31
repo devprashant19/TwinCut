@@ -12,11 +12,15 @@ pub enum Command {
     MarkBegin(String),
     MarkEnd(String),
     Forget(String),
+    /// Somebody needs this point for so many seconds. Until then nobody can have it forgotten.
+    Pin(String, u64),
     /// A keeper is at work, or stays at it. While one is, no other can call the machine lost.
     Hold(String),
     Release(String),
     Lost(Option<String>),
     Rewind(Vec<u8>),
+    /// The same for what came in at a place in the log.
+    RewindAt(u64),
     Restored {
         point: String,
         paced: bool,
@@ -49,10 +53,12 @@ pub fn parse(line: &str) -> Result<Command, String> {
         ["mark-begin", p] => Command::MarkBegin(p.into()),
         ["mark-end", p] => Command::MarkEnd(p.into()),
         ["forget", p] => Command::Forget(p.into()),
+        ["pin", p, seconds] => Command::Pin(p.into(), seconds.parse().map_err(|e| format!("{seconds}: {e}"))?),
         ["hold", keeper] => Command::Hold(keeper.into()),
         ["release", keeper] => Command::Release(keeper.into()),
         ["lost"] => Command::Lost(None),
         ["lost", keeper] => Command::Lost(Some(keeper.into())),
+        ["rewind", "at", place] => Command::RewindAt(place.parse().map_err(|e| format!("{place}: {e}"))?),
         ["rewind", hex] => Command::Rewind(bytes(hex).ok_or(format!("{hex} is not hexadecimal"))?),
         ["restored", p, ref rest @ ..] => {
             let (paced, rest) = rest.split_first().filter(|(w, _)| **w == "paced").map_or((false, rest), |(_, rest)| (true, rest));
@@ -84,7 +90,7 @@ fn rest_of(words: &[&str]) -> Option<(Option<Ipv4Addr>, Option<String>)> {
     }
 }
 
-fn bytes(hex: &str) -> Option<Vec<u8>> {
+pub fn bytes(hex: &str) -> Option<Vec<u8>> {
     let pairs = hex.as_bytes().chunks(2);
     pairs.map(|p| std::str::from_utf8(p).ok().filter(|p| p.len() == 2).and_then(|p| u8::from_str_radix(p, 16).ok())).collect()
 }

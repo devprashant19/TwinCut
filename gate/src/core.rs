@@ -296,6 +296,14 @@ pub enum State {
     Refused(String),
 }
 
+/// How far to go back.
+pub enum To<'a> {
+    /// To right before the last request that holds this.
+    Before(&'a [u8]),
+    /// To right before what came in at this place in the log.
+    Place(Lsn),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turns {
     /// One client request at a time, and the next once its answer begins or `patience` ms went by.
@@ -510,6 +518,8 @@ pub struct Core {
     /// The machine that would take the place of this one, and why the last such was given up.
     second: Option<second::Second>,
     second_why: Option<String>,
+    /// Nobody goes on from the end of the log: the copy stands there, to be looked at.
+    pub stands: bool,
     actions: Vec<Action>,
     entries: Vec<Entry>,
 }
@@ -563,6 +573,7 @@ impl Core {
             from: None,
             second: None,
             second_why: None,
+            stands: false,
             actions: Vec::new(),
             entries: Vec::new(),
         }
@@ -1387,6 +1398,14 @@ impl Core {
 
     // --- Loss and return ---
 
+    /// Keeps of a log that was read from the disk only what the newest point needs. Says which one that is.
+    pub fn keep_newest(&mut self) -> Option<Point> {
+        let newest = self.points.pop()?;
+        self.points = vec![newest.clone()];
+        self.drop_before(newest.low);
+        Some(newest)
+    }
+
     /// The machine is gone for good.
     pub fn lost(&mut self) {
         // How far it had got, and how long it had lived after it was fed. What was refused for its words
@@ -1611,7 +1630,7 @@ impl Core {
     }
 
     /// Where the last request came in that holds `text`, and where on its connection the text begins.
-    fn find(&self, text: &[u8]) -> Option<(Lsn, u64)> {
+    pub fn find(&self, text: &[u8]) -> Option<(Lsn, u64)> {
         let holds = |c: &Conn| {
             let bytes = c.input.copy(c.input.base(), c.input.end());
             bytes.windows(text.len()).rposition(|w| w == text).map(|i| c.input.base() + i as u64)
@@ -1623,23 +1642,37 @@ impl Core {
         Some((self.first + i as u64, found[&self.log[i].id]))
     }
 
-    /// Ends the log right before the last place where a client said `text`, as if nothing had happened since.
-    /// What came in before it stays, also if it came in one piece with it. The machine is lost, and a copy of it will stop there. Everyone was told of a future that is
-    /// gone now, so all connections break.
-    pub fn rewind(&mut self, text: &[u8]) -> Result<(), String> {
+    /// Ends the log right before the last place where a client said something, as if nothing had happened since.
+    /// What came in before it stays, also if it came in one piece with it. The machine is lost, and a copy of it
+    /// will stop there. Everyone was told of a future that is gone now, so all connections break.
+    pub fn rewind(&mut self, to: To) -> Result<(), String> {
         if self.state == State::Replaying && self.is_trying() {
             return Err("a copy is being tried without a request, so ask again in a moment".into());
         }
         self.put_back(false);
-        self.leave_second("the machine goes back");
-        let (lsn, begins) = Some(text).filter(|t| !t.is_empty()).and_then(|t| self.find(t)).ok_or("no request in the log holds that")?;
+        let (lsn, begins) = match to {
+            To::Before(text) => {
+                let found = Some(text).filter(|t| !t.is_empty()).and_then(|t| self.find(t));
+                found.map(|(lsn, begins)| (lsn, Some(begins))).ok_or("no request in the log holds that")?
+            }
+            To::Place(lsn) => (lsn, None),
+        };
+        self.end_before(lsn, begins)
+    }
+
+    /// Ends the log right before this input. Of its bytes those before `begins` stay, if there are any.
+    pub fn end_before(&mut self, lsn: Lsn, begins: Option<u64>) -> Result<(), String> {
+        let there = lsn.checked_sub(self.first).and_then(|i| self.log.get(i as usize)).copied();
+        let Some(Record { id, at, kind: Kind::In { from, .. } }) = there else {
+            return Err(format!("no request came in at {lsn}"));
+        };
         if !self.points.iter().any(|p| p.end.is_some_and(|end| end <= lsn)) {
             return Err("every point is newer than that request".into());
         }
+        self.leave_second("the machine goes back");
         self.let_go();
         self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
-        let Record { id, at, kind } = self.log[(lsn - self.first) as usize];
-        let Kind::In { from, .. } = kind else { unreachable!("it was found in an input") };
+        let begins = begins.unwrap_or(from);
         let stays = self.conns[&id].input.copy(from, begins);
         for r in self.log.drain((lsn - self.first) as usize..).rev() {
             let Some(c) = self.conns.get_mut(&r.id) else { continue };
@@ -2055,6 +2088,9 @@ impl Core {
                     break;
                 }
                 self.state = State::Live;
+                if self.stands {
+                    return;
+                }
                 self.settle();
                 self.caught_up = self.now;
                 // The time that a request may take did not run while there was no machine.
@@ -2144,7 +2180,7 @@ impl Core {
                 self.actions.push(Action::CloseNear(r.id));
             }
         }
-        if self.state == State::Live {
+        if self.state == State::Live && !self.stands {
             self.outlive();
             self.flush_far();
             self.admit();

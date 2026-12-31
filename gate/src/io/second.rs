@@ -55,9 +55,9 @@ impl Gate {
         self.expect(at)?;
         let ask = self.core.may_hold(&point)?;
         let ends = self.ends_at.get(&point).cloned().unwrap_or_default();
-        let probing = Probing::new(point, false, ask, moved(ends, at), self.now()).map_err(words)?;
+        let probing = Probing::new(point, false, ask, moved(ends, at), self.now(), None).map_err(words)?;
         self.poll.watch(probing.prober.fd(), PROBE_2, libc::EPOLLIN).map_err(words)?;
-        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }).map_err(words)?;
+        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }, None).map_err(words)?;
         if let Some(by) = self.pulse.known() {
             pulse.recognise(by);
         }
@@ -412,7 +412,7 @@ impl Gate {
         for (port, id) in knock {
             b.doors.insert(port, (id, Instant::now()));
             b.near.remove(&id);
-            if let Ok(fd) = sys::connect(Addr { ip: b.at, port }, true) {
+            if let Ok(fd) = sys::connect(Addr { ip: b.at, port }, true, None) {
                 b.near.insert(id, Sock::new(fd, true));
             }
         }

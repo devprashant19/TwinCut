@@ -9,6 +9,7 @@
 
 use crate::sys::{ACK, Addr, Prober, RST, SYN, address_towards};
 use std::io::Result;
+use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
@@ -81,11 +82,12 @@ pub struct Pulse {
 }
 
 impl Pulse {
-    pub fn new(machine: Addr) -> Result<Self> {
+    /// Without `us` it speaks from the address that leads to the machine.
+    pub fn new(machine: Addr, us: Option<Ipv4Addr>) -> Result<Self> {
         let now = Instant::now();
         Ok(Self {
-            prober: Prober::new()?.only(PORTS)?,
-            us: None,
+            prober: Prober::new(us)?.only(PORTS)?,
+            us: us.map(|ip| Addr { ip, port: 0 }),
             machine,
             known: None,
             odd: 0,

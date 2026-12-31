@@ -116,9 +116,12 @@ pub fn turn_deaf(listener: RawFd, to: Option<Ipv4Addr>) -> Result<()> {
     set(listener, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)
 }
 
-/// Starts to connect. The socket turns writable once it is known how that went.
-pub fn connect(to: Addr, marked: bool) -> Result<OwnedFd> {
+/// Starts to connect, from this address if one is given. The socket turns writable once it is known how that went.
+pub fn connect(to: Addr, marked: bool, from: Option<Ipv4Addr>) -> Result<OwnedFd> {
     let fd = socket(libc::SOCK_STREAM, 0)?;
+    if let Some(ip) = from {
+        bind(fd.as_raw_fd(), Addr { ip, port: 0 })?;
+    }
     if marked {
         set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
     }
@@ -346,8 +349,12 @@ pub struct Said {
 }
 
 impl Prober {
-    pub fn new() -> Result<Self> {
+    /// Speaks from this address if one is given, and hears only what is said to it.
+    pub fn new(us: Option<Ipv4Addr>) -> Result<Self> {
         let fd = socket(libc::SOCK_RAW, libc::IPPROTO_TCP)?;
+        if let Some(ip) = us {
+            bind(fd.as_raw_fd(), Addr { ip, port: 0 })?;
+        }
         set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
         let _ = set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &(4 << 20));
         Ok(Self(fd))
@@ -534,6 +541,47 @@ pub fn address_towards(to: Ipv4Addr) -> Result<Ipv4Addr> {
     // SAFETY: `to` outlives the call. Connecting a datagram socket sends nothing.
     check(unsafe { libc::connect(fd.as_raw_fd(), (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) })?;
     Ok(name(fd.as_raw_fd(), false)?.ip)
+}
+
+/// Has `work` done by a process of its own that goes on after this one, and keeps what came of it for as long as the
+/// computer runs. Gives what it has to say.
+pub fn stay<T>(work: impl FnOnce() -> std::result::Result<(T, String), String>) -> std::result::Result<String, String> {
+    let words = |e: Error| e.to_string();
+    let mut pipe = [0; 2];
+    // SAFETY: there is room for two descriptors, and both are owned from here on.
+    let (mut said, mut says) = unsafe {
+        check(libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC)).map_err(words)?;
+        (std::fs::File::from_raw_fd(pipe[0]), std::fs::File::from_raw_fd(pipe[1]))
+    };
+    // SAFETY: this process has one thread.
+    if check(unsafe { libc::fork() }).map_err(words)? > 0 {
+        drop(says);
+        let mut all = String::new();
+        std::io::Read::read_to_string(&mut said, &mut all).map_err(words)?;
+        return match all.split_at_checked(1) {
+            Some(("+", said)) => Ok(said.into()),
+            Some((_, why)) => Err(why.into()),
+            None => Err("it ended without a word".into()),
+        };
+    }
+    drop(said);
+    // If the memory runs out, this goes before the software that it is there for.
+    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+    let done = work();
+    let line = done.as_ref().map_or_else(|why| format!("-{why}"), |(_, said)| format!("+{said}"));
+    let _ = std::io::Write::write_all(&mut says, line.as_bytes());
+    // SAFETY: plain calls. Whoever started this may wait until nobody has its output open any more.
+    unsafe {
+        libc::setsid();
+        let nothing = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+        (0..3).for_each(|fd| _ = libc::dup2(nothing, fd));
+    }
+    drop(says);
+    while done.is_ok() {
+        // SAFETY: a plain call.
+        unsafe { libc::pause() };
+    }
+    std::process::exit(1)
 }
 
 /// A copy of this process that works with the memory as it was when it began, while this one goes on.
