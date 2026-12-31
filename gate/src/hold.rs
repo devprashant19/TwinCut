@@ -9,10 +9,13 @@
 //! And what a client says is read only after it is in the log ([`Gate`] peeks first).
 
 use crate::io::{Config, Gate};
+use crate::journal::{self, Entry};
 use crate::sys::{self, Addr, Words};
+use crate::{mirror, tun};
 use std::io::{Error, ErrorKind, Result};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// A socket that outlives the gate's process.
@@ -29,6 +32,8 @@ pub struct Given {
     pub listeners: Vec<OwnedFd>,
     pub held: Vec<Held>,
     pub hands: Hands,
+    /// Where the kernel says what it has to say to clients and services, if there is to be a mirror.
+    pub tun: Option<OwnedFd>,
 }
 
 impl Given {
@@ -36,13 +41,22 @@ impl Given {
     pub fn new(config: &Config) -> Result<Self> {
         sys::settings()?;
         // Inside a copy, the gate speaks for the clients itself.
-        let ports = config.listen.iter().filter(|_| config.inside.is_none());
+        let inside = config.inside.is_some();
+        let tun = config.mirror.filter(|_| !inside).map(|_| once_free(|| shut(&config.listen, &config.services))).transpose()?;
+        let ports = config.listen.iter().filter(|_| !inside);
         let listeners = ports.map(|(at, _)| once_free(|| sys::listen(*at, false))).collect::<Result<_>>()?;
         let _ = std::fs::remove_file(&config.control);
         let control = UnixListener::bind(&config.control)?;
         control.set_nonblocking(true)?;
-        Ok(Self { control, listeners, held: Vec::new(), hands: Hands::Own })
+        Ok(Self { control, listeners, held: Vec::new(), hands: Hands::Own, tun })
     }
+}
+
+/// Lets the kernel say nothing to clients and services but to the gate.
+pub fn shut(listen: &[(Addr, u16)], services: &[(Addr, Addr)]) -> Result<OwnedFd> {
+    let ports: Vec<Addr> = listen.iter().map(|(at, _)| *at).collect();
+    let services: Vec<Addr> = services.iter().map(|(_, to)| *to).collect();
+    tun::shut(&ports, &services)
 }
 
 /// Opens the sockets of the far side for the gate.
@@ -57,6 +71,8 @@ enum Ask {
     Accept(usize),
     Connect(Addr),
     LetGo(u64),
+    /// Keep this one as well. It is a connection that was built again.
+    Keep(u64),
 }
 
 impl Ask {
@@ -65,6 +81,7 @@ impl Ask {
             Ask::Accept(i) => [0, *i as u64, 0, 0],
             Ask::Connect(to) => [1, u32::from(to.ip).into(), to.port.into(), 0],
             Ask::LetGo(cookie) => [2, *cookie, 0, 0],
+            Ask::Keep(cookie) => [3, *cookie, 0, 0],
         }
     }
 
@@ -72,12 +89,13 @@ impl Ask {
         match what {
             0 => Ask::Accept(a as usize),
             1 => Ask::Connect(Addr { ip: (a as u32).into(), port: b as u16 }),
-            _ => Ask::LetGo(a),
+            2 => Ask::LetGo(a),
+            _ => Ask::Keep(a),
         }
     }
 }
 
-/// The answers to all but [`Ask::LetGo`].
+/// The answers to the first two.
 const HERE: u64 = 0;
 const NOBODY: u64 = 1;
 const FAILED: u64 = 2;
@@ -97,6 +115,13 @@ impl Hands {
         match self {
             Hands::Own => known(sys::connect(to, false, None)?),
             Hands::Other(line) => ask(line, &Ask::Connect(to))?.ok_or(ErrorKind::NotConnected.into()),
+        }
+    }
+
+    pub fn keep(&self, fd: &OwnedFd, cookie: u64) -> Result<()> {
+        match self {
+            Hands::Own => Ok(()),
+            Hands::Other(line) => sys::tell(line, &Ask::Keep(cookie).words(), Some(fd.as_raw_fd())),
         }
     }
 
@@ -135,7 +160,7 @@ fn once_free<T>(take: impl Fn() -> Result<T>) -> Result<T> {
     let began = Instant::now();
     loop {
         match take() {
-            Err(e) if matches!(e.raw_os_error(), Some(libc::EADDRINUSE | libc::EWOULDBLOCK)) && began.elapsed() < LEAVES => {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EADDRINUSE | libc::EWOULDBLOCK | libc::EBUSY)) && began.elapsed() < LEAVES => {
                 std::thread::sleep(Duration::from_millis(5));
             }
             result => return result,
@@ -159,11 +184,14 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
     // Two gates must never write to one log. Both processes of a gate have this open until they are gone.
     let taken = std::fs::File::create(log.with_extension("lock")).map_err(failed)?;
     once_free(|| sys::take(&taken)).map_err(|e| format!("twincut-gate: {}: another gate writes it: {e}", log.display()))?;
-    let Given { control, listeners, mut held, .. } = Given::new(&config).map_err(failed)?;
-    if !config.resume {
+    let Given { control, listeners, mut held, tun, .. } = Given::new(&config).map_err(failed)?;
+    if config.resume {
+        fetch(&log, config.mirror.flatten()).map_err(failed)?;
+    } else {
         // A gate that dies before it wrote anything would find what another one left here.
         let _ = std::fs::remove_file(&log);
     }
+    mirror::boot().and_then(|boot| std::fs::write(log.with_extension("boot"), boot)).map_err(failed)?;
     // When memory runs out, the gate is what takes much of it.
     let _ = std::fs::write("/proc/self/oom_score_adj", "-1000");
     let mut soon = 0;
@@ -173,7 +201,7 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
         let Some(pid) = sys::fork_with_us().map_err(failed)? else {
             drop(line);
             let _ = std::fs::write("/proc/self/oom_score_adj", "0");
-            let given = Given { control, listeners, held, hands: Hands::Other(its) };
+            let given = Given { control, listeners, held, hands: Hands::Other(its), tun };
             let result = Gate::new(config, given).and_then(|mut gate| gate.run());
             if let Err(e) = &result {
                 eprintln!("{}", failed(Error::other(e.to_string())));
@@ -181,7 +209,7 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
             std::process::exit(result.is_err().into());
         };
         drop(its);
-        serve(&line, &listeners, &mut held).map_err(failed)?;
+        serve(&line, &listeners, &mut held, tun.is_some()).map_err(failed)?;
         match sys::wait_for(pid).map_err(failed)? {
             Some(0) => return Ok(()),
             // It has said why.
@@ -196,12 +224,42 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
     }
 }
 
+/// Finds the log to go on from. The one here has everything, unless this machine itself was lost since: then its end may
+/// be missing, and a mirror has it. A gate on another machine finds none here, and `mirror` says where it is.
+fn fetch(log: &Path, mirror: Option<Addr>) -> Result<()> {
+    let (boot, written) = (mirror::boot()?, log.with_extension("boot"));
+    if log.exists() && std::fs::read_to_string(&written).is_ok_and(|at| at == boot) {
+        return Ok(());
+    }
+    let mut from = mirror;
+    if log.exists() {
+        // It may have another mirror by now than it began with, or none.
+        from = None;
+        journal::load(log, |e| {
+            if let Entry::Mirror { at } = e {
+                from = at.map(|(at, ..)| at);
+            }
+        })?;
+    }
+    if let Some(at) = from {
+        // It has all that anyone was told, and the gate before this one can tell nobody anything more.
+        let gate = mirror::take_over(at, log)?;
+        journal::append(log, Entry::Mirror { at: Some((at, gate, true)) })?;
+    }
+    Ok(())
+}
+
 /// Does what the gate asks, until it is gone.
-fn serve(line: &OwnedFd, listeners: &[OwnedFd], held: &mut Vec<Held>) -> Result<()> {
-    while let Some((words, _)) = sys::listen_to(line)? {
+fn serve(line: &OwnedFd, listeners: &[OwnedFd], held: &mut Vec<Held>, shut: bool) -> Result<()> {
+    while let Some((words, brings)) = sys::listen_to(line)? {
         let (opened, at) = match Ask::of(words) {
             Ask::Accept(i) => (Hands::Own.accept(listeners, i), Some(i)),
+            Ask::Connect(to) if shut => (sys::connect_past(to).and_then(known).map(Some), None),
             Ask::Connect(to) => (Hands::Own.connect(to).map(Some), None),
+            Ask::Keep(cookie) => {
+                held.extend(brings.map(|fd| Held { fd, cookie, at: None }));
+                continue;
+            }
             Ask::LetGo(cookie) => {
                 if let Some(i) = held.iter().rposition(|h| h.cookie == cookie) {
                     held.remove(i);
@@ -212,6 +270,11 @@ fn serve(line: &OwnedFd, listeners: &[OwnedFd], held: &mut Vec<Held>) -> Result<
         let (answer, fd): (Words, Option<RawFd>) = match opened {
             Ok(Some((fd, cookie))) => {
                 let raw = fd.as_raw_fd();
+                if shut {
+                    // If this process dies as well, nobody hears that, and the next one builds the connection again.
+                    // So its socket must not stay in the kernel to go on with goodbyes.
+                    sys::reset_on_close(raw);
+                }
                 held.push(Held { fd, cookie, at });
                 ([HERE, cookie, 0, 0], Some(raw))
             }

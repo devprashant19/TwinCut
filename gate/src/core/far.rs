@@ -81,6 +81,11 @@ impl Core {
 }
 
 impl Conn {
+    /// How much came from the far side. Its end counts as one more.
+    pub fn heard_with_end(&self) -> u64 {
+        self.input.end() + u64::from(self.in_end.is_some())
+    }
+
     /// How much of the output nobody needs for the far side any more.
     pub(super) fn far_done(&self) -> u64 {
         match () {

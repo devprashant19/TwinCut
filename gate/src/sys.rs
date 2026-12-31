@@ -1,7 +1,7 @@
 //! The few things Linux offers that the standard library does not: TCP repair, a raw probe, a
 //! routing rule and epoll.
 
-use crate::netlink::{NEW, Netlink, attr};
+use crate::netlink::{Netlink, attr, rule};
 use std::io::{Error, ErrorKind, Result};
 use std::mem::{size_of, zeroed};
 use std::net::Ipv4Addr;
@@ -25,7 +25,7 @@ pub fn check(n: i32) -> Result<i32> {
     if n < 0 { Err(Error::last_os_error()) } else { Ok(n) }
 }
 
-fn set<T>(fd: RawFd, level: i32, name: i32, value: &T) -> Result<()> {
+pub fn set<T>(fd: RawFd, level: i32, name: i32, value: &T) -> Result<()> {
     // SAFETY: the pointer and the length describe one live value of T.
     check(unsafe { libc::setsockopt(fd, level, name, (value as *const T).cast(), size_of::<T>() as u32) }).map(drop)
 }
@@ -132,12 +132,26 @@ pub fn connect(to: Addr, marked: bool, from: Option<Ipv4Addr>) -> Result<OwnedFd
     if marked {
         mark(fd.as_raw_fd())?;
     }
+    begin(fd, to)
+}
+
+fn begin(fd: OwnedFd, to: Addr) -> Result<OwnedFd> {
     no_delay(fd.as_raw_fd());
     // SAFETY: `raw` outlives the call.
     match check(unsafe { libc::connect(fd.as_raw_fd(), (&to.raw() as *const libc::sockaddr_in).cast(), ADDR_LEN) }) {
         Err(e) if e.raw_os_error() != Some(libc::EINPROGRESS) => Err(e),
         _ => Ok(fd),
     }
+}
+
+/// The same, when the way to `to` is not where the kernel would find its own address.
+pub fn connect_past(to: Addr) -> Result<OwnedFd> {
+    const NO_PORT_YET: i32 = 24;
+    let fd = socket(libc::SOCK_STREAM, 0)?;
+    set(fd.as_raw_fd(), libc::IPPROTO_IP, NO_PORT_YET, &1)?;
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
+    bind(fd.as_raw_fd(), Addr { ip: address_towards(to.ip)?, port: 0 })?;
+    begin(fd, to)
 }
 
 /// Nobody, if nobody waits. An error says that there is no room for another one now.
@@ -343,18 +357,33 @@ pub fn is_broken(fd: RawFd) -> bool {
     get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0u8; 24]).is_ok_and(|info| i32::from(info[0]) == CLOSE) && take_error(fd).is_some()
 }
 
+/// Whether the other side has yet to say that it got everything.
+pub fn waits(fd: RawFd) -> bool {
+    let over = get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0u8; 24]).is_ok_and(|info| i32::from(info[0]) == CLOSE);
+    !over && unacknowledged(fd) > 0
+}
+
 /// By what the kernel knows this socket, whichever process has it.
 pub fn cookie(fd: RawFd) -> Result<u64> {
     const SO_COOKIE: i32 = 57;
     get(fd, libc::SOL_SOCKET, SO_COOKIE, 0u64)
 }
 
-/// Builds the connection again, with `sent` and `received` bytes behind it.
+/// Builds a connection to the machine again, with `sent` and `received` bytes behind it.
 pub fn rebuild(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
-    let tcp = libc::IPPROTO_TCP;
     let fd = socket(libc::SOCK_STREAM, 0)?;
+    mark(fd.as_raw_fd())?;
+    rebuild_on(fd, e, sent, received, window)
+}
+
+/// The same for a client or a service.
+pub fn rebuild_far(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
+    rebuild_on(socket(libc::SOCK_STREAM, 0)?, e, sent, received, window)
+}
+
+fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
+    let tcp = libc::IPPROTO_TCP;
     let raw = fd.as_raw_fd();
-    mark(raw)?;
     set(raw, tcp, TCP_REPAIR, &REPAIR_ON)?;
     // In repair mode it fits beside anything, also beside a listener that lets others in here.
     bind(raw, e.us)?;
@@ -463,15 +492,7 @@ impl Prober {
         p[12] = 5 << 4;
         p[13] = flags;
         p[14..16].copy_from_slice(&1024u16.to_be_bytes());
-        let mut sum = u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32;
-        let ips = [us.ip.octets(), them.ip.octets()].concat();
-        for pair in ips.chunks(2).chain(p.chunks(2)) {
-            sum += u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]));
-        }
-        while sum > 0xffff {
-            sum = (sum & 0xffff) + (sum >> 16);
-        }
-        p[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+        sum_up(us.ip, them.ip, p);
         let to = Addr { port: 0, ..them }.raw();
         // SAFETY: buffer and address are live.
         let n = unsafe { libc::sendto(self.fd(), p.as_ptr().cast(), p.len(), 0, (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) };
@@ -503,6 +524,40 @@ impl Prober {
     }
 }
 
+/// Writes the checksum of a TCP packet into it.
+pub fn sum_up(us: Ipv4Addr, them: Ipv4Addr, p: &mut [u8]) {
+    p[16..18].fill(0);
+    let mut sum = u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32;
+    for pair in us.octets().chunks(2).chain(them.octets().chunks(2)).chain(p.chunks(2)) {
+        sum += u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]));
+    }
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    p[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+}
+
+/// Sends a packet that has its IP header already.
+pub fn send_whole(fd: RawFd, to: Ipv4Addr, packet: &[u8]) -> Result<()> {
+    let to = Addr { ip: to, port: 0 }.raw();
+    // SAFETY: buffer and address are live.
+    let n = unsafe { libc::sendto(fd, packet.as_ptr().cast(), packet.len(), 0, (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) };
+    if n < 0 { Err(Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Sends what a file holds from `at` on, and says how much of that the kernel took.
+pub fn send_file(fd: RawFd, file: &std::fs::File, at: u64, long: usize) -> Result<usize> {
+    let mut at = at as i64;
+    // SAFETY: `at` outlives the call.
+    let n = unsafe { libc::sendfile(fd, file.as_raw_fd(), &mut at, long) };
+    if n < 0 { Err(Error::last_os_error()) } else { Ok(n as usize) }
+}
+
+/// Brings to the disk what files there are beside this one.
+pub fn sync_dir(path: &std::path::Path) -> Result<()> {
+    path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(Ok(()), |dir| std::fs::File::open(dir)?.sync_all())
+}
+
 /// How far `number` is from `first`, given that it is close to `near` bytes.
 pub fn distance(number: u32, first: u32, near: u64) -> i128 {
     let off = number.wrapping_sub(first.wrapping_add(near as u32)) as i32;
@@ -512,23 +567,11 @@ pub fn distance(number: u32, first: u32, near: u64) -> i128 {
 /// Lets only marked packets out to the machine. Its kernel would otherwise hear a reset for every
 /// packet it sends while its connection has no socket here.
 pub fn guard(machine: Ipv4Addr) -> Result<()> {
-    let route = Netlink::open(libc::NETLINK_ROUTE)?;
-    let rule = |dst_len: u8, table: u8, action: u8, attrs: Vec<u8>| {
-        // struct fib_rule_hdr: family, dst_len, src_len, tos, table, two reserved, action, flags.
-        let m = [vec![libc::AF_INET as u8, dst_len, 0, 0, table, 0, 0, action, 0, 0, 0, 0], attrs].concat();
-        route.change(libc::RTM_NEWRULE, NEW, &m)
-    };
     const DST: u16 = 1;
-    const PRIORITY: u16 = 6;
     const FWMARK: u16 = 10;
-    const TO_TABLE: u8 = 1;
-    const BLACKHOLE: u8 = 6;
-    let ours = [attr(PRIORITY, &100u32.to_ne_bytes()), attr(FWMARK, &MARK.to_ne_bytes())].concat();
-    let rest = [attr(PRIORITY, &200u32.to_ne_bytes()), attr(DST, &machine.octets())].concat();
-    for done in [rule(0, libc::RT_TABLE_MAIN, TO_TABLE, ours), rule(32, 0, BLACKHOLE, rest)] {
-        done.or_else(|e| if e.raw_os_error() == Some(libc::EEXIST) { Ok(()) } else { Err(e) })?;
-    }
-    Ok(())
+    let route = Netlink::open(libc::NETLINK_ROUTE)?;
+    route.add(libc::RTM_NEWRULE, &rule((0, 0), libc::RT_TABLE_MAIN, 100, &[attr(FWMARK, &MARK.to_ne_bytes())]))?;
+    route.add(libc::RTM_NEWRULE, &rule((32, 0), 0, 200, &[attr(DST, &machine.octets())]))
 }
 
 /// Settings the gate relies on. A restored machine's clock is behind, so connections to it carry no
@@ -579,6 +622,10 @@ impl Poll {
                 r => r.map(drop),
             }
         }
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.0.as_raw_fd()
     }
 
     pub fn forget(&self, fd: RawFd) {

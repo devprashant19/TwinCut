@@ -14,6 +14,12 @@ pub struct Known {
     pub ends: HashMap<Id, (u64, Ends)>,
     /// All that this was ever written down of, also if they are over.
     pub seen: HashSet<Id>,
+    /// Up to where some were told that their bytes arrived, while there was no mirror.
+    pub acked: HashMap<Id, u64>,
+    /// Those that called and were not let in yet.
+    pub calls: HashMap<(Addr, Addr), Ends>,
+    /// What the log says of a mirror, if it says anything.
+    pub mirror: Option<Option<(Addr, u64, bool)>>,
 }
 
 impl Known {
@@ -21,9 +27,13 @@ impl Known {
     pub fn recall(&mut self, e: &Entry) {
         match e {
             Entry::Far { id, cookie, ends } => {
+                self.calls.remove(&(ends.us, ends.them));
                 self.ends.insert(*id, (*cookie, *ends));
                 self.seen.insert(*id);
             }
+            Entry::Acked { id, to } => _ = self.acked.insert(*id, *to),
+            Entry::Call { ends } => _ = self.calls.insert((ends.us, ends.them), *ends),
+            Entry::Mirror { at } => self.mirror = Some(*at),
             Entry::FarOver { id } => {
                 self.ends.remove(id);
                 self.seen.insert(*id);
@@ -58,8 +68,14 @@ impl Gate {
         let cookie = s.cookie;
         self.known.ends.insert(id, (cookie, ends));
         self.core.far_known(id);
+        let mut entries = vec![Entry::Far { id, cookie, ends }];
+        if let Some(said) = self.acks.as_mut().and_then(|a| a.know(&ends, ends.first_in)) {
+            let to = said.wrapping_sub(ends.first_in).into();
+            self.known.acked.insert(id, to);
+            entries.push(Entry::Acked { id, to });
+        }
         self.write_down()?;
-        self.journal.as_mut().map_or(Ok(()), |j| j.write(&[Entry::Far { id, cookie, ends }]))
+        self.journal.as_mut().map_or(Ok(()), |j| j.write(&entries))
     }
 
     /// Goes on with the connections that were open when the last gate died.
@@ -74,9 +90,13 @@ impl Gate {
                 (None, None) => self.hands.let_go(cookie)?,
             }
         }
-        for id in self.known.ends.keys().filter(|id| !self.far.contains_key(id)).copied().collect::<Vec<_>>() {
-            self.forget_far(id);
+        let missing: Vec<Id> = self.known.ends.keys().filter(|id| !self.far.contains_key(id)).copied().collect();
+        if self.acks.is_some() && self.known.mirror != Some(None) {
+            // The kernel said nothing to them when the last gate was lost, so they are still there. Without a mirror it
+            // may have told them that something arrived which is lost now.
+            return self.seek(missing);
         }
+        missing.into_iter().for_each(|id| self.forget_far(id));
         Ok(())
     }
 
@@ -107,6 +127,8 @@ impl Gate {
         s.reading = in_end.is_none();
         self.far.insert(id, s);
         self.watch_far(id);
+        let heard = self.core.conns.get(&id).map_or(0, Conn::heard_with_end);
+        self.acks.iter_mut().for_each(|a| _ = a.know(&e, e.first_in.wrapping_add(heard as u32)));
         self.core.far_is_back(id, written);
         self.sent.insert(id);
         Ok(())
@@ -124,7 +146,10 @@ impl Gate {
 
     /// Nothing more goes to this far side, and nothing comes from it.
     pub(super) fn forget_far(&mut self, id: Id) {
-        self.known.ends.remove(&id);
+        if let Some((_, ends)) = self.known.ends.remove(&id) {
+            self.acks.iter_mut().for_each(|a| a.forget(&ends));
+        }
+        self.known.acked.remove(&id);
         self.core.far_left(id);
     }
 
@@ -141,5 +166,6 @@ impl Gate {
             core.far_lacks(*id, left);
             left > 0
         });
+        self.look_who_goes();
     }
 }

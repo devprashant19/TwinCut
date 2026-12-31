@@ -22,7 +22,10 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --cover-opening PORT[=N]  only the first N answers of each connection (4), as for TLS and passwords
       --log FILE              keep the log on disk as well, and the connections when the gate's process dies
       --sync                  and wait for the disk before passing anything on
-      --resume                go on from the log after the gate was lost
+      --mirror ADDRESS:PORT   send the log to this mirror, and wait for it before passing anything on; or
+                              none, to be told of one later
+      --resume                go on from the log after the gate was lost; on another machine, from the
+                              mirror's, in place of the gate that sent it
       --hold MIB              how much of the log to keep for the points (128); beyond that the oldest go
       --control SOCKET        where to take commands (/run/twincut-gate.sock)
       --probe-timeout MS      how long a restored machine may take to answer (15000)
@@ -30,6 +33,10 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --silence S             how long a client or service may be gone without a word (60)
       --inside POINT          this runs in a copy from that point, and plays the log to it: see `slice`
       --paced                 at the original pace
+  twincut-gate mirror --listen ADDRESS:PORT --log FILE
+      keeps the log of a gate on another machine, for the next gate
+  twincut-gate shut --listen ADDRESS:PORT [--service ...]
+      keeps this machine from saying anything at the ports of a gate with a mirror, until it runs
   twincut-gate ctl [--control SOCKET] COMMAND
       status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
       restored POINT [paced] [at ADDRESS] [by KEEPER]
@@ -38,6 +45,7 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       take-over [by KEEPER] (the machine is lost, and that copy takes its place) | leave [by KEEPER]
       rewind HEX | rewind at PLACE (to right before the last request that holds these bytes, or what came in there)
       pin POINT SECONDS (nobody can have it forgotten until then)
+      mirror ADDRESS:PORT|none [by KEEPER] (only once nobody can take over from the one it had)
       hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
   twincut-gate mask --as ADDRESS --own ADDRESS --gate ADDRESS [--open]
       inside that copy: it goes on as the machine at the first address, while the network knows it by its own;
@@ -54,7 +62,9 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("run") => run(&args[1..]),
+        Some("run") => configure(&args[1..]).and_then(run),
+        Some("shut") => configure(&args[1..]).and_then(shut),
+        Some("mirror") => mirror(&args[1..]),
         Some("ctl") => ctl(&args[1..]),
         Some("mask") => mask(&args[1..]),
         Some("slice") => slice(&args[1..]),
@@ -70,7 +80,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &[String]) -> Result<(), String> {
+/// Where in the log a copy that this runs in begins, and whether it lives at the original pace.
+type Inside = Option<(String, bool)>;
+
+fn configure(args: &[String]) -> Result<(Config, Inside), String> {
     let mut config = Config {
         machine: [0, 0, 0, 0].into(),
         listen: Vec::new(),
@@ -81,6 +94,7 @@ fn run(args: &[String]) -> Result<(), String> {
         control: "/run/twincut-gate.sock".into(),
         log: None,
         sync: false,
+        mirror: None,
         resume: false,
         probe_timeout: 15_000,
         stall: 10_000,
@@ -125,6 +139,12 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--log" => config.log = Some(PathBuf::from(value()?)),
             "--sync" => config.sync = true,
+            "--mirror" => {
+                config.mirror = Some(match value()? {
+                    "none" => None,
+                    at => Some(at.parse()?),
+                })
+            }
             "--resume" => config.resume = true,
             "--inside" => inside = Some(value()?.to_owned()),
             "--paced" => paced = true,
@@ -138,9 +158,6 @@ fn run(args: &[String]) -> Result<(), String> {
             other => return Err(format!("{other}?\n\n{USAGE}")),
         }
     }
-    if config.machine.is_unspecified() || config.listen.is_empty() {
-        return Err(USAGE.into());
-    }
     config.turns = match turns {
         "queued" if !config.services.is_empty() => {
             return Err("--turns queued: what a service answers would race with what clients ask, so there can be no --service".into());
@@ -149,13 +166,36 @@ fn run(args: &[String]) -> Result<(), String> {
         "free" => Turns::Free,
         _ => Turns::Strict { patience },
     };
-    if (config.resume || inside.is_some()) && config.log.is_none() {
-        return Err("--resume and --inside need --log".into());
+    if (config.resume || inside.is_some() || config.mirror.is_some()) && config.log.is_none() {
+        return Err("--resume, --inside and --mirror need --log".into());
     }
-    if let Some(point) = inside {
-        return play(config, &point, paced);
+    if config.listen.is_empty() {
+        return Err(USAGE.into());
     }
-    hold::run(config)
+    Ok((config, inside.map(|point| (point, paced))))
+}
+
+fn run((config, inside): (Config, Inside)) -> Result<(), String> {
+    if config.machine.is_unspecified() {
+        return Err(USAGE.into());
+    }
+    match inside {
+        Some((point, paced)) => play(config, &point, paced),
+        None => hold::run(config),
+    }
+}
+
+fn shut((config, _): (Config, Inside)) -> Result<(), String> {
+    let done = sys::settings().and_then(|()| hold::shut(&config.listen, &config.services));
+    done.map(drop).map_err(|e| format!("twincut-gate: {e}"))
+}
+
+fn mirror(args: &[String]) -> Result<(), String> {
+    let [listen, at, log, file] = args else { return Err(USAGE.into()) };
+    if listen != "--listen" || log != "--log" {
+        return Err(USAGE.into());
+    }
+    twincut_gate::mirror::serve(at.parse()?, file.into()).map_err(|e| format!("twincut-gate: {e}"))
 }
 
 /// Plays the log to the copy that this runs in. The connections stay open, so something of this stays there.

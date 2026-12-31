@@ -195,7 +195,9 @@ while True:
             if c.outb:
                 n = c.s.send(c.outb); c.sent = (c.sent + c.outb[:n])[-(4 << 20):]; c.outb = c.outb[n:]
             if c.quit and not c.outb and not c.fin: c.s.shutdown(1); c.fin = True
-            if c.ended and not c.stream and not c.outb and c not in payers and not any(x[1] is c for x in later):
+            # A machine's memory also holds what its kernel still has to do for a program that is done: until the other
+            # side has all of it, and has said its last word too.
+            if c.ended and (c.fin or not c.stream and not c.outb and c not in payers and not any(x[1] is c for x in later)) and not outq(c.s):
                 c.s.close(); conns.remove(c)
         except BlockingIOError: pass
         except OSError as e: gone(c, e)

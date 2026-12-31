@@ -15,7 +15,7 @@ class Lab:
     def __init__(self, *flags):
         # What is said behind "--" is for the machine.
         flags, self.words = [list(x) for _, x in itertools.groupby(flags, lambda f: f == "--")][::2] if "--" in flags else (flags, [])
-        self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []; self.scenes = []
+        self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []; self.scenes = []; self.mirrors = []
         self.machine = self.second = None; self.box = 2; self.house(); self.wire(); self.machine = self.start(); self.gate = self.start_gate()
         self.server = socket.create_server(("10.77.0.1", 9001)); threading.Thread(target=self.serve, daemon=True).start()
     def house(self):
@@ -63,7 +63,7 @@ class Lab:
         self.n += 1; p = f"p{self.n}"; assert "error" not in self.ctl("mark-begin", p); wait = wait if callable(wait) else lambda s=wait: time.sleep(s); wait()
         open(self.dir + "/save-as", "w").write(p); os.kill(self.machine.pid, signal.SIGUSR1)
         while not os.path.exists(f"{self.dir}/{p}"): time.sleep(.005)
-        wait(); self.ctl("mark-end", p); return p
+        wait(); self.marked = self.ctl("mark-end", p); return p
     def die(self):
         # Its network goes first, so that its kernel cannot say goodbye.
         box, card, _ = self.names(self.box); sh(f"ip -n gate link del {card}"); self.machine.kill(); self.machine.wait(); sh(f"ip netns del {box}")
@@ -102,11 +102,11 @@ class Lab:
     def verdict(self):
         self.load.wait(); r = subprocess.run([sys.executable, ROOT + "/proof/check.py", self.history], capture_output=True, text=True); self.why = r.stderr; return json.loads(r.stdout)
     def close(self):
-        for p in filter(None, (self.gate, self.machine, self.second)):
+        for p in filter(None, (self.gate, self.machine, self.second, *(m.p for m in self.mirrors))):
             p.kill(); p.wait()
         for p, box in self.scenes: p.kill(); p.wait(); sh(f"ip netns pids {box} | xargs -r kill")
         self.server.shutdown(2); self.server.close(); sh("for n in gate box box3 box4; do ip netns del $n; done; ip link del c0", ok=True); time.sleep(.05)
-        for f in ("gate.err", "machine.err"):
+        for f in ("gate.err", "machine.err", *["mirror.err"][:len(self.mirrors)]):
             t = open(f"{self.dir}/{f}").read()
             if t: print(f"   {f}: {t[-1500:]}")
         shutil.rmtree(self.dir)
@@ -708,12 +708,13 @@ def masked(l):
     finally: other.kill(); other.wait()
 
 from gate_lost import *
+from mirrored import *
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
-             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST)
+             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED)
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

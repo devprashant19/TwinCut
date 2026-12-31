@@ -57,7 +57,7 @@ class Traffic:
         while time.time() < self.stop: o = f"o{i}-{len(self.orders)}"; s = talk("PAY", o, s=s); s.settimeout(60); a = hear(s); assert a == b"+paid %s\r\n" % o.encode(), (o, a); self.orders.append(o); time.sleep(.02)
     def end(self):
         [t.join(20) for t in self.ts]; v = good(self.l.verdict(), self.l); assert not self.bad and not any(t.is_alive() for t in self.ts), (self.bad, [t for t in self.ts if t.is_alive()], self.l.ctl("status"))
-        assert sorted(self.short) == list(range(1, len(self.short) + 1)), "a number is missing or doubled"; c = self.l.charges; assert sorted(c) == sorted(self.orders), (len(c), len(set(c)), len(self.orders))
+        assert sorted(self.short) == list(range(1, len(self.short) + 1)), (len(self.short), max(self.short), [n for n in self.short if self.short.count(n) > 1]); c = self.l.charges; assert sorted(c) == sorted(self.orders), (len(c), len(set(c)), len(self.orders))
         return f"{v['acknowledged_writes']} writes, {self.up >> 20} MB up, {self.down >> 20} MB down, {len(self.short)} short connections, {len(c)} charges, the longest wait {v['longest_wait_s']} s"
 
 def worker_dies(l):
@@ -69,10 +69,14 @@ def both_die(l):
     t = Traffic(l, 6); time.sleep(1); p = l.point(); time.sleep(.5); l.die(); dies(l); s = l.recover(p); assert s["state"] == "live", s; return t.end()
 def worker_dies_full(l):
     "clients read nothing for a while, so the gate leaves what the machine says to them in its kernel, which the machine takes for delivered; then a point is taken, and the gate's process is killed"
-    slow = []
-    for n, ends in ((200000, False), (85000, True)):
-        s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 20000); s.connect(("10.77.0.2", 6379)); talk("LINES", n, s=s); ends and talk("QUIT", s=s); s.settimeout(10); slow.append((s, lines(0, n) + (b"+OK\r\n" if ends else b""), ends))
-    time.sleep(1); p = l.point(); dies(l); l.die(); s = l.recover(p); assert s["state"] == "live", s
+    slow = []; sh("ip netns exec box sh -c 'echo 0 >/proc/sys/net/ipv4/tcp_max_tw_buckets'")  # So the machine's kernel forgets at once who has ended.
+    sh("ip netns exec gate sh -c 'echo 4096 16384 65536 >/proc/sys/net/ipv4/tcp_wmem'")
+    # One gets far more than fits anywhere. The others get it bit by bit, until some of it stays in the gate's kernel, and with it the end.
+    for n, times in ((200000, 1), *((2500, n) for n in range(24, 36))):
+        s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 20000); s.connect(("10.77.0.2", 6379)); s.settimeout(10); slow.append((s, lines(0, n) * times + (b"+OK\r\n" if times > 1 else b""), times > 1))
+        for _ in range(times): talk("LINES", n, s=s); time.sleep(.005)
+    [talk("QUIT", s=s) for s, _, ends in slow if ends]; time.sleep(.5)
+    p = l.point(); dies(l); l.die(); s = l.recover(p); assert s["state"] == "live", s
     for s, want, ends in slow:
         got = b""
         while len(got) < len(want): d = s.recv(1 << 20); assert d, len(got); got += d
@@ -100,12 +104,13 @@ def worker_dies_writing(l):
     "the same, each time in the middle of the log: what it had read is not lost with it, and what it had half written does not count"
     t = Traffic(l, 20); r = random.Random(6); time.sleep(.5); p = l.point()
     for i in range(20):
+        if i > 8 and time.time() > t.stop - 3: break  # On a busy machine. Soon nothing would be written any more.
         if i % 8 == 7: time.sleep(1)
         # A process that writes beyond this is killed by the kernel, right there.
         was = worker(l); room = os.path.getsize(l.dir + "/log") + r.choice((1, 60, 500, 5_000, 100_000)) + r.randrange(100); sh(f"prlimit --pid {was} --fsize={room}:{room}"); again(l, was)
         l.die(); s = l.recover(p); assert s["state"] == "live", (i, s)
         if i % 3 == 2: q = l.point(); time.sleep(.02); l.ctl("forget", p); p = q
-    return t.end()
+    return f"{t.end()}, {i + 1} times"
 def holder_dies(l):
     "the process that holds the connections is killed: the gate goes with it, and another one can start at once, but never two"
     s = talk("INCR", "a"); hear(s); p = l.point(); its = worker(l)
@@ -118,4 +123,4 @@ def holder_dies(l):
 
 LOG = ["--log", "{dir}/log"]
 MUCH = [*LOG, "--hold", "256"]
-GATE_LOST = dict(worker_dies=MUCH, both_die=MUCH, worker_dies_full=MUCH, worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG)
+GATE_LOST = dict(worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG)

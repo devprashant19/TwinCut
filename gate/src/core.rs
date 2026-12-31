@@ -905,7 +905,12 @@ impl Core {
                     c.unread.extend(bytes.iter().skip(known as usize));
                 }
             }
-            Entry::Ends { .. } | Entry::Kernel(_) | Entry::Turn { .. } => {}
+            Entry::Ends { .. }
+            | Entry::Kernel(_)
+            | Entry::Turn { .. }
+            | Entry::Mirror { .. }
+            | Entry::Acked { .. }
+            | Entry::Call { .. } => {}
         }
     }
 

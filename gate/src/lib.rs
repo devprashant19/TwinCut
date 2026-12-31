@@ -4,14 +4,17 @@
 //!
 //! [`core`] decides and never touches a socket. [`io`] owns the sockets and decides nothing.
 
+pub mod acks;
 pub mod control;
 pub mod core;
 pub mod hold;
 pub mod io;
 pub mod journal;
 pub mod mask;
+pub mod mirror;
 mod netlink;
 pub mod past;
 pub mod pulse;
 pub mod sys;
 pub mod tape;
+pub mod tun;

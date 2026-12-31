@@ -1,5 +1,6 @@
 //! The control socket: one command per connection, one line of JSON back.
 
+use crate::sys::Addr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
@@ -43,6 +44,11 @@ pub enum Command {
     TakeOver(Option<String>),
     /// The second machine is given up.
     Leave(Option<String>),
+    /// The machine that is to have the log as well from now on, or none.
+    Mirror {
+        at: Option<Addr>,
+        keeper: Option<String>,
+    },
     Quit,
 }
 
@@ -64,6 +70,9 @@ pub fn parse(line: &str) -> Result<Command, String> {
             let (paced, rest) = rest.split_first().filter(|(w, _)| **w == "paced").map_or((false, rest), |(_, rest)| (true, rest));
             let (at, keeper) = rest_of(rest).ok_or(format!("not a command: {}", line.trim()))?;
             Command::Restored { point: p.into(), paced, at, keeper }
+        }
+        ["mirror", at, ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => {
+            Command::Mirror { at: if at == "none" { None } else { Some(at.parse()?) }, keeper }
         }
         ["expect", ref rest @ ..] if let Some((Some(at), keeper)) = rest_of(&[&["at"], rest].concat()) => Command::Expect { at, keeper },
         ["follow", p, ref rest @ ..] => match rest_of(rest) {

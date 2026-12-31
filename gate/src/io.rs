@@ -1,6 +1,7 @@
 //! The gate's sockets. It carries out what [`Core`] decides and tells it what happened.
 
 use self::unread::Mark;
+use crate::acks::Acks;
 use crate::control::{self, Command};
 use crate::core::{Action, Answer, Core, Cover, Excuse, Id, Near, Side, State, To, Turns};
 use crate::hold::{Given, Hands};
@@ -17,8 +18,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod far;
+mod mirror;
 mod scene;
 mod second;
+mod seek;
 mod unread;
 pub use far::Known;
 use second::{Beside, moved};
@@ -36,6 +39,8 @@ pub struct Config {
     pub control: PathBuf,
     pub log: Option<PathBuf>,
     pub sync: bool,
+    /// The machine that has to have the log as well before anything leaves.
+    pub mirror: Option<Option<Addr>>,
     pub resume: bool,
     /// How long a restored machine may take to answer the probe, in milliseconds.
     pub probe_timeout: u64,
@@ -145,6 +150,9 @@ const REWRITE: u64 = 9 << 56;
 const NEAR_2: u64 = 10 << 56;
 const PROBE_2: u64 = 11 << 56;
 const PULSE_2: u64 = 12 << 56;
+const MIRROR: u64 = 13 << 56;
+const ACKS: u64 = 14 << 56;
+const SOUGHT: u64 = 15 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// Whoever is this far behind stops the other side from writing to it.
@@ -291,6 +299,15 @@ pub struct Gate {
     looked: Instant,
     known: Known,
     hands: Hands,
+    /// What the kernel says, if there is a mirror or was one, and whether it is heard yet.
+    acks: Option<Acks>,
+    open: bool,
+    /// Those that a gate on another machine was connected to.
+    seeking: Option<seek::Seeking>,
+    /// Those that are over but for their last acknowledgement.
+    going: HashMap<Id, Sock>,
+    /// Answers that wait for the mirror.
+    told: Vec<(u64, UnixStream)>,
     listeners: Vec<OwnedFd>,
     service_listeners: Vec<OwnedFd>,
     /// A copy that is not to hear from them before the gate has asked it.
@@ -348,12 +365,17 @@ impl Gate {
 
     /// Goes on from what an earlier one wrote down.
     pub fn after(past: Past, config: Config, given: Given) -> std::io::Result<Self> {
-        let Given { control, listeners, held, hands } = given;
+        let Given { control, listeners, held, hands, tun } = given;
         // Inside the copy nothing takes the way that this is about.
         if config.inside.is_none() {
             sys::guard(config.machine)?;
         }
-        let Past { mut core, ends, ends_at, kernel, known } = past;
+        let Past { mut core, ends, ends_at, kernel, mut known } = past;
+        if known.mirror.is_none()
+            && let Some(at) = config.mirror
+        {
+            known.mirror = Some(at.map(|at| crate::mirror::name().map(|gate| (at, gate, false))).transpose()?);
+        }
         core.stall = config.stall;
         core.limit = config.limit;
         core.excuses.clone_from(&config.excuses);
@@ -383,6 +405,11 @@ impl Gate {
             looked: Instant::now(),
             known,
             hands,
+            acks: tun.map(Acks::new).transpose()?,
+            open: false,
+            seeking: None,
+            going: HashMap::new(),
+            told: Vec::new(),
             listeners,
             service_listeners: Vec::new(),
             deaf_to: None,
@@ -427,6 +454,7 @@ impl Gate {
         if gate.core.state == State::Live {
             gate.open_services()?;
         }
+        gate.first_mirror()?;
         gate.take_up(held)?;
         gate.carry_out()?;
         Ok(gate)
@@ -438,7 +466,8 @@ impl Gate {
 
     fn snapshot(&self, put: Sink) -> std::io::Result<()> {
         past::snapshot(&self.core, &self.ends, &self.ends_at, self.pulse.known(), put)?;
-        self.known.ends.iter().try_for_each(|(id, (cookie, ends))| put(Entry::Far { id: *id, cookie: *cookie, ends: *ends }))
+        self.known.ends.iter().try_for_each(|(id, (cookie, ends))| put(Entry::Far { id: *id, cookie: *cookie, ends: *ends }))?;
+        self.snapshot_mirror(put)
     }
 
     fn open_services(&mut self) -> std::io::Result<()> {
@@ -519,6 +548,9 @@ impl Gate {
                 PULSE => self.feel()?,
                 DISK => self.let_go()?,
                 NEAR_2 | PROBE_2 | PULSE_2 => self.second_event(token, what),
+                MIRROR => self.tend_mirror()?,
+                ACKS => self.pass_on()?,
+                SOUGHT => self.hear_far()?,
                 REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
                 _ => {
                     if self.command()? {
@@ -537,6 +569,8 @@ impl Gate {
         self.finish_closing();
         self.finish_breaking();
         self.carry_out()?;
+        self.tend_mirror()?;
+        self.ask_far()?;
         self.look_far();
         if self.core.relieve() {
             self.tidy()?;
@@ -675,6 +709,11 @@ impl Gate {
             let result = self.core.mark_end(&name);
             if result.is_ok() {
                 self.ends_at.insert(name, self.ends.clone());
+                self.carry_out()?;
+                if let Some(until) = self.journal.as_ref().filter(|j| j.mirror.is_some()).and_then(Journal::wait_for) {
+                    self.told.push((until, stream));
+                    continue;
+                }
             }
             self.answer(&stream, result, true)?;
         }
@@ -970,6 +1009,13 @@ impl Gate {
 
     /// Nobody reads what the machine still says here, so it does not have to wait for that.
     fn drop_far(&mut self, id: Id) {
+        if self.acks.is_some()
+            && let Some(s) = self.far.remove(&id)
+        {
+            self.poll.forget(s.fd.as_raw_fd());
+            self.going.insert(id, s);
+            return self.pace_near(id);
+        }
         self.drop_far_with(id, |_| ());
     }
 
@@ -1010,6 +1056,7 @@ impl Gate {
     fn write_down(&mut self) -> std::io::Result<()> {
         let entries = self.core.take_entries();
         self.journal.as_mut().map_or(Ok(()), |j| j.write(&entries))?;
+        self.note_heard(&entries);
         self.take_heard();
         Ok(())
     }
@@ -1057,6 +1104,9 @@ impl Gate {
     fn let_go(&mut self) -> std::io::Result<()> {
         let on_disk = self.journal.as_ref().map_or(Ok(u64::MAX), Journal::on_disk)?;
         self.hand_out(on_disk);
+        for (_, stream) in self.told.extract_if(.., |(until, _)| *until <= on_disk).collect::<Vec<_>>() {
+            self.answer(&stream, Ok(()), true)?;
+        }
         Ok(())
     }
 
@@ -1368,6 +1418,7 @@ impl Gate {
                 if let Some(why) = &self.suspect {
                     return Err(why.clone());
                 }
+                self.may_take_point()?;
                 let near = &self.near;
                 let left = |id| {
                     near.get(&id).map_or(0, |s| {
@@ -1392,6 +1443,10 @@ impl Gate {
                 }
                 self.core.forget(&name)?;
                 self.tidy().map_err(|e| format!("the log: {e}"))
+            }
+            Command::Mirror { at, keeper } => {
+                self.let_work(keeper)?;
+                self.mirror_to(at)
             }
             Command::Hold(id) => {
                 self.hold(id);
@@ -1497,7 +1552,7 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
             c.most_at_once(),
             c.overtaken,
@@ -1513,6 +1568,8 @@ impl Gate {
             self.machine,
             self.second_status(),
             self.keeper().map_or("null".into(), control::quote),
+            self.mirror_status(),
+            self.sought(),
             c.counts.fed_again,
             c.counts.compared,
             c.counts.excused,

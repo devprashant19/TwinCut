@@ -36,6 +36,18 @@ pub fn message(kind: u16, flags: u16, number: u32, body: &[u8]) -> Vec<u8> {
     m
 }
 
+/// A routing rule that sends what the attributes fit to this table, or nowhere if that is 0. `long` is how much counts of
+/// the address where it goes, and of the one that it comes from.
+pub fn rule(long: (u8, u8), table: u8, priority: u32, attrs: &[Vec<u8>]) -> Vec<u8> {
+    const PRIORITY: u16 = 6;
+    const TO_TABLE: u8 = 1;
+    const BLACKHOLE: u8 = 6;
+    let action = if table == 0 { BLACKHOLE } else { TO_TABLE };
+    // struct fib_rule_hdr: family, dst_len, src_len, tos, table, two reserved, action, flags.
+    let head = [libc::AF_INET as u8, long.0, long.1, 0, table, 0, 0, action, 0, 0, 0, 0];
+    [&head[..], &attr(PRIORITY, &priority.to_ne_bytes()), &attrs.concat()].concat()
+}
+
 pub struct Netlink(OwnedFd);
 
 impl Netlink {
@@ -76,5 +88,10 @@ impl Netlink {
     pub fn change(&self, kind: u16, flags: u16, body: &[u8]) -> Result<()> {
         self.send(&message(kind, flags | libc::NLM_F_ACK as u16, 1, body))?;
         self.hear().map(drop)
+    }
+
+    /// Adds something. It is no error if that is there already.
+    pub fn add(&self, kind: u16, body: &[u8]) -> Result<()> {
+        self.change(kind, NEW, body).or_else(|e| if e.raw_os_error() == Some(libc::EEXIST) { Ok(()) } else { Err(e) })
     }
 }
