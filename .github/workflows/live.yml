@@ -3,6 +3,10 @@ name: Live Virtax
 # Each job installs Virtax on its runner, loses machines on it, and checks what clients were told.
 on:
   workflow_dispatch:
+    inputs:
+      tests:
+        description: Other tests than usual, as a JSON list
+        default: '["rounds 300 strict 15", "rounds 100 free 40"]'
   push:
     branches: [main]
     paths: [gate/**, packages/keeper/**, live/**, proof/**, .github/workflows/live.yml]
@@ -14,11 +18,11 @@ jobs:
   live:
     name: ${{ matrix.test }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        test: [rounds 12, rounds 8 free, plain 12, orders 6, postgres 4, postgres 4 free, faults, rewind, workers 6, speed, tour]
+        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 8 free", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "faults", "rewind", "workers 6", "speed", "tour"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

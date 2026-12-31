@@ -64,7 +64,7 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
                 await ask("SET", f"last:{i}", f"{i}-{n}")
                 await ask("GET", f"last:{i}")
             if mix and n % 50 == 0:
-                await ask("LRANGE", f"list:{i}", 0, -1)
+                await ask("LRANGE", f"list:{i}", -1000, -1)
             if rate:
                 await asyncio.sleep(1 / rate)
         await ask("LRANGE", f"list:{i}", 0, -1)

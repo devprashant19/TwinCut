@@ -23,7 +23,7 @@ try {
   const gate = (await cloud.client.machine.get(kept.gate.machine)).on;
   if (!gate || gate === first) throw new Error(`the gate is on ${gate}, and so is the machine`);
   // Clients that were lost with a worker could not say what they were told.
-  const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 512 * MIB, on: gate });
+  const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 1024 * MIB, on: gate });
   await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
 
   const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 40 + 10} --rate 150 --grace 120 --out /history.jsonl`);

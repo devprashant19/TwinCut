@@ -69,7 +69,7 @@ def handle(c, w):
     op, k = w[0].upper(), w[1] if len(w) > 1 else None
     if op == "INCR": data[k] = data.get(k, 0) + (2 if odd and data.get(k, 0) > 50 else 1); return b":%d\r\n" % data[k]
     if op == "RPUSH": data.setdefault(k, []).append(w[2]); return b":%d\r\n" % len(data[k])
-    if op == "LRANGE": v = data.get(k, []); return b"*%d\r\n" % len(v) + b"".join(map(bulk, v))
+    if op == "LRANGE": v = data.get(k, [])[int(w[2]):]; return b"*%d\r\n" % len(v) + b"".join(map(bulk, v))
     if op == "SET": data[k] = w[2]; return b"+OK\r\n"
     if op == "GET": return bulk(str(data[k])) if k in data else b"$-1\r\n"
     if op == "BIG": return bulk("x" * int(k))

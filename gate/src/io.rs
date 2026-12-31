@@ -879,19 +879,24 @@ impl Gate {
             }
             let actions = self.core.take_actions();
             if actions.is_empty() {
+                // One answer may let the next request in, and everybody waits for the machine. So it gets
+                // that first, and then the client its answer.
+                if self.hand_out(0) {
+                    continue;
+                }
                 return Ok(());
             }
             // What waits already goes first, also when the disk has just caught up.
-            let wait_for = self.journal.as_ref().and_then(Journal::wait_for).or(self.held.back().map(|(until, _)| *until));
+            let wait_for = self.journal.as_ref().and_then(Journal::wait_for).or(self.held.back().map(|(until, _)| *until)).unwrap_or(0);
             for a in actions {
-                match (&a, wait_for) {
-                    (Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) | Action::ConnectFar(id), Some(until)) => {
+                match &a {
+                    Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) | Action::ConnectFar(id) => {
                         let id = *id;
                         if let Some(s) = self.far.get_mut(&id) {
                             s.held += 1;
                             s.held_bytes += said(&a);
                         }
-                        self.held.push_back((until, a));
+                        self.held.push_back((wait_for, a));
                         self.pace_near(id);
                     }
                     _ => self.do_one(a),
@@ -903,6 +908,13 @@ impl Gate {
     /// The disk has caught up with some of the log, so what waited for that may leave.
     fn let_go(&mut self) -> std::io::Result<()> {
         let on_disk = self.journal.as_ref().map_or(Ok(u64::MAX), Journal::on_disk)?;
+        self.hand_out(on_disk);
+        Ok(())
+    }
+
+    /// Lets out what waited for no more than this. Says whether there was anything.
+    fn hand_out(&mut self, on_disk: u64) -> bool {
+        let waited = self.held.len();
         while self.held.front().is_some_and(|(until, _)| *until <= on_disk) {
             let (_, a) = self.held.pop_front().expect("just seen");
             if let Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) = &a
@@ -913,7 +925,7 @@ impl Gate {
             }
             self.do_one(a);
         }
-        Ok(())
+        self.held.len() < waited
     }
 
     fn do_one(&mut self, action: Action) {

@@ -84,9 +84,15 @@ export class Cloud {
   }
 
   private async sysrq(machine: MachineId, key: string): Promise<void> {
-    // The machine is gone before it can say how that went.
-    const gone = this.client.machine.exec(machine, ["sh", "-c", `echo ${key} >/proc/sysrq-trigger`], { timeout: 3 });
-    await gone.catch(() => undefined);
+    // A machine that has just come back may not take a command yet. Then nothing would happen to it.
+    for (const end = Date.now() + 10_000; ; await sleep(100)) {
+      const ready = await this.client.machine.exec(machine, ["true"], { timeout: 2 }).then((r) => r.code === 0, () => false);
+      if (ready) break;
+      if (Date.now() > end) throw new Error(`${machine} takes no commands`);
+    }
+    // It is gone before it can say how that went.
+    const said = await this.client.machine.exec(machine, ["sh", "-c", `echo ${key} >/proc/sysrq-trigger`], { timeout: 3 }).then((r) => `code ${r.code} ${Buffer.from(r.errors).toString()}`, String);
+    console.log(`sysrq ${key}: ${said.trim()}`);
   }
 
   async close(): Promise<void> {
@@ -152,7 +158,8 @@ export class Watched {
       if (event) return event;
       if (this.events.at(-1)?.what === "given-up") break;
     }
-    throw new Error(`no "${what}" within ${patience} ms: ${JSON.stringify(await this.gate.status().catch(String))}`);
+    const up = await this.cloud.current(this.name).then((m) => this.cloud.sh(m, "cat /proc/uptime", 3)).then((r) => r.out.trim(), String);
+    throw new Error(`no "${what}" within ${patience} ms, the machine is up for ${up} s: ${JSON.stringify(await this.gate.status().catch(String))}`);
   }
 
   /** Ends the keeper and leaves everything as it is. */

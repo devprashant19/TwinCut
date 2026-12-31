@@ -54,7 +54,7 @@ for r in asked:
     if op == "RPUSH":
         lists[key].append(rest[0])
         if r["answer"] != len(lists[key]): bad("list length", r)
-    elif op == "LRANGE" and r["answer"] not in (lists[key], lists[key] + maybe[key]): bad("list", dict(client=r["client"], n=r["n"], has=len(r["answer"]), told=len(lists[key])))
+    elif op == "LRANGE" and r["answer"] not in (lists[key][int(rest[0]):], (lists[key] + maybe[key])[int(rest[0]):]): bad("list", dict(client=r["client"], n=r["n"], has=len(r["answer"]), told=len(lists[key])))
     elif op == "SET":
         keys[key] = rest[0]
         if r["answer"] != "+OK": bad("set", r)
