@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 8 free", "rounds 6 strict full", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "faults", "over", "rewind", "workers 6", "controls", "speed", "tour"]') }}
+        test: ${{ fromJSON(inputs.tests || '["rounds 12", "rounds 12 strict 150 standby", "rounds 12 queued", "rounds 8 free", "rounds 6 strict full", "rounds 6 queued full", "plain 12", "orders 6", "postgres 4", "postgres 4 free", "software", "faults", "over", "rewind", "past 3", "workers 6", "workers 6 standby", "gates 6", "controls", "speed", "tour"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -38,7 +38,7 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
           df -h / | tail -1
       - name: Install Virtax on this runner
-        run: ./live/${{ startsWith(matrix.test, 'workers') && 'cluster.sh up' || 'install.sh' }}
+        run: ./live/${{ (startsWith(matrix.test, 'workers') || startsWith(matrix.test, 'gates')) && 'cluster.sh up' || 'install.sh' }}
       - name: Run it
         run: |
           set -- ${{ matrix.test }}
