@@ -3,7 +3,7 @@
 
 use crate::core::{Core, Id, Kind, Lsn, Side, Turns};
 use crate::journal::{self, Entry, Sink};
-use crate::sys::Ends;
+use crate::sys::{Ends, Fork};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Error, Result};
@@ -67,6 +67,11 @@ impl Past {
         let Kind::In { from, to } = r.kind else { return None };
         let c = self.core.conns.get(&r.id)?;
         Some(Input { lsn, at: r.at, id: r.id, side: c.side, port: c.port, bytes: c.input.copy(from, to.min(from + most)) })
+    }
+
+    /// The newest point that was over by then.
+    fn point_before(&self, lsn: Lsn) -> Option<String> {
+        self.core.points.iter().rev().find(|p| p.end.is_some_and(|end| end <= lsn)).map(|p| p.name.clone())
     }
 
     /// Cuts everything off that a copy does not need to stop right before this input, or right before `begins` in it.
@@ -141,14 +146,30 @@ pub fn slice(log: &Path, moment: Moment, to: &Path) -> Result<String> {
 }
 
 /// How many things came in between two places, the first of them, and so many that are spread evenly over all of them.
-pub fn inputs(log: &Path, after: Lsn, before: Lsn, pick: usize) -> Result<String> {
-    let past = beside(log)?;
+/// With `to`, what a copy needs to live up to right before each of those is written down as well, in files that are
+/// called that and a number.
+pub fn inputs(log: &Path, after: Lsn, before: Lsn, pick: usize, to: Option<&Path>) -> Result<String> {
+    let mut past = beside(log)?;
     let there: Vec<Lsn> = past.inputs(after, before).collect();
     let n = there.len();
-    let picked = (1..=pick.min(n)).map(|i| if n <= pick { i - 1 } else { i * n / (pick + 1) });
+    let picked: Vec<usize> = (1..=pick.min(n)).map(|i| if n <= pick { i - 1 } else { i * n / (pick + 1) }).collect();
     let tell = |i: usize| there.get(i).and_then(|lsn| past.input(*lsn, SHOWN)).map_or("null".into(), |i| i.to_json());
-    let picked: Vec<String> = picked.map(tell).collect();
-    Ok(format!("{{\"count\":{n},\"first\":{},\"inputs\":[{}]}}", tell(0), picked.join(",")))
+    let told: Vec<String> = picked.iter().map(|i| tell(*i)).collect();
+    let first = tell(0);
+    let mut points = Vec::new();
+    for (i, k) in picked.iter().enumerate().take_while(|_| to.is_some()) {
+        let point = past.point_before(there[*k]).ok_or(Error::other("every point is newer than that request"))?;
+        points.push(crate::control::quote(&point));
+        let mut to = to.expect("just seen").as_os_str().to_owned();
+        to.push(i.to_string());
+        // What is cut off for one is needed for the next. So each is cut in a copy of this process, which ends with it.
+        let cut = Fork::start(&[], || {
+            past.end_before(there[*k], None).map_err(Error::other)?;
+            past.write(Path::new(&to))
+        })?;
+        cut.end().ok_or(Error::other(format!("{} was not written", to.display())))?;
+    }
+    Ok(format!("{{\"count\":{n},\"first\":{first},\"inputs\":[{}],\"points\":[{}]}}", told.join(","), points.join(",")))
 }
 
 /// Reads the log of a gate that is at work right here, and matters more.

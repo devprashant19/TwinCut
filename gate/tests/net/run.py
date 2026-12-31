@@ -596,6 +596,7 @@ def found(l):
     l.clients(seconds=4); s = talk("SET", "note", "good"); hear(s); time.sleep(.3); p = l.point(); r = l.ctl("pin", p, "60"); assert "no point" in l.ctl("pin", "p9", "60")["error"] and l.ctl("forget", p)["points"] == r["points"] and r["pinned"] == [p], r; time.sleep(1 + random.random()); hear(talk("SET", "note", "spoiled", s=s)); hear(talk("INCR", "own", s=s)); l.load.wait(); log = l.dir + "/kept"; shutil.copy(l.dir + "/log", log)
     inputs = lambda after, below, pick=1: json.loads(subprocess.run([GATE, "inputs", "--log", log, "--after", str(after), "--below", str(below), "--pick", str(pick)], capture_output=True, text=True, check=True).stdout)
     good_at, bad_at, looks, of = 0, 1 << 62, 0, inputs(0, 1 << 62)["count"]; three = inputs(0, 1 << 62, 3); places = [i["lsn"] for i in [three["first"], *three["inputs"]]]; assert len(set(places)) == 4 and places == sorted(places), places
+    subprocess.run([GATE, "inputs", "--log", log, "--pick", "3", "--to", l.dir + "/many"], check=True, capture_output=True); subprocess.run([GATE, "slice", "--log", log, "--to", l.dir + "/one", "--at", str(places[2])], check=True, capture_output=True); assert os.path.getsize(l.dir + "/many1") == os.path.getsize(l.dir + "/one") > os.path.getsize(l.dir + "/many0")
     while (m := inputs(good_at, bad_at))["count"]:
         [it] = m["inputs"]; scene(l, p, "--at", it["lsn"]); looks += 1; fine = within("box3", "GET", "note") == "good"; unscene(l)
         if fine: good_at, last = it["lsn"], it

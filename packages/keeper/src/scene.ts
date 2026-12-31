@@ -7,6 +7,9 @@ import { removeMachine, Seat, sweepDisks } from "./seat.js";
 /** The gate is asked to hold the points for so long. It is asked again while they are needed. */
 const HELD_S = 60;
 
+/** How long the gate may take to read its log. It is in no hurry with that: the machine comes first. */
+const READ_S = 120;
+
 /** A replay is as fast as the machine can go, unless it needs the time that it took. */
 const PLAY_S = 600;
 
@@ -33,6 +36,13 @@ export interface Scene {
   readonly played: { readonly connections: number; readonly fed_again: number; readonly compared: number; readonly excused: number; readonly probe_ms: number; readonly replay_ms: number };
   readonly took: Readonly<Record<string, number>>;
   close(): Promise<void>;
+}
+
+/** A piece of the log, for a copy from this point. */
+interface Slice {
+  readonly point: string;
+  readonly next: Input | undefined;
+  readonly log: Uint8Array;
 }
 
 interface Told {
@@ -75,8 +85,6 @@ export class Past {
   private frozen = false;
   private readonly beat: NodeJS.Timeout;
   private readonly held = new Set<string>();
-  /** One log is read at a time: it is all in the memory of the gate's machine then. */
-  private reading: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly client: Client,
@@ -138,24 +146,26 @@ export class Past {
 
   /** Lives everything again up to that moment, in a machine of its own. */
   async open(moment: Moment): Promise<Scene> {
+    const began = performance.now();
+    return this.live(await this.slice(moment), began);
+  }
+
+  private async live(slice: Slice, began = performance.now()): Promise<Scene> {
     try {
-      return await this.play(moment, false);
+      return await this.play(slice, false, began);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       // It may be one that does something else when it has less time for it.
-      return this.play(moment, true);
+      return this.play(slice, true, began);
     }
   }
 
-  private async play(moment: Moment, paced: boolean): Promise<Scene> {
-    const began = performance.now();
+  private async play({ point: from, next, log }: Slice, paced: boolean, began: number): Promise<Scene> {
     const took: Record<string, number> = {};
     const lap = (step: string) => void (took[step] = Math.round(performance.now() - began));
     const { name } = this.kept;
     const id = randomUUID().slice(0, 8);
     const labels = { [SCENE_FOR]: name, [`${SCENE_FOR}-id`]: id };
-    const { point: from, next, log } = await this.slice(moment, `${HOME}/scene-${id}`);
-    if (!this.frozen) await this.pin([from]);
     lap("sliced");
     const points = (await this.client.point.list({ labels: { [FOR]: name } })) as OciPoint[];
     const point = points.find((p) => p.name === from);
@@ -192,32 +202,32 @@ export class Past {
   }
 
   /** What a copy has to hear to live up to that moment, and the point that it starts from. */
-  private async slice(moment: Moment, to: string): Promise<{ point: string; next: Input | undefined; log: Uint8Array }> {
+  private async slice(moment: Moment): Promise<Slice> {
+    const to = `${HOME}/slice-${randomUUID().slice(0, 8)}`;
     const which =
       moment === "now" ? []
       : "before" in moment ? ["--before", Buffer.from(moment.before).toString("hex")]
       : "at" in moment ? ["--at", String(moment.at)]
       : ["--since", String(Math.max(0, Math.round(Date.now() + this.ahead - moment.ago)))];
-    return this.alone(async () => {
-      const { fs } = this.client.machine;
-      const said = await this.gate.ask<{ point: string; next: Told | null }>(["slice", "--log", this.log, "--to", to, ...which], 120);
-      const log = await fs.read(this.gate.machine, to);
-      await fs.remove(this.gate.machine, to);
-      return { point: said.point, next: this.input(said.next), log };
-    });
+    const { point, next } = await this.gate.ask<{ point: string; next: Told | null }>(["slice", "--log", this.log, "--to", to, ...which], READ_S);
+    if (!this.frozen) await this.pin([point]);
+    return { point, next: this.input(next), log: await this.fetch(to) };
   }
 
-  private alone<T>(work: () => Promise<T>): Promise<T> {
-    const mine = this.reading.then(work, work);
-    this.reading = mine.catch(() => undefined);
-    return mine;
+  private async fetch(file: string): Promise<Uint8Array> {
+    const { fs } = this.client.machine;
+    const bytes = await fs.read(this.gate.machine, file);
+    await fs.remove(this.gate.machine, file);
+    return bytes;
   }
 
-  /** So many of the things that came in between two places, spread evenly, and how many there were. */
-  private async between(after: number, below: number | undefined, pick: number): Promise<{ count: number; first: Input | undefined; inputs: readonly Input[] }> {
-    const words = ["inputs", "--log", this.log, "--after", String(after), ...(below === undefined ? [] : ["--below", String(below)]), "--pick", String(pick)];
-    const { count, first, inputs } = await this.alone(() => this.gate.ask<{ count: number; first: Told | null; inputs: readonly Told[] }>(words, 120));
-    return { count, first: this.input(first), inputs: inputs.map((told) => this.input(told)!) };
+  /** What so many copies need that live up to one input each, spread evenly over all that came in between two places. */
+  private async between(after: number, below: number | undefined, pick: number): Promise<{ count: number; first: Input | undefined; slices: readonly Slice[] }> {
+    const to = `${HOME}/slice-${randomUUID().slice(0, 8)}-`;
+    const words = ["inputs", "--log", this.log, "--after", String(after), ...(below === undefined ? [] : ["--below", String(below)]), "--pick", String(pick), "--to", to];
+    const { count, first, inputs, points } = await this.gate.ask<{ count: number; first: Told | null; inputs: readonly Told[]; points: readonly string[] }>(words, READ_S);
+    const slices = inputs.map(async (told, i) => ({ point: points[i]!, next: this.input(told), log: await this.fetch(`${to}${i}`) }));
+    return { count, first: this.input(first), slices: await Promise.all(slices) };
   }
 
   /**
@@ -227,9 +237,9 @@ export class Past {
   async bisect(check: (scene: Scene) => Promise<boolean>, { beside = 3, tell = () => undefined }: BisectOptions = {}): Promise<Found> {
     await this.freeze();
     let looks = 0;
-    const look = async (moment: Moment) => {
+    const look = async (slice: Slice) => {
       const began = performance.now();
-      const scene = await this.open(moment);
+      const scene = await this.live(slice);
       looks++;
       try {
         return { good: await check(scene), took: Math.round(performance.now() - began) };
@@ -239,7 +249,7 @@ export class Past {
     };
     const { count: all, first: oldest } = await this.between(0, undefined, 0);
     if (!oldest) throw new Error("nothing came in since the oldest point");
-    const [first, last] = await Promise.all([look({ at: oldest.place }), look("now")]);
+    const [first, last] = await Promise.all([this.slice({ at: oldest.place }).then(look), this.slice("now").then(look)]);
     tell({ ...first, next: oldest, left: all });
     tell({ ...last, next: undefined, left: all });
     if (!first.good) throw new Error("it was so already at the oldest point: the log does not reach back to where it began");
@@ -248,9 +258,9 @@ export class Past {
     let good = oldest;
     let bad: Input | undefined;
     for (;;) {
-      const { count, inputs: picked } = await this.between(good.place, bad?.place, beside);
+      const { count, slices } = await this.between(good.place, bad?.place, beside);
       if (count === 0) return { culprit: good, inputs: all, looks };
-      const seen = await Promise.all(picked.map(async (input) => ({ input, ...(await look({ at: input.place })) })));
+      const seen = await Promise.all(slices.map(async (slice) => ({ input: slice.next!, ...(await look(slice)) })));
       for (const { input, good: well, took } of seen) tell({ good: well, took, next: input, left: count + 1 });
       const broken = seen.findIndex((s) => !s.good);
       if (broken >= 0) bad = seen[broken]!.input;

@@ -25,12 +25,13 @@ try {
   const ask = async (...words: string[]) => (await cloud.sh(other, `redis-cli -h ${kept.address} ${words.join(" ")}`)).out.trim();
   const inside = async (machine: OciMachine, command: string) => (await cloud.sh(machine, command, 20)).out.trim();
 
-  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 45} --rate 150 --grace 60 --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 32} --rate 150 --grace 60 --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(5000);
 
   const found = [];
+  let past!: Past;
   for (let i = 1; i <= rounds; i++) {
     const key = `limit:${i}`;
     await ask("set", key, "100");
@@ -42,8 +43,8 @@ try {
     await ask("incr", "marks");
     console.log(`--- ${i} of ${rounds}`);
     const began = performance.now();
-    const past = await Past.of(cloud.client, "redis");
-    try {
+    past = await Past.of(cloud.client, "redis");
+    {
       const scene = await past.open({ before: `${key}\r\n$1\r\n0` });
       const get = async (k: string) => inside(scene.machine, `redis-cli get ${k}`);
       const reach = (to: string) => `wget -q -T 2 -O /dev/null http://${to}:8000/ && echo yes || echo no`;
@@ -70,9 +71,9 @@ try {
       console.log(`${it ? "found" : "NOT THE ONE"}: ${culprit.text}, one of ${inputs}, with ${looks} machines in ${took} ms`);
       found.push({ inputs, looks, took_ms: took, right: it, each_ms: looked.map((l) => l.took), scene: { ...seen.took, connections: seen.connections, fed_again: seen.fed_again, compared: seen.compared, replay_ms: seen.replay_ms }, place: culprit.place });
       if (!it) throw new Error("another request was blamed");
-    } finally {
-      await past.close();
     }
+    // The last one is needed for longer.
+    if (i < rounds) await past.close();
     console.log(`round ${i}: ${Math.round(performance.now() - began)} ms`);
   }
   const early = over;
@@ -86,6 +87,7 @@ try {
   const last = found.at(-1)!;
   await ask("set", "after", "1");
   const back = (await kept.rewind({ place: last.place })) && { [`limit:${rounds}`]: await ask("get", `limit:${rounds}`), after: await ask("exists", "after") };
+  await past.close();
   console.log("the machine itself went back:", back);
   const right = back && back[`limit:${rounds}`] === "100" && back.after === "0";
   save("past", { software: "redis 7.4, nothing on disk", beside, answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, rounds: found, left_behind: scenes.length + networks.length, went_back: back, lost: kept.events.filter((e) => e.what === "lost").length - 1, verdict });

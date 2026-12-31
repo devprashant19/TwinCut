@@ -44,8 +44,9 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       writes down what a copy needs to live up to right before a request, or up to the end, and from which point.
       `run --inside POINT --log FILE` in such a copy, with the other options as they are here, plays that to it. It is
       cut off from the network, and stands there in the end as the machine did
-  twincut-gate inputs --log FILE [--after PLACE] [--below PLACE] [--pick N]
-      how many things came in between two places in the log, and N of them that are spread evenly over all
+  twincut-gate inputs --log FILE [--after PLACE] [--below PLACE] [--pick N [--to FILE]]
+      how many things came in between two places in the log, and N of them that are spread evenly over all; with --to
+      also a slice for each, in FILE0, FILE1 and so on
 ";
 
 fn main() -> ExitCode {
@@ -184,20 +185,21 @@ fn slice(args: &[String]) -> Result<(), String> {
 }
 
 fn inputs(args: &[String]) -> Result<(), String> {
-    let (mut log, mut after, mut below, mut pick) = (None, 0, u64::MAX, 1);
+    let (mut log, mut to, mut after, mut below, mut pick) = (None, None, 0, u64::MAX, 1);
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
         let number = || value.parse::<u64>().map_err(|e| format!("{flag} {value}: {e}"));
         match flag.as_str() {
             "--log" => log = Some(PathBuf::from(value)),
+            "--to" => to = Some(PathBuf::from(value)),
             "--after" => after = number()?,
             "--below" => below = number()?,
             "--pick" => pick = number()? as usize,
             _ => return Err(USAGE.into()),
         }
     }
-    println!("{}", past::inputs(&log.ok_or(USAGE)?, after, below, pick).map_err(|e| e.to_string())?);
+    println!("{}", past::inputs(&log.ok_or(USAGE)?, after, below, pick, to.as_deref()).map_err(|e| e.to_string())?);
     Ok(())
 }
 

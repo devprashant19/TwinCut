@@ -101,7 +101,9 @@ class FakeGate {
       case "inputs": {
         const [after, below, pick] = [Number(value("--after")), Number(value("--below") ?? Infinity), Number(value("--pick"))];
         const there = this.inputs.map((_, i) => this.input(i)!).filter((t) => t.lsn > after && t.lsn < below);
-        return say({ count: there.length, first: there[0] ?? null, inputs: there.length <= pick ? there : Array.from({ length: pick }, (_, i) => there[Math.floor(((i + 1) * there.length) / (pick + 1))]) });
+        const picked = there.length <= pick ? there : Array.from({ length: pick }, (_, i) => there[Math.floor(((i + 1) * there.length) / (pick + 1))]!);
+        for (const [i, { lsn }] of picked.entries()) await this.files.write(machine, `${value("--to")!}${i}`, String(lsn - 1));
+        return say({ count: there.length, first: there[0] ?? null, inputs: picked, points: picked.map(() => this.points.at(-1)) });
       }
       case "run":
         this.runs.push(words.join(" "));
