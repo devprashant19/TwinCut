@@ -1,0 +1,14 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52900228304",
+  "commit": "3e697bc364e2a1fc58bf4e25a4f575da9eb2244c",
+  "software": "redis 7.4, nothing on disk",
+  "verdict": {
+    "keys_before": 2100,
+    "keys_after": 2000,
+    "last_key_in_the_point": "2000",
+    "writes": "OK",
+    "address_kept": true,
+    "unkeep_refused": true,
+    "took_ms": 4593
+  }
+}

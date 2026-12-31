@@ -2,7 +2,7 @@
  * Four short scenes on a live cluster, to watch or to record. Each line says when it happened and who
  * said it, and all of them are kept in evidence/live/tour.json.
  *
- *   tsx live/tour.ts
+ *   tsx live/tour.ts [counting | transaction | mistake]
  */
 import type { NetState, OciMachine } from "virtax";
 import type { KeeperEvent } from "@twincut/keeper";
@@ -171,7 +171,8 @@ async function mistake(cloud: Cloud): Promise<void> {
 }
 
 let code = 0;
-for (const play of [counting, transaction, mistake]) {
+const only = process.argv[2];
+for (const play of [counting, transaction, mistake].filter((play) => !only || play.name === only)) {
   const cloud = await Cloud.open("tour");
   try {
     await play(cloud);
@@ -182,5 +183,5 @@ for (const play of [counting, transaction, mistake]) {
     await cloud.close();
   }
 }
-save("tour", { scenes });
+if (!only) save("tour", { scenes });
 process.exit(code);

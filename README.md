@@ -6,6 +6,8 @@ You run Redis, Postgres or something of your own in one Virtax machine, and it i
 
 The software in the machine is not changed and knows nothing of it. Nothing is installed in the machine.
 
+Three limits to know first. All traffic goes through a gate that lets in one request at a time, which costs [half of the throughput or much more](#what-it-does-not-do). TLS has to end in front of the gate. And software that answers with the time or with fresh random numbers is brought back only if no client was told such an answer since the last point.
+
 ## What happened when we killed machines
 
 <!-- redis -->
@@ -22,6 +24,8 @@ Redis with nothing on disk, eight clients under load, killed 12 times in turn by
 | Longest wait for an answer | 2.8 s | 2.1 s |
 
 The machine was away for 0.6 to 2.3 s, and the points it came back from were 1.3 to 4.1 s old. The copies went through the log 4 times as fast as it was written, so the wait grows with the age of the point. More was written in the other column because no gate stood in the way ([what it costs](#what-it-does-not-do)).
+
+**300 times in a row.** In a run of its own, with fewer requests, eight clients kept their eight connections while the machine was lost 300 times in the same four ways: 583,987 writes told, 0 gone, 0 doubled, 0 connections broken. Half of the losses were over within 0.8 s, and the longest took 31.4 s, of which Virtax needed 31.0 s to let go of the machine that had crashed.
 <!-- /redis -->
 
 The same with other software:
@@ -50,6 +54,8 @@ And with the parts of TwinCut itself:
 | the gate's process dies | connect again | 29,513 | 0 | 0 | 0.9 s |
 | the gate's process and the machine die together | connect again | 28,860 | 0 | 0 | 1.9 s |
 | the gate's machine dies, with --sync | connect again | 12,283 | 0 | 0 | 7.5 s |
+
+When the gate's machine and yours are both gone for good, no log is left, and this is an ordinary restore: `twincut start-over` made both again at their old addresses in 4.6 s. Of 2,100 keys, the 100 that were written after the newest point were gone.
 <!-- /broken -->
 
 With the whole worker gone:
@@ -76,19 +82,44 @@ And back to a moment that no point holds:
 <!-- /rewind -->
 
 <!-- from -->
-Every figure on this page is from [run 52883692752](https://github.com/devprashant19/TwinCut/actions/runs/52883692752), [run 52869496202](https://github.com/devprashant19/TwinCut/actions/runs/52869496202), on servers that were installed for it. What the Redis clients wrote down was judged by [`proof/check.py`](proof/check.py), which shares no code with the rest. [`live/report.ts`](live/report.ts) writes the figures here from the files in [`evidence/live`](evidence/live).
+Every figure on this page is from [run 52883692752](https://github.com/devprashant19/TwinCut/actions/runs/52883692752), [run 52869496202](https://github.com/devprashant19/TwinCut/actions/runs/52869496202), [run 52889374544](https://github.com/devprashant19/TwinCut/actions/runs/52889374544), on servers that were installed for it. What the Redis clients wrote down was judged by [`proof/check.py`](proof/check.py), which shares no code with the rest. [`live/report.ts`](live/report.ts) writes the figures here from the files in [`evidence/live`](evidence/live).
 <!-- /from -->
 
 ## Try it
 
-On a machine of your cluster (`VIRTAX_API` and `VIRTAX_API_KEY` say which one):
+On a fresh Linux server with `/dev/kvm`, Node 22, pnpm and Rust. The first script installs Virtax, so do not use a server you care about. It ends with a line that says where the cluster is. Run that line too.
 
 ```sh
-pnpm install && pnpm --filter '@twincut/cli...' build && pnpm gate    # Node 22 and Rust
+./live/install.sh
+pnpm install && pnpm --filter '@twincut/cli...' build && pnpm gate
+pnpm tsx live/tour.ts counting
+```
+
+The last one starts Redis with nothing on disk and a client that asks for the next number again and again on one connection. Then it makes the machine's kernel panic. The client goes on counting:
+
+<!-- tried -->
+```
+client    112
+client    113
+operator  echo c > /proc/sysrq-trigger
+client    114
+keeper    LOST: the machine does not answer
+client    115
+keeper    BACK from redis-myaxhnoc-2, 4.2 s old: 910 bytes fed again, 360 compared, away for 1468 ms
+client    116
+client    117
+```
+<!-- /tried -->
+
+It goes on to kill the machine in two more ways, and then with a request that crashes Redis.
+
+On a cluster of your own, `VIRTAX_API` and `VIRTAX_API_KEY` say which one. For a machine called `redis`:
+
+```sh
 pnpm twincut keep redis --port 6379
 ```
 
-It prints an address. Clients connect there. Then kill the machine in any way you like. This is what `keep` said when a kernel was made to panic:
+It prints an address, and clients connect there. Then kill the machine in any way you like. This is what `keep` says of a loss:
 
 <!-- said -->
 ```
@@ -104,11 +135,10 @@ If somebody deletes everything, go back to right before that request. This one b
 pnpm twincut rewind redis --before FLUSHALL
 ```
 
-To repeat the runs above on a fresh server with `/dev/kvm` (the script installs Virtax, so do not use a server you care about):
+To repeat the runs above on the server from the beginning:
 
 ```sh
-./live/install.sh
-pnpm tsx live/rounds.ts 12      # also: plain.ts, orders.ts, postgres.ts, faults.ts, rewind.ts, speed.ts
+pnpm tsx live/rounds.ts 12      # also: plain.ts, orders.ts, postgres.ts, faults.ts, over.ts, rewind.ts, speed.ts
 ```
 
 The runs with three workers need only one server too. [`live/cluster.sh`](live/cluster.sh) makes each node a container with an address, a disk and a system of its own, and gives them a shared pool over NVMe/TCP:
@@ -163,33 +193,50 @@ Three problems took most of the work:
 | Events, streamed exec, files | How the keeper hears of a loss, reads the gate's state as it changes, and installs the gate |
 | Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on. A second keeper can stand by |
 
+## Why not a second machine that is always running?
+
+A standby that gets the same input takes over sooner, and needs a second machine at all times. It has also had every request that the first one had. A request that crashes the software crashes both, and a payment service that the machine calls is called by both, unless something in between sees to that. TwinCut keeps a log instead:
+
+- The copy is started when it is needed. Until then there are your machine and the gate's small one, and what the points take in the pool.
+- A request that killed the machine and then its copy is taken out, and the others go on.
+- The copy hears from the log what a service answered. The service is not asked again.
+- The log can be stopped before any request that is still in it, which is how `rewind` works.
+
+The price is a pause that grows with the age of the point, and the [throughput](#what-it-does-not-do).
+
 ## What it does not do
 
-- **One request at a time.** So that a copy does the same as the machine did, the gate lets one client's request in and waits until its answer begins, for up to a second (`--patience`). One that takes longer, or that gets no answer, like a blocking read, holds the others up for that second. After it they may race. That costs throughput:
+- **One request at a time.** So that a copy does the same as the machine did, the gate lets one client's request in and waits until its answer begins, for up to a second (`--patience`). One that takes longer, or that gets no answer, like a blocking read, holds the others up for that second. After it they may race. So may the requests behind an answer that has begun and is still being made, such as a long stream: the gate cannot see that, and does not count it. If a race then ends another way in the copy, the copy is refused. All this costs throughput:
 
 <!-- cost -->
 | Requests per second | straight to Redis | through the gate | `--turns free` | `--sync` |
 | --- | ---: | ---: | ---: | ---: |
-| 1 connection | 5,690 | 2,375 | 2,367 | 414 |
-| 8 connections | 13,541 | 2,775 | 5,822 | 1,283 |
-| 50 connections | 14,937 | 2,566 | 7,120 | 1,095 |
-| 8 connections, 16 requests at a time | 200,000 | 41,322 | 81,633 | 20,387 |
+| AMD EPYC 7763, 1 connection | 5,690 | 2,375 | 2,367 | 414 |
+| AMD EPYC 7763, 8 connections | 13,541 | 2,775 | 5,822 | 1,283 |
+| AMD EPYC 7763, 50 connections | 14,937 | 2,566 | 7,120 | 1,095 |
+| AMD EPYC 7763, 8 connections, 16 requests at a time | 200,000 | 41,322 | 81,633 | 20,387 |
+| Intel Xeon Platinum 8573C, 1 connection | 13,652 | 3,322 | 3,537 | 209 |
+| Intel Xeon Platinum 8573C, 8 connections | 29,499 | 738 | 4,387 | 518 |
+| Intel Xeon Platinum 8573C, 50 connections | 37,879 | 571 | 10,554 | 385 |
+| Intel Xeon Platinum 8573C, 8 connections, 16 requests at a time | 384,615 | 9,975 | 48,426 | 6,447 |
 
-Each figure is the middle one of 3 rounds, on a virtual server with two cores of an AMD EPYC 7763 for everything. The processor matters much: on an Intel Xeon Platinum 8573C ([run 52883692752](https://github.com/devprashant19/TwinCut/actions/runs/52883692752)), eight connections had 738 through the gate and 4,387 with free turns, of 29,499. One connection waits 0.38 ms for an answer instead of 0.16 ms.
+Each figure is the middle one of 3 rounds, on virtual servers with two cores for everything. One connection waits 0.38 ms for an answer on the first instead of 0.16 ms. On the second, eight connections together get less than one alone. We have not found out why, so measure on your own hardware before you rely on it.
 <!-- /cost -->
 
-- `--turns free` lets requests race. The gate then refuses a recovery when the race ends another way. In the simulated world of our tests, where everything races all the time, that is nearly always. On Virtax it was not: <!-- refusals -->
-it came back 8 times out of 8: 105,221 writes told, 0 lost, 0 doubled.
+- `--turns free` lets requests race. The gate then refuses a recovery when the race ends another way. In the simulated world of our tests, where everything races all the time, that is nearly always. On Virtax it is a matter of luck, so use it only where a refusal does no harm:
+
+<!-- refusals -->
+In a run of 8 losses it came back from all. In a run planned for 100 losses it came back from 5. At the next one the race went another way (`the machine said "65\r\n:833\r\n:6674\r\n:834\r\n:" before and now says "72\r\n"`). Every point was refused, and the clients got no more answers. Of the 120,159 writes that clients were told of in both runs, 0 were lost and 0 doubled.
 <!-- /refusals -->
 - **Output made of fresh randomness is refused**: TLS in the machine, session keys, random identifiers, if they are newer than the point. End TLS in front of the gate. `--excuse` names output that may differ, such as the `Date` of HTTP.
 - **So are answers that come from a clock**, if a client was told one since the point: `TIME`, `now()`, what is left of a time to live. When only the moment matters, as with a key that had expired, the copy is tried once more at the original pace. The machine is then away for as long as the point is old.
-- **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either. `twincut start-over` then goes back to the newest point the ordinary way, and what came after it is gone.
+- **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either. `twincut start-over` then goes back to the newest point the ordinary way, and what came after it is gone. Clients also wait while no worker has room for a copy, or while the cluster does not answer. The keeper tries again until it can.
 - **Only a machine that is lost, or in which nothing listens any more, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
 - **Clients connect to the gate**, so an ingress or a name that pointed at the machine has to point there. New connections are let in one after the other at each port.
 - **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP is not covered.
 - **One machine with one network, made from a container image.**
 - **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
-- If the gate itself is lost, connections break, and the answers that were given are still true. With `--sync` this holds even when its whole machine dies, as long as its disk is there. When the gate's worker is gone for good, its log is gone too. The machine runs on, and `unkeep` and `keep` put a new gate in front of it.
+- If the gate itself is lost, connections break, and the answers that were given are still true. With `--sync` this holds even when its whole machine dies, as long as its disk is there. When the gate's worker is gone for good, its log is gone too. The machine runs on, and `unkeep` and `keep` put a new gate in front of it (`--address` gives it the old address). When both are gone for good, `start-over` goes back to the newest point.
 - **When a worker is lost, clients wait until Virtax calls it dead**, 30 seconds unless `dead_after` in the cluster's configuration says otherwise.
 
 ## What is in here
@@ -201,7 +248,7 @@ it came back 8 times out of 8: 105,221 writes told, 0 lost, 0 doubled.
 | [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `rewind`, `start-over`, `unkeep` |
 | [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main`. |
 | [`proof/`](proof) | The clients that write down what they are told, and the checker |
-| [`docs/experiment.md`](docs/experiment.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments, with its runner, API and console |
+| [`docs/experiment/`](docs/experiment/README.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments. The rest of `apps/` and `packages/`, `guests/` and `infra/` belong to it. |
 
 The gate's decisions are in [`core.rs`](gate/src/core.rs), which does no input or output. [`model.rs`](gate/tests/model.rs) runs it in some hundreds of random worlds with thousands of deaths, and checks that every client was told the truth. [`run.py`](gate/tests/net/run.py) then does it with real sockets.
 

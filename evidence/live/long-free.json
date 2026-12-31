@@ -1,0 +1,127 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52889374544",
+  "commit": "dc0cc7fa36203e4853b0cafc9ca792b25d037088",
+  "turns": "free",
+  "software": "redis 7.4, nothing on disk",
+  "asked_for": 100,
+  "recovered": 5,
+  "refused": "connection 7, output byte 72824: the machine said \"65\\r\\n:833\\r\\n:6674\\r\\n:834\\r\\n:\" before and now says \"72\\r\\n\"",
+  "rounds": [
+    {
+      "how": "kernel panic",
+      "noticed_ms": 560,
+      "back_ms": 2135,
+      "point_age_ms": 1789,
+      "refused_first": 0,
+      "fed_again": 25088,
+      "compared": 5496,
+      "excused": 0,
+      "probe_ms": 9,
+      "replay_ms": 79,
+      "down_ms": 1556,
+      "took": {
+        "told": 8,
+        "cleared": 1205,
+        "copied": 1205,
+        "started": 1467,
+        "caught_up": 1575
+      }
+    },
+    {
+      "how": "hypervisor killed",
+      "noticed_ms": 604,
+      "back_ms": 1186,
+      "point_age_ms": 4715,
+      "refused_first": 0,
+      "fed_again": 83912,
+      "compared": 63520,
+      "excused": 0,
+      "probe_ms": 7,
+      "replay_ms": 268,
+      "down_ms": 570,
+      "took": {
+        "told": 5,
+        "cleared": 34,
+        "copied": 34,
+        "started": 290,
+        "caught_up": 582
+      }
+    },
+    {
+      "how": "removed",
+      "noticed_ms": 147,
+      "back_ms": 468,
+      "point_age_ms": 556,
+      "refused_first": 0,
+      "fed_again": 7032,
+      "compared": 1504,
+      "excused": 0,
+      "probe_ms": 6,
+      "replay_ms": 28,
+      "down_ms": 305,
+      "took": {
+        "told": 6,
+        "cleared": 26,
+        "copied": 26,
+        "started": 267,
+        "caught_up": 321
+      }
+    },
+    {
+      "how": "reset",
+      "noticed_ms": 548,
+      "back_ms": 2166,
+      "point_age_ms": 2443,
+      "refused_first": 0,
+      "fed_again": 37613,
+      "compared": 89275,
+      "excused": 0,
+      "probe_ms": 5,
+      "replay_ms": 116,
+      "down_ms": 1601,
+      "took": {
+        "told": 9,
+        "cleared": 1242,
+        "copied": 1242,
+        "started": 1478,
+        "caught_up": 1618
+      }
+    },
+    {
+      "how": "kernel panic",
+      "noticed_ms": 596,
+      "back_ms": 2275,
+      "point_age_ms": 2996,
+      "refused_first": 0,
+      "fed_again": 48533,
+      "compared": 56588,
+      "excused": 0,
+      "probe_ms": 4,
+      "replay_ms": 137,
+      "down_ms": 1648,
+      "took": {
+        "told": 16,
+        "cleared": 1255,
+        "copied": 1255,
+        "started": 1514,
+        "caught_up": 1678
+      }
+    }
+  ],
+  "verdict": {
+    "ok": false,
+    "answers": 16422,
+    "acknowledged_writes": 14938,
+    "counted": 6792,
+    "lost": 0,
+    "forgotten": null,
+    "unanswered": 8,
+    "doubled": 0,
+    "connections": 8,
+    "broken": 8,
+    "breaks": 0,
+    "wrong": {},
+    "longest_wait_s": 2.177,
+    "answers_per_second": 15
+  }
+}
