@@ -172,16 +172,20 @@
 .s-btn {
   display: inline-flex;
   align-items: center;
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
   gap: 8px;
   height: 42px;
   padding: 0 20px;
   border-radius: 999px;
-  border: 1px solid rgba(28, 232, 255, 0.34);
-  background: rgba(10, 32, 36, 0.75);
+  border: 1px solid rgba(28, 232, 255, 0.44);
+  background: rgba(8, 32, 38, 0.86);
   color: var(--s-ink);
   font-family: var(--s-ui);
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   transition: transform 0.16s var(--ease-out-expo), border-color 0.16s, box-shadow 0.2s;

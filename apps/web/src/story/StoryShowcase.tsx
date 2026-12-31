@@ -820,7 +820,7 @@ Rule 3 stopped divergence`}</pre>
                   Inject a fault right inside the console. Notice how the Cyan Client TCP channel never drops while
                   Gate buffers requests, catches up at 2.4x, and hands the live sockets to the restored sibling.
                 </p>
-                <Link href="/demo" className="s-btn" style={{ justifySelf: "start" }}>
+                <Link href="/demo" className="s-btn s-btn-primary">
                   Open Fullscreen Simulator <ArrowRight size={14} />
                 </Link>
               </div>
