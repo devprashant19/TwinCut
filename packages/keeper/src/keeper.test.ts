@@ -241,8 +241,11 @@ describe("keeper", () => {
   };
   const during = async (keeper: Keeper, what: () => Promise<void>) => {
     const running = keeper.run();
-    await what();
-    keeper.stop();
+    try {
+      await what();
+    } finally {
+      keeper.stop();
+    }
     return running;
   };
 
@@ -311,6 +314,61 @@ describe("keeper", () => {
       await until(() => named("recovered").length === 2);
     });
     expect((await kept())?.on).toBe("worker-1");
+  });
+
+  describe("when a worker says nothing any more, and the cluster still calls it alive", () => {
+    const third = () => {
+      const { members } = cloud.state;
+      members.push({ ...members[1], node: { worker: { name: "worker-3", at: "10.0.0.13" } } });
+    };
+    /** Nothing on it can be stopped or removed before the cluster gives it up. */
+    const silence = async () => {
+      const machine = cloud.state["machines"].get((await kept())!.id);
+      const [worker] = cloud.state["members"];
+      Object.defineProperty(machine, "phase", { get: () => (worker.health === "HEALTH_DEAD" ? "PHASE_STOPPED" : "PHASE_RUNNING"), set: () => undefined });
+      gate.state = "suspect";
+      return worker;
+    };
+
+    it.each([
+      ["a third one", 3, "worker-3"],
+      ["the one with the gate, if there is no other", 2, "worker-2"],
+    ])("goes on with %s at a new address, and speaks to others only once nothing is left of the first machine", async (_, workers, to) => {
+      if (workers === 3) third();
+      const keeper = await protect();
+      expect([(await kept())?.on, (await theGate())?.on]).toEqual(["worker-1", "worker-2"]);
+      const first = (await kept())!;
+      await during(keeper, async () => {
+        const worker = await silence();
+        await until(() => named("recovered").length === 1);
+        expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to, point: gate.points[0] } }]);
+        const copy = (await client.machine.list({ labels: { [FACE]: ipOf(first)! } }))[0]!;
+        expect([copy.name, copy.on, gate.machine === ipOf(copy), ipOf(copy) === ipOf(first)]).toEqual(["redis", to, true, false]);
+        expect(gate.masks).toEqual([`${ipOf(first)} as ${ipOf(copy)}`]);
+        // It is kept like any other, and the next point knows its address.
+        await until(() => named("point").length === 2);
+        expect(gate.masks).toHaveLength(1);
+        worker.health = "HEALTH_DEAD";
+        await until(() => gate.masks.includes(`${ipOf(first)} as ${ipOf(copy)} open`));
+        expect((await client.machine.list({ labels: { [FOR]: "redis" } })).map((m) => m.id)).toEqual([copy.id]);
+      });
+      expect(named("lost")).toHaveLength(1);
+    });
+
+    it("comes back once more while the first machine is still there", async () => {
+      third();
+      await during(await protect(), async () => {
+        const first = await silence();
+        await until(() => named("recovered").length === 1 && named("point").length === 2);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 2);
+        // Its own address was free at once, and nobody needs the first one's.
+        expect(gate.masks.filter((m) => !m.endsWith("open")).length).toBeLessThanOrEqual(2);
+        first.health = "HEALTH_DEAD";
+        await until(async () => (await client.machine.list({ labels: { [FOR]: "redis" } })).length === 1);
+      });
+      expect([...named("refused"), ...named("given-up")]).toEqual([]);
+    });
   });
 
   it("says which request was taken out, before it brings the machine back", async () => {
@@ -837,10 +895,14 @@ describe("keeper", () => {
       const [oldest] = gate.points;
       gate.inputs = Array.from({ length: 100 }, (_, i) => (i === 61 ? "spoil" : `set key ${i}`));
       const looks: Looked[] = [];
+      let newer: Promise<void> | undefined;
       const found = await looking(async (past) => {
         const found = await past.bisect(
           async ({ machine }) => {
-            if (gate.told.size === 3) for (let i = 0; i < 3; i++) await keeper.takePoint();
+            newer ??= (async () => {
+              for (let i = 0; i < 3; i++) await keeper.takePoint();
+            })();
+            await newer;
             return gate.told.get(machine.id)! <= 61;
           },
           { tell: (look) => looks.push(look) },

@@ -10,7 +10,7 @@ export interface Copies {
 const WAIT = { wait: true } as const;
 
 /** Names a worker, but none of those that are full. */
-type Choose = (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>;
+export type Choose = (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>;
 
 interface Described {
   readonly name: string;
@@ -19,6 +19,9 @@ interface Described {
 
 /** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
 const WORKER_GONE_MS = 180_000;
+
+/** How soon a machine is told again to stop that has not done so. */
+const ASK_AGAIN_MS = 150;
 
 /** The place of the machine that is kept: its name, its address and its labels, whichever machine is there now. */
 export class Seat {
@@ -50,6 +53,24 @@ export class Seat {
     }
     await this.clearSecond();
     return was;
+  }
+
+  /**
+   * Begins to remove whatever is there now, and says on which worker the machine was. `free` is over once nothing has
+   * this address any more. That may take long: a worker that is gone lets go of nothing before the cluster calls it dead.
+   */
+  async vacate(address: string, leaving: Map<string, Promise<void>>): Promise<{ was: NodeName | undefined; free: Promise<void> }> {
+    const [ours, seconds] = await Promise.all([this.labels, this.secondLabels].map((labels) => this.client.machine.list({ labels })));
+    const there = [...ours!, ...seconds!].filter((m): m is OciMachine => m.kind === "oci");
+    for (const { id } of there) {
+      if (leaving.has(id)) continue;
+      const gone = removeMachine(this.client, id).finally(() => leaving.delete(id));
+      gone.catch(() => undefined);
+      leaving.set(id, gone);
+    }
+    const free = Promise.all(there.filter((m) => netOf(m).ip === address).map((m) => leaving.get(m.id))).then(() => undefined);
+    free.catch(() => undefined);
+    return { was: ours!.at(-1)?.on, free };
   }
 
   async clearSecond(): Promise<void> {
@@ -172,8 +193,8 @@ export async function removeMachine(client: Client, machine: OciMachine["id"], d
   for (let tries = 0; ; ) {
     try {
       const { phase, wanted } = await client.machine.get(machine);
-      // Asked again every second, in case a machine that was just crashing did not take notice.
-      if (phase !== "stopped" && (wanted !== "stopped" || Date.now() - asked > 1000)) {
+      // Asked again and again, in case a machine that was just crashing did not take notice.
+      if (phase !== "stopped" && (wanted !== "stopped" || Date.now() - asked > ASK_AGAIN_MS)) {
         asked = Date.now();
         await client.machine.stop(machine, { force: true });
       }

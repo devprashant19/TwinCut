@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import { AT, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, isMasked, netOf, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
-import { passes, removeMachine, Seat, sweepDisks } from "./seat.js";
+import { passes, removeMachine, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
 import { Second, type SecondEvent } from "./second.js";
 
@@ -72,6 +72,12 @@ const PROVEN_MS = 30_000;
 /** Old points are looked for no more often than this. While clients wait for points, there are several each second. */
 const PRUNE_MS = 1_000;
 
+/** An address that is free this soon is worth the wait: the machine keeps it then. */
+const FREE_SOON_MS = 250;
+
+/** After that much more a machine is where nobody can stop it, on a worker that is gone. */
+const FREE_LATER_MS = 1_500;
+
 /** The longest pause before something is tried again that the cluster could not do. */
 const PASSES_MS = 5_000;
 
@@ -107,6 +113,9 @@ export class Keeper {
   private recovering: Promise<boolean> | undefined;
   private seat: Seat;
   private readonly second: Second | undefined;
+  private readonly wearer: Second;
+  /** Machines that are on their way out, also those of a worker that nobody hears of. */
+  private readonly leaving = new Map<string, Promise<void>>();
   /** The machine that was let reach others than the gate, or is about to be. */
   private opened: string | undefined;
   /** How long to wait before the next try, while the cluster cannot do what is asked. */
@@ -122,7 +131,8 @@ export class Keeper {
     this.pauses = options.pause ?? 3_000;
     this.keep = Math.max(1, options.keep ?? 3);
     this.seat = new Seat(client, kept);
-    this.second = options.standby ? new Second(client, gate, this.id, (event) => this.tell(event)) : undefined;
+    this.wearer = new Second(client, gate, this.id, (event) => this.tell(event));
+    this.second = options.standby ? this.wearer : undefined;
   }
 
   /** Puts a gate in front of a running machine, or finds the one that is there, and takes a first point. */
@@ -559,7 +569,7 @@ export class Keeper {
     this.opened = machine.id;
     try {
       await this.seat.clearOthers();
-      await new Second(this.client, this.gate, this.id, () => undefined).wear(machine, this.kept, true);
+      await this.wearer.wear(machine, this.kept, true);
     } catch {
       // The next look tries again.
       if (this.opened === machine.id) this.opened = undefined;
@@ -584,19 +594,24 @@ export class Keeper {
         const disks = this.seat.copies(point);
         disks.catch(() => undefined);
         await this.stillAtWork();
-        const was = await this.seat.clear();
+        // One that was a second machine once has its own address, and each of its points as well.
+        const home = point.labels?.[AT] ?? this.kept.ip;
+        const { was, free } = await this.seat.vacate(home, this.leaving);
         from ??= was;
+        const away = await this.elsewhere(point, was ?? from, free);
         clock.lap("cleared");
         const image = await disks;
         clock.lap("copied");
         await this.stillAtWork();
-        // One that was a second machine once has its own address, and each of its points as well.
-        const at = point.labels?.[AT] ?? this.kept.ip;
-        await this.gate.command("expect", at, "by", this.id);
-        await this.moveTo(at);
-        const to = await this.seat.start(image, this.placeFor(point, was ?? from));
+        let to: NodeName | undefined;
+        if (away) to = await this.startAway(image, away);
+        else {
+          await this.gate.command("expect", home, "by", this.id);
+          await this.moveTo(home);
+          to = await this.seat.start(image, this.placeFor(point, was ?? from));
+        }
         clock.lap("started");
-        await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "at", at, "by", this.id);
+        await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "at", this.kept.ip, "by", this.id);
         // The gate may wait long for a copy to answer, since it cannot know that there is none.
         const status = await this.gate.settled(async () => {
           const phase = (await this.seat.taken())?.phase;
@@ -635,6 +650,37 @@ export class Keeper {
     await this.seat.clear().then(() => this.sweep()).catch(() => undefined);
     this.tell({ what: "given-up", why: last });
     return false;
+  }
+
+  /**
+   * Where a copy can go that does not wait for the address of the lost machine. Nowhere if that is free in a moment, or
+   * if there is no room, and then this waits until it is free.
+   */
+  private async elsewhere(point: OciPoint, was: NodeName | undefined, free: Promise<void>): Promise<Choose | undefined> {
+    const within = (ms: number) => Promise.race([free.then(() => true), this.pause(ms).then(() => false)]);
+    if (await within(FREE_SOON_MS)) return undefined;
+    const gate = await this.client.machine.get(this.gate.machine);
+    const wish = { needs: point.needs, memory: point.shape.memory, apart: [gate.on] };
+    // The gate is there as well, so that worker is alive. Of any other one nobody can say so before the cluster does.
+    if (was === gate.on) return this.placeFor(point, was);
+    const others: Choose = (full) => place(this.client, { ...wish, full: new Set(was ? [...full, was] : full) });
+    const next = await others(new Set());
+    if (next && next !== gate.on) return others;
+    if (await within(FREE_LATER_MS)) return undefined;
+    if (next) return others;
+    await free;
+    return undefined;
+  }
+
+  /** Starts the copy at an address that nobody had. Its kernel lets it go on as the machine that it was. */
+  private async startAway(copies: Copies, choose: Choose): Promise<NodeName | undefined> {
+    const made = await this.seat.startSecond(copies, choose);
+    const at = netOf(made).ip;
+    await this.gate.command("expect", at, "by", this.id);
+    await this.wearer.wear(made, this.at(at));
+    await this.stillAtWork();
+    await this.settle(at);
+    return made.on;
   }
 
   /** From the newest point to the oldest, and then the newest again at the pace of the original. */
