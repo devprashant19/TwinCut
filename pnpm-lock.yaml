@@ -51,68 +51,14 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)
 
-  apps/api:
-    dependencies:
-      '@fastify/cors':
-        specifier: ^10.0.1
-        version: 10.1.0
-      '@fastify/rate-limit':
-        specifier: ^10.2.0
-        version: 10.3.0
-      '@twincut/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@twincut/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@twincut/telemetry':
-        specifier: workspace:*
-        version: link:../../packages/telemetry
-      fastify:
-        specifier: ^5.2.0
-        version: 5.12.10
-
   apps/cli:
     dependencies:
-      '@twincut/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@twincut/domain':
-        specifier: workspace:*
-        version: link:../../packages/domain
       '@twincut/keeper':
         specifier: workspace:*
         version: link:../../packages/keeper
-      '@twincut/runner':
-        specifier: workspace:*
-        version: link:../runner
-      '@twincut/telemetry':
-        specifier: workspace:*
-        version: link:../../packages/telemetry
-      '@twincut/virtax':
-        specifier: workspace:*
-        version: link:../../packages/virtax
       virtax:
         specifier: 0.1.29
         version: 0.1.29
-
-  apps/runner:
-    dependencies:
-      '@twincut/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@twincut/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@twincut/domain':
-        specifier: workspace:*
-        version: link:../../packages/domain
-      '@twincut/telemetry':
-        specifier: workspace:*
-        version: link:../../packages/telemetry
-      '@twincut/virtax':
-        specifier: workspace:*
-        version: link:../../packages/virtax
 
   apps/web:
     dependencies:
@@ -127,7 +73,7 @@ importers:
         version: 6.0.1
       '@twincut/contracts':
         specifier: workspace:*
-        version: link:../../packages/contracts
+        version: link:../../experiment/packages/contracts
       gsap:
         specifier: ^3.15.1
         version: 3.15.1
@@ -163,13 +109,70 @@ importers:
         specifier: ^0.188.0
         version: 0.188.0
 
-  packages/contracts:
+  experiment/apps/api:
+    dependencies:
+      '@fastify/cors':
+        specifier: ^10.0.1
+        version: 10.1.0
+      '@fastify/rate-limit':
+        specifier: ^10.2.0
+        version: 10.3.0
+      '@twincut/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@twincut/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@twincut/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
+      fastify:
+        specifier: ^5.2.0
+        version: 5.12.10
+
+  experiment/apps/cli:
+    dependencies:
+      '@twincut/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@twincut/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@twincut/runner':
+        specifier: workspace:*
+        version: link:../runner
+      '@twincut/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
+      '@twincut/virtax':
+        specifier: workspace:*
+        version: link:../../packages/virtax
+
+  experiment/apps/runner:
+    dependencies:
+      '@twincut/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@twincut/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@twincut/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@twincut/telemetry':
+        specifier: workspace:*
+        version: link:../../packages/telemetry
+      '@twincut/virtax':
+        specifier: workspace:*
+        version: link:../../packages/virtax
+
+  experiment/packages/contracts:
     dependencies:
       zod:
         specifier: ^3.24.1
         version: 3.25.76
 
-  packages/db:
+  experiment/packages/db:
     dependencies:
       '@twincut/contracts':
         specifier: workspace:*
@@ -188,21 +191,15 @@ importers:
         specifier: ^3.0.1
         version: 3.0.14
 
-  packages/domain:
+  experiment/packages/domain:
     dependencies:
       '@twincut/contracts':
         specifier: workspace:*
         version: link:../contracts
 
-  packages/keeper:
-    dependencies:
-      virtax:
-        specifier: 0.1.29
-        version: 0.1.29
+  experiment/packages/telemetry: {}
 
-  packages/telemetry: {}
-
-  packages/virtax:
+  experiment/packages/virtax:
     dependencies:
       '@twincut/contracts':
         specifier: workspace:*
@@ -210,6 +207,12 @@ importers:
       '@twincut/telemetry':
         specifier: workspace:*
         version: link:../telemetry
+      virtax:
+        specifier: 0.1.29
+        version: 0.1.29
+
+  packages/keeper:
+    dependencies:
       virtax:
         specifier: 0.1.29
         version: 0.1.29

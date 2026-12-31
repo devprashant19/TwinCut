@@ -9,12 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@twincut/contracts": "workspace:*",
-    "@twincut/domain": "workspace:*",
     "@twincut/keeper": "workspace:*",
-    "@twincut/runner": "workspace:*",
-    "@twincut/telemetry": "workspace:*",
-    "@twincut/virtax": "workspace:*",
     "virtax": "0.1.29"
   }
 }
