@@ -1,0 +1,66 @@
+# What we saw of Virtax
+
+TwinCut loses Virtax machines hundreds of times per run and looks closely at what happens then. These are the things that shaped it. Each says where it was seen, what TwinCut does about it, and what would make that easier. All of it was seen from outside, through the SDK, `vx` and the network, on 0.1.27 and 0.1.29. None of it is a complaint: most of these are the right thing to do for a cluster that does not know about a gate.
+
+## 1. After a kernel panic a machine is running again, and nothing says so
+
+We wrote `c` to `/proc/sysrq-trigger` and read `vx machine get` every 50 ms for 15 seconds. The phase was `running` each time, `ended` was empty, and nothing else changed either. At the end the uptime in the machine was 14.5 seconds. So a new kernel was up well within a second, at the same address and with an empty memory ([the run](https://github.com/devprashant19/TwinCut/actions/runs/52810573211), [the script](https://github.com/devprashant19/TwinCut/blob/c1f86b3/live/deaths/run.sh)). It answers old connections with resets and new ones as if nothing had happened.
+
+For most software that is what one wants. For a gate it is the most dangerous moment there is: a machine that has forgotten everything and looks well.
+
+*What TwinCut does:* it asks the kernel itself, ten times a second, by the first sequence numbers of three connections ([Is it still the same machine?](how-it-works.md#is-it-still-the-same-machine)).
+
+*What would help:* a count of starts, or the time of the last one, beside `phase`.
+
+## 2. A point does not say which moment it shows
+
+`capture` is answered after 6 ms and the point is ready after 139 ms (the middle of 187 points of a Redis under load, on 0.1.29; the slowest took 211 ms and 1.2 s). The machine goes on all the while. The moment that the point shows is somewhere in that time, and a busy server answers dozens of requests meanwhile. `made` is a time of day, which cannot be compared with anything that went over the network.
+
+*What TwinCut does:* it notes its place in the log before the call and after the point is ready. When a copy starts, it asks the copy's own kernel over TCP how much of each connection it has. That is exact to the byte, and it is why no agent is needed in the machine.
+
+*What would help:* how many packets or bytes the machine's network device had passed on in each direction at the moment of the capture. A program in front of a machine could then tell what a point holds before anything is made from it.
+
+## 3. A machine whose worker is gone keeps its address until the worker is called dead
+
+A machine can be removed once its worker says that it has stopped. When the worker is gone, nobody says so until the cluster calls the worker dead: after `dead_after`, which is 30 seconds by default. Until then the machine cannot be removed, and its address is taken. That is right, because the worker may be cut off and well. When we waited for it, a recovery took 8.6 to 14.7 seconds with `dead_after` at 15, and all but one or two seconds of it was this ([`workers.ts`](../live/workers.ts)).
+
+*What TwinCut does:* it does not wait. The copy starts at a free address and wears the old one inside ([When a worker is gone](how-it-works.md#when-a-worker-is-gone)).
+
+*What would help:* a way to take an address from a machine that may still be running, for those who have made sure that nobody listens to it any more.
+
+## 4. A worker that was cut off goes on running its machines
+
+We cut a worker off with a firewall rule and let it back in later. It ran the old machine all along, learned that this machine was gone when it was reached again, and stopped it a few seconds after that. If a copy had been given the same address by then, two machines said that they had it. What was sent to the address reached the new one.
+
+*What TwinCut does:* clients never speak to a machine, only to the gate, and the gate drops the old machine before a copy is made. The test waits until the worker has let go before it takes the next one.
+
+## 5. A copy at another address keeps its old connections, but not its old address
+
+A machine made from a point gets a new address when the network gives it one. The system inside puts it in place of the old one a moment after the machine goes on. The sockets keep the old address, so the connections are all there and none of them can say anything.
+
+*What TwinCut does:* a small eBPF program behind the network card of the copy puts one address in the place of the other in every packet, and the old address goes on the loopback. Since the change comes a moment after the start, the keeper tries again until it has happened.
+
+## 6. A machine that has just come back may not take a command yet
+
+`machine.exec` right after a machine started from a point sometimes fails, while the network answers already.
+
+*What TwinCut does:* nothing on the way to the clients goes through `exec`. Where the tests use it, they ask with `true` first.
+
+## 7. A forced stop can meet a machine that is just starting over
+
+In [a run on 0.1.27](https://github.com/devprashant19/TwinCut/actions/runs/52889374544) we lost a machine 300 times in a row, 75 times each by a kernel panic, a reset, a killed hypervisor and a removal, and asked for a forced stop as soon as the loss was noticed. What was left was gone within 1.6 seconds 299 times, and once, after a kernel panic, only after 31. We think that this one stop met the machine while it was starting over and was not taken notice of, but we have not seen it from inside.
+
+*What TwinCut does:* it asks again every 150 ms until the machine says that it has stopped. It has not happened since.
+
+## 8. Two machines that wake each other are slow on some servers
+
+A gate and its machine wake each other for every packet. On a runner with two Intel Xeon 8573C processors, itself virtual, eight connections made 950 requests a second when the host put the two where it liked and 5,367 when they shared a processor. On an AMD EPYC 7763 it made no difference. We measured it with [`cores.ts`](../live/cores.ts); the figures are in [`cores.json`](../evidence/live/cores.json) and [`cores-elsewhere.json`](../evidence/live/cores-elsewhere.json).
+
+*What would help:* a word at `create` for "near that machine", down to the processor.
+
+## What we did not have to work around
+
+- **Points of a running machine are cheap.** Most of our tests take one every four seconds, under load.
+- **A copy is the same machine.** In all the bytes that were compared, no copy of software that behaves the same way each time ever said something else.
+- **A point can be read on every worker** as soon as it is ready. Losing a worker needs nothing special but the address.
+- **Labels are enough to keep state in.** A keeper that starts anew finds its machines, points and settings by them, and needs no database.
