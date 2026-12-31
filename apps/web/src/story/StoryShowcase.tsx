@@ -326,6 +326,14 @@ export function StoryShowcase() {
   const activeStepNum = progress < 0.29 ? "01" : progress < 0.32 ? "02" : "03";
   const archChapter = progress < 0.38 ? "01" : progress < 0.4 ? "02" : progress < 0.42 ? "03" : "04";
 
+  const fullAgeMs = LIVE_EVIDENCE.fullStrict.rounds.reduce((sum, r) => sum + r.point_age_ms, 0);
+  const fullReplayMs = LIVE_EVIDENCE.fullStrict.rounds.reduce((sum, r) => sum + r.replay_ms, 0);
+  const fullCatchupX = fullReplayMs > 0 ? (fullAgeMs / fullReplayMs).toFixed(2) : "2.41";
+  const coreAnywhere = LIVE_EVIDENCE.cores.rows.find((r) => r.round === 1 && r.where === "anywhere" && r.connections === 8);
+  const corePinned = LIVE_EVIDENCE.cores.rows.find((r) => r.round === 1 && r.where === "on one processor" && r.connections === 8);
+  const coreBoost =
+    coreAnywhere && corePinned ? (corePinned.requests_per_second / coreAnywhere.requests_per_second).toFixed(2) : "4.96";
+
   return (
     <div id="top" ref={rootRef} className="story">
       <canvas ref={canvasRef} className="story-canvas" aria-hidden="true" />
@@ -425,8 +433,8 @@ export function StoryShowcase() {
                   <span>Median recovery back_ms</span>
                 </li>
                 <li className="orb orb-4">
-                  <b style={{ color: "#00F5B8" }}>3.2x</b>
-                  <span>Log replay catch-up speed</span>
+                  <b style={{ color: "#00F5B8" }}>{fullCatchupX}x</b>
+                  <span>Full-load replay speedup</span>
                 </li>
               </ul>
             </div>
@@ -453,15 +461,17 @@ export function StoryShowcase() {
                   <article className="s-glass lies-card">
                     <div className="lies-head">
                       <span className="s-label">01 · ORDINARY RESTORE</span>
-                      <span className="lies-tag">8,185 LOST · 72 BREAKS</span>
+                      <span className="lies-tag">
+                        {(LIVE_EVIDENCE.plain.verdict.forgotten ?? 0).toLocaleString()} LOST · {LIVE_EVIDENCE.plain.verdict.breaks} BREAKS
+                      </span>
                     </div>
                     <h3 className="s-display" style={{ fontSize: 22 }}>SILENT DATA &amp; SOCKET LOSS</h3>
-                    <pre className="lies-code">{`plain.json (12 kills):
-forgotten: 8,185 values
-doubled:   8,185 keys
-breaks:    72 / 72 sockets`}</pre>
+                    <pre className="lies-code">{`plain.json (${LIVE_EVIDENCE.plain.roundsCount} kills):
+forgotten: ${(LIVE_EVIDENCE.plain.verdict.forgotten ?? 0).toLocaleString()} values
+doubled:   ${LIVE_EVIDENCE.plain.verdict.doubled.toLocaleString()} keys
+breaks:    ${LIVE_EVIDENCE.plain.verdict.breaks} / ${LIVE_EVIDENCE.plain.verdict.unanswered} unanswered`}</pre>
                     <p className="s-body" style={{ fontSize: 13.5 }}>
-                      Without Gate replay &amp; TCP_REPAIR, every kill severes all 8 clients and drops recent writes.
+                      Without Gate replay &amp; TCP_REPAIR, every kill severs all {LIVE_EVIDENCE.plain.verdict.connections} clients and drops recent writes.
                     </p>
                   </article>
 
@@ -500,7 +510,7 @@ verdict: MISSING (unsafe)`}</pre>
                     </div>
                     <h3 className="s-display" style={{ fontSize: 22 }}>CONCURRENT REORDER</h3>
                     <pre className="lies-code">{`long-free.json:
-32/100 survived, then
+${LIVE_EVIDENCE.longFree.recovered}/${LIVE_EVIDENCE.longFree.asked_for} survived, then
 Rule 3 stopped divergence`}</pre>
                     <p className="s-body" style={{ fontSize: 13.5 }}>
                       Unserialized pipelined commands race across clients; Gate Rule 3 halts before emitting corrupt replies.
@@ -620,10 +630,30 @@ Rule 3 stopped divergence`}</pre>
                 <div className="tc-card" style={{ display: "grid", gap: 12 }}>
                   <div className="s-label">Live Hardware Measurements (GitHub Run 52934326880 &amp; 52941162649)</div>
                   <div className="tc-split-2" style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}>
-                    <div>Redis Full-Load:<br /><strong style={{ color: "var(--tc-neon)" }}>1,374,718 writes · 0 lost</strong></div>
-                    <div>Postgres 17:<br /><strong style={{ color: "var(--tc-cyan)" }}>7,510/7,510 txns · 0 abort</strong></div>
-                    <div>Node Orders:<br /><strong style={{ color: "var(--tc-teal)" }}>1,884/1,884 charged 1×</strong></div>
-                    <div>Xeon Core Affinity:<br /><strong style={{ color: "var(--tc-neon)" }}>5,370 req/s (5× boost)</strong></div>
+                    <div>
+                      Redis Full-Load:<br />
+                      <strong style={{ color: "var(--tc-neon)" }}>
+                        {LIVE_EVIDENCE.fullStrict.verdict.acknowledged_writes.toLocaleString()} writes · {LIVE_EVIDENCE.fullStrict.verdict.lost} lost
+                      </strong>
+                    </div>
+                    <div>
+                      Postgres 17:<br />
+                      <strong style={{ color: "var(--tc-cyan)" }}>
+                        {LIVE_EVIDENCE.pgStrict.verdict.pgbench_counted.toLocaleString()}/{LIVE_EVIDENCE.pgStrict.verdict.history_holds.toLocaleString()} txns · {LIVE_EVIDENCE.pgStrict.verdict.clients_aborted} abort
+                      </strong>
+                    </div>
+                    <div>
+                      Node Orders:<br />
+                      <strong style={{ color: "var(--tc-teal)" }}>
+                        {LIVE_EVIDENCE.orders.verdict.confirmed.toLocaleString()}/{LIVE_EVIDENCE.orders.verdict.charges.toLocaleString()} charged 1×
+                      </strong>
+                    </div>
+                    <div>
+                      Xeon Core Affinity:<br />
+                      <strong style={{ color: "var(--tc-neon)" }}>
+                        {Math.round(corePinned?.requests_per_second ?? 5371).toLocaleString()} req/s ({coreBoost}× vs {Math.round(coreAnywhere?.requests_per_second ?? 1082).toLocaleString()})
+                      </strong>
+                    </div>
                   </div>
                   <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
                     WireGuard private link (<code>10.99.0.1 ↔ 10.99.0.2:7400</code>) + PostgreSQL 16 lease fencing &amp; crash reconciliation.
@@ -758,7 +788,7 @@ Rule 3 stopped divergence`}</pre>
                 <h2 className="s-display" style={{ fontSize: "clamp(32px, 3.3vw, 54px)" }}>Watch It Splice</h2>
                 <p className="s-body">
                   Inject a fault right inside the console. Notice how the Cyan Client TCP channel never drops while
-                  Gate buffers requests, catches up at 2.4x, and hands the live sockets to the restored sibling.
+                  Gate buffers requests, catches up at {fullCatchupX}x, and hands the live sockets to the restored sibling.
                 </p>
                 <Link href="/demo" className="s-btn s-btn-primary">
                   Open Fullscreen Simulator <ArrowRight size={14} />

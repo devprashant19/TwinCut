@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, ShieldAlert, Skull, WifiOff, Rewind } from "lucide-react";
+import { LIVE_EVIDENCE } from "../../data/live-evidence";
 
 type FaultPreset = "panic" | "kill9" | "worker" | "rewind";
 
@@ -11,67 +12,87 @@ interface DemoTick {
   phase: string;
 }
 
+const fullCatchupRatio = (() => {
+  const age = LIVE_EVIDENCE.fullStrict.rounds.reduce((s, r) => s + r.point_age_ms, 0);
+  const rep = LIVE_EVIDENCE.fullStrict.rounds.reduce((s, r) => s + r.replay_ms, 0);
+  return rep > 0 ? (age / rep).toFixed(2) : "2.41";
+})();
+
 const SCRUB_TICKS: DemoTick[] = [
   { pct: 0.04, label: "01 Healthy Stream", phase: "STEADY" },
   { pct: 0.22, label: "02 Virtax Point Ready", phase: "POINT" },
   { pct: 0.36, label: "03 Inject Loss", phase: "FAULT" },
   { pct: 0.48, label: "04 ISN Pulse & ACK Probe", phase: "PROBE" },
-  { pct: 0.68, label: "05 Log Replay (2.4x)", phase: "REPLAY" },
+  { pct: 0.68, label: `05 Log Replay (${fullCatchupRatio}x)`, phase: "REPLAY" },
   { pct: 0.86, label: "06 TCP_REPAIR Splice", phase: "SPLICE" },
 ];
 
-const FAULT_META: Record<
-  FaultPreset,
-  {
-    title: string;
-    cmd: string;
-    noticedMs: number;
-    backMs: number;
-    pointAgeMs: number;
-    fedAgain: number;
-    compared: number;
-    modeNote: string;
-  }
-> = {
+interface FaultSpec {
+  title: string;
+  cmd: string;
+  noticedMs: number | null;
+  backMs: number;
+  pointAgeMs: number | null;
+  fedAgain: number;
+  compared: number;
+  runWritesTotal: number;
+  metricUnit: string;
+  modeNote: string;
+}
+
+const roundPanic = LIVE_EVIDENCE.fullStrict.rounds[0]!;
+const roundKill9 = LIVE_EVIDENCE.fullStrict.rounds[5] ?? LIVE_EVIDENCE.fullStrict.rounds[1]!;
+const roundWorker = LIVE_EVIDENCE.workers.rounds[2] ?? LIVE_EVIDENCE.workers.rounds[0]!;
+const rewindVerdict = LIVE_EVIDENCE.rewind.verdict;
+
+const FAULT_META: Record<FaultPreset, FaultSpec> = {
   panic: {
-    title: "Kernel Panic (echo c > /proc/sysrq-trigger)",
+    title: `Kernel Panic (${roundPanic.how} · full-strict.json #1)`,
     cmd: "echo c > /proc/sysrq-trigger  # silent guest freeze",
-    noticedMs: 561,
-    backMs: 2626,
-    pointAgeMs: 974,
-    fedAgain: 50006,
-    compared: 172304,
-    modeNote: "pulse.rs detects new ISN hash delta within 561ms",
+    noticedMs: roundPanic.noticed_ms ?? 561,
+    backMs: roundPanic.back_ms,
+    pointAgeMs: roundPanic.point_age_ms,
+    fedAgain: roundPanic.fed_again,
+    compared: roundPanic.compared,
+    runWritesTotal: LIVE_EVIDENCE.fullStrict.verdict.acknowledged_writes,
+    metricUnit: "writes acked",
+    modeNote: `pulse.rs detects new ISN hash delta in ${roundPanic.noticed_ms ?? 561}ms`,
   },
   kill9: {
-    title: "Hypervisor Kill (kill -9)",
+    title: `Hypervisor Kill (${roundKill9.how} · full-strict.json #6)`,
     cmd: "kill -9 $(pidof virtax-vmm)  # immediate VM memory loss",
-    noticedMs: 526,
-    backMs: 1979,
-    pointAgeMs: 4460,
-    fedAgain: 598472,
-    compared: 1922142,
+    noticedMs: roundKill9.noticed_ms ?? 499,
+    backMs: roundKill9.back_ms,
+    pointAgeMs: roundKill9.point_age_ms,
+    fedAgain: roundKill9.fed_again,
+    compared: roundKill9.compared,
+    runWritesTotal: LIVE_EVIDENCE.fullStrict.verdict.acknowledged_writes,
+    metricUnit: "writes acked",
     modeNote: "Keeper spawns replacement sibling from Virtax point",
   },
   worker: {
-    title: "Worker Lost (Network Severed)",
+    title: `Worker Lost (${roundWorker.how} · ${roundWorker.from} -> ${roundWorker.to} · workers.json #3)`,
     cmd: "ip link set dev worker1 down  # cluster quorum eviction",
-    noticedMs: 550,
-    backMs: 8600,
-    pointAgeMs: 3990,
-    fedAgain: 205707,
-    compared: 588263,
-    modeNote: "Migrates VM from worker one -> three; old VM output blocked",
+    noticedMs: roundWorker.noticed_ms ?? 570,
+    backMs: roundWorker.back_ms,
+    pointAgeMs: roundWorker.point_age_ms,
+    fedAgain: roundWorker.fed_again,
+    compared: roundWorker.compared,
+    runWritesTotal: LIVE_EVIDENCE.workers.verdict.acknowledged_writes,
+    metricUnit: "writes acked",
+    modeNote: `Migrates VM (${roundWorker.from} -> ${roundWorker.to}); old VM output blocked`,
   },
   rewind: {
-    title: "Accidental FLUSHALL + Time-Travel Rewind",
-    cmd: "twincut rewind --before 5s  # restores pre-flush keyspace",
-    noticedMs: 84,
-    backMs: 583,
-    pointAgeMs: 1240,
+    title: "Accidental FLUSHALL + Time-Travel Rewind (rewind.json)",
+    cmd: `twincut rewind --before -> ${rewindVerdict.came_back_from}`,
+    noticedMs: null,
+    backMs: rewindVerdict.took_ms,
+    pointAgeMs: null,
     fedAgain: 0,
-    compared: 3000,
-    modeNote: "Restored 3,000 keys (1 post-FLUSHALL key gone) in 583 ms",
+    compared: rewindVerdict.keys_after_rewind,
+    runWritesTotal: rewindVerdict.keys_after_rewind,
+    metricUnit: "keys restored",
+    modeNote: `Restored ${rewindVerdict.keys_after_rewind.toLocaleString()} of ${rewindVerdict.keys_before.toLocaleString()} keys (${rewindVerdict.keys_after_flushall} post-FLUSHALL) in ${rewindVerdict.took_ms} ms`,
   },
 };
 
@@ -234,18 +255,24 @@ export function TwinCutOscilloscope({ compact = false }: { compact?: boolean }) 
     if (progress < 0.5) return { code: "ISN PROBE", msg: meta.modeNote, color: "#FF4D6D" };
     if (progress < 0.84)
       return {
-        code: "REPLAY 2.4x",
-        msg: `Holding client sockets open · Replaying ${meta.fedAgain.toLocaleString()} bytes + comparing ${meta.compared.toLocaleString()} out`,
+        code: `REPLAY ${fullCatchupRatio}x`,
+        msg:
+          preset === "rewind"
+            ? meta.modeNote
+            : `Holding client sockets open · Replaying ${meta.fedAgain.toLocaleString()} bytes + comparing ${meta.compared.toLocaleString()} out`,
         color: "#FFB020",
       };
     return {
       code: "SPLICED",
-      msg: `TCP_REPAIR complete (${meta.backMs} ms) · 0 lost · 0 doubled · 0 broken sockets`,
+      msg:
+        preset === "rewind"
+          ? meta.modeNote
+          : `TCP_REPAIR complete (${meta.backMs} ms) · 0 lost · 0 doubled · 0 broken sockets`,
       color: "#39FF88",
     };
-  }, [progress, meta]);
+  }, [progress, meta, preset]);
 
-  const writesAcked = Math.round(1380 + progress * 4620);
+  const writesAcked = Math.round(progress * meta.runWritesTotal);
 
   return (
     <div className="demo-rack">
@@ -343,16 +370,24 @@ export function TwinCutOscilloscope({ compact = false }: { compact?: boolean }) 
           </code>
           <div style={{ display: "grid", gap: 4, color: "var(--text-2)" }}>
             <div>
-              writes acked: <strong style={{ color: "#ecfff9" }}>{writesAcked.toLocaleString()}</strong>{" "}
-              <span style={{ color: "#39FF88" }}>(lost: 0 · doubled: 0)</span>
+              {meta.metricUnit}: <strong style={{ color: "#ecfff9" }}>{writesAcked.toLocaleString()}</strong>{" "}
+              <span style={{ color: "#39FF88" }}>of {meta.runWritesTotal.toLocaleString()} (0 lost · 0 doubled)</span>
             </div>
             <div>
-              point age: <strong style={{ color: "#1CE8FF" }}>{meta.pointAgeMs} ms</strong> · back in:{" "}
-              <strong style={{ color: "#39FF88" }}>{meta.backMs} ms</strong>
+              {meta.pointAgeMs !== null ? (
+                <>point age: <strong style={{ color: "#1CE8FF" }}>{meta.pointAgeMs} ms</strong> · </>
+              ) : (
+                <>FLUSHALL post-key: <strong style={{ color: "#1CE8FF" }}>{rewindVerdict.keys_after_flushall}</strong> · </>
+              )}
+              back in: <strong style={{ color: "#39FF88" }}>{meta.backMs} ms</strong>
             </div>
             <div>
-              ISN pulse detect: <strong style={{ color: "#FFB020" }}>{meta.noticedMs} ms</strong> · broken sockets:{" "}
-              <strong style={{ color: "#39FF88" }}>0 / 8</strong>
+              {meta.noticedMs !== null ? (
+                <>ISN pulse detect: <strong style={{ color: "#FFB020" }}>{meta.noticedMs} ms</strong> · </>
+              ) : (
+                <>restored point: <strong style={{ color: "#FFB020" }}>{rewindVerdict.came_back_from}</strong> · </>
+              )}
+              broken sockets: <strong style={{ color: "#39FF88" }}>0 / 8</strong>
             </div>
           </div>
           <div
