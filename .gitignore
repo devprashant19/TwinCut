@@ -3,6 +3,7 @@ node_modules/
 .pnpm-store/
 dist/
 .next/
+apps/web/public/film.mp4
 out/
 coverage/
 *.tsbuildinfo
