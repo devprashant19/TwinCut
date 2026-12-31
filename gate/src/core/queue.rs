@@ -233,6 +233,28 @@ impl Queue {
         self.given.values().filter(|g| !g.late).map(|g| g.until).min()
     }
 
+    /// Those that asked for something and have no answer, whether or not anybody still waits for that.
+    pub fn unanswered(&self) -> impl Iterator<Item = Id> {
+        self.given.iter().filter(|(_, g)| g.asked && !g.heard).map(|(id, _)| *id)
+    }
+
+    /// Takes a request back from the log on disk.
+    pub fn recall(&mut self, id: Id, c: &mut Conn, lsn: Lsn) {
+        if let Some(g) = self.given.get_mut(&id) {
+            (g.last, c.in_parts) = (lsn, true);
+            return;
+        }
+        let (asked, more, proves) = (true, true, false);
+        let (since, until, heard, alone, late, passed) = (0, 0, false, false, false, false);
+        self.given.insert(id, Given { first: lsn, last: lsn, since, until, asked, more, heard, alone, proves, late, passed });
+    }
+
+    /// That was all of the log, up to `end`. What was read by then is not known. So nobody speaks beside others before
+    /// that is shown by requests that come from now on.
+    pub fn recalled(&mut self, clients: impl Iterator<Item = Id>, end: Lsn) {
+        (self.loose, self.answered) = (clients.map(|id| (id, (end, false))).collect(), 0);
+    }
+
     /// While there was no machine, no time went by for them.
     pub fn restart(&mut self, now: u64, until: u64) {
         for g in self.given.values_mut() {

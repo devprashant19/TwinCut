@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use twincut_gate::core::{Cover, Turns};
+use twincut_gate::hold::{self, Given};
 use twincut_gate::io::{Config, Gate};
 use twincut_gate::mask::{Mask, Seal};
 use twincut_gate::past::{self, Moment, Past};
@@ -19,7 +20,7 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --cover PORT            hold all that the machine says at this port, or to the service behind it, until
                               it is in a point: for answers that no copy could say again
       --cover-opening PORT[=N]  only the first N answers of each connection (4), as for TLS and passwords
-      --log FILE              keep the log on disk as well
+      --log FILE              keep the log on disk as well, and the connections when the gate's process dies
       --sync                  and wait for the disk before passing anything on
       --resume                go on from the log after the gate was lost
       --hold MIB              how much of the log to keep for the points (128); beyond that the oldest go
@@ -154,7 +155,7 @@ fn run(args: &[String]) -> Result<(), String> {
     if let Some(point) = inside {
         return play(config, &point, paced);
     }
-    Gate::new(config).and_then(|mut gate| gate.run()).map_err(|e| format!("twincut-gate: {e}"))
+    hold::run(config)
 }
 
 /// Plays the log to the copy that this runs in. The connections stay open, so something of this stays there.
@@ -164,7 +165,8 @@ fn play(mut config: Config, point: &str, paced: bool) -> Result<(), String> {
         let gate = past.ends.values().next().map_or(config.listen[0].0.ip, |e| e.us.ip);
         config.inside = Some(gate);
         Seal { face: config.machine, gate }.put_on().map_err(|e| e.to_string())?;
-        let mut gate = Gate::after(past, config).map_err(|e| e.to_string())?;
+        let given = Given::new(&config).map_err(|e| e.to_string())?;
+        let mut gate = Gate::after(past, config, given).map_err(|e| e.to_string())?;
         gate.play(point, paced).map(|said| (gate, said))
     })?;
     println!("{said}");

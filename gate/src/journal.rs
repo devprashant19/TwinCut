@@ -8,7 +8,7 @@
 use crate::core::{Id, Lsn, Point, Side};
 use crate::sys::{Addr, Ends, Fork};
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, BufWriter, Error, Read, Result, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -104,6 +104,42 @@ pub enum Entry {
     Covered {
         lsn: Lsn,
     },
+    /// What it takes to build the connection of a client or a service again. The kernel knows its socket by `cookie`.
+    Far {
+        id: Id,
+        cookie: u64,
+        ends: Ends,
+    },
+    /// The far side has the output before `to` for certain.
+    Got {
+        id: Id,
+        to: u64,
+    },
+    /// Output that no record holds any more, and that the far side may not have.
+    Rest {
+        id: Id,
+        bytes: Vec<u8>,
+    },
+    /// The far side has all that it will get.
+    FarOver {
+        id: Id,
+    },
+    /// How many answers there were on this connection before the log begins, and whether it heard something since.
+    Count {
+        id: Id,
+        answers: u32,
+        heard: bool,
+    },
+    /// This client asked last, and has no answer yet.
+    Turn {
+        id: Id,
+    },
+    /// Output from `at` on that the gate had not read when a point was taken. The machine takes it for delivered.
+    Unread {
+        id: Id,
+        at: u64,
+        bytes: Vec<u8>,
+    },
 }
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -143,6 +179,13 @@ impl Out {
     fn side(&mut self, s: Side) -> &mut Self {
         self.n(u64::from(s == Side::Service))
     }
+    fn ends(&mut self, e: &Ends) -> &mut Self {
+        for a in [e.us, e.them] {
+            self.n(u64::from(u32::from(a.ip))).n(u64::from(a.port));
+        }
+        self.n(u64::from(e.first_out)).n(u64::from(e.first_in)).n(u64::from(e.mss));
+        self.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
+    }
 }
 
 struct In<'a>(&'a [u8]);
@@ -170,6 +213,18 @@ impl In<'_> {
     fn addr(&mut self) -> Option<Addr> {
         Some(Addr { ip: (self.n()? as u32).into(), port: self.n()? as u16 })
     }
+    fn ends(&mut self) -> Option<Ends> {
+        Some(Ends {
+            us: self.addr()?,
+            them: self.addr()?,
+            first_out: self.n()? as u32,
+            first_in: self.n()? as u32,
+            mss: self.n()? as u32,
+            scale_out: self.n()? as u8,
+            scale_in: self.n()? as u8,
+            options: self.n()? as u8,
+        })
+    }
 }
 
 impl Entry {
@@ -195,20 +250,20 @@ impl Entry {
                 p.outside.iter().fold(&mut o, |o, id| o.n(*id))
             }
             Entry::Forget { name, first } => o.n(12).bytes(name.as_bytes()).n(*first),
-            Entry::Ends { id, ends: e } => {
-                o.n(13).n(*id);
-                for a in [e.us, e.them] {
-                    o.n(u64::from(u32::from(a.ip))).n(u64::from(a.port));
-                }
-                o.n(u64::from(e.first_out)).n(u64::from(e.first_in)).n(u64::from(e.mss));
-                o.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
-            }
+            Entry::Ends { id, ends } => o.n(13).n(*id).ends(ends),
             Entry::Cut { id, lsn } => o.n(14).n(*id).n(*lsn),
             Entry::Break { id, at } => o.n(16).n(*id).n(*at),
             Entry::Kernel(by) => o.n(15).n(u64::from(by[0])).n(u64::from(by[1])),
             Entry::Unsaid { id, at, from } => o.n(17).n(*id).n(*at).n(*from),
             Entry::Unsay { id, lsn, to } => o.n(18).n(*id).n(*lsn).maybe(*to),
             Entry::Covered { lsn } => o.n(19).n(*lsn),
+            Entry::Far { id, cookie, ends } => o.n(30).n(*id).n(*cookie).ends(ends),
+            Entry::Got { id, to } => o.n(31).n(*id).n(*to),
+            Entry::Rest { id, bytes } => o.n(32).n(*id).bytes(bytes),
+            Entry::FarOver { id } => o.n(33).n(*id),
+            Entry::Turn { id } => o.n(34).n(*id),
+            Entry::Count { id, answers, heard } => o.n(35).n(*id).n(u64::from(*answers)).n(u64::from(*heard)),
+            Entry::Unread { id, at, bytes } => o.n(39).n(*id).n(*at).bytes(bytes),
         };
         o.0
     }
@@ -244,25 +299,20 @@ impl Entry {
                 outside: (0..i.n()?).map(|_| i.n()).collect::<Option<_>>()?,
             }),
             12 => Entry::Forget { name: i.name()?, first: i.n()? },
-            13 => Entry::Ends {
-                id: i.n()?,
-                ends: Ends {
-                    us: i.addr()?,
-                    them: i.addr()?,
-                    first_out: i.n()? as u32,
-                    first_in: i.n()? as u32,
-                    mss: i.n()? as u32,
-                    scale_out: i.n()? as u8,
-                    scale_in: i.n()? as u8,
-                    options: i.n()? as u8,
-                },
-            },
+            13 => Entry::Ends { id: i.n()?, ends: i.ends()? },
             14 => Entry::Cut { id: i.n()?, lsn: i.n()? },
             15 => Entry::Kernel([i.n()? as u32, i.n()? as u32]),
             16 => Entry::Break { id: i.n()?, at: i.n()? },
             17 => Entry::Unsaid { id: i.n()?, at: i.n()?, from: i.n()? },
             18 => Entry::Unsay { id: i.n()?, lsn: i.n()?, to: i.maybe()? },
             19 => Entry::Covered { lsn: i.n()? },
+            30 => Entry::Far { id: i.n()?, cookie: i.n()?, ends: i.ends()? },
+            31 => Entry::Got { id: i.n()?, to: i.n()? },
+            32 => Entry::Rest { id: i.n()?, bytes: i.bytes()? },
+            33 => Entry::FarOver { id: i.n()? },
+            34 => Entry::Turn { id: i.n()? },
+            35 => Entry::Count { id: i.n()?, answers: i.n()? as u32, heard: i.n()? == 1 },
+            39 => Entry::Unread { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
             _ => return None,
         };
         i.0.is_empty().then_some(e)
@@ -369,8 +419,7 @@ impl Journal {
 
     /// A complete file under the log's name, or the one from before.
     fn fresh(path: &Path, entries: impl FnOnce(Sink) -> Result<()>) -> Result<(Arc<File>, u64)> {
-        let new = path.with_extension("new");
-        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&new)?;
+        let file = another(path)?;
         let size = write_all(&file, entries)?;
         file.sync_data()?;
         take_place(path)?;
@@ -437,7 +486,7 @@ impl Journal {
         if self.rewrite.is_some() || self.also.is_some() {
             return Ok(None);
         }
-        let new = OpenOptions::new().create(true).write(true).truncate(true).open(self.path.with_extension("new"))?;
+        let new = another(&self.path)?;
         let mut old = File::open(&self.path)?;
         old.seek(SeekFrom::Start(self.size))?;
         let child = Fork::start(&[new.as_raw_fd(), old.as_raw_fd()], || {
@@ -498,6 +547,16 @@ pub fn write_all(file: &File, entries: impl FnOnce(Sink) -> Result<()>) -> Resul
     })?;
     out.flush()?;
     Ok(size)
+}
+
+/// The file that will take the log's name. One that a gate before this left half done may still be written to, by
+/// the copy of that gate that began it.
+fn another(path: &Path) -> Result<File> {
+    let new = path.with_extension("new");
+    match std::fs::remove_file(&new) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => OpenOptions::new().create_new(true).write(true).open(&new),
+    }
 }
 
 /// Gives the new file the log's name. One of the two always has it.
@@ -608,6 +667,12 @@ mod tests {
             Entry::Gap { at: 14 },
             Entry::Cut { id: 2, lsn: 13 },
             Entry::Kernel([7, u32::MAX]),
+            Entry::Far { id: 2, cookie: 77, ends },
+            Entry::Got { id: 2, to: 3 },
+            Entry::Rest { id: 2, bytes: b"+PO".to_vec() },
+            Entry::FarOver { id: 2 },
+            Entry::Turn { id: 2 },
+            Entry::Count { id: 2, answers: 3, heard: true },
         ]
     }
 

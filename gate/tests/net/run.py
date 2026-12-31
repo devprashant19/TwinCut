@@ -121,6 +121,9 @@ def mask(box, card, own):
         sh(f"set -e; ip netns exec {box} sh -c 'echo 1 >/proc/sys/net/ipv4/conf/{card}/arp_ignore; echo 2 >/proc/sys/net/ipv4/conf/{card}/arp_announce'; tc -n {box} qdisc add dev {card} clsact; "
            + change("ingress", "dst", own, "10.77.1.2") + change("egress", "src", "10.77.1.2", own) + f"ip -n {box} addr add 10.77.1.2/32 dev lo; ip -n {box} route add 10.77.1.1/32 dev {card} src 10.77.1.2")
 by_hand = False
+def worker(l):
+    # With a log, one process holds the connections and its child is the gate. That one's own children have a lower priority.
+    pid = l.gate.pid; its = [int(p) for p in open(f"/proc/{pid}/task/{pid}/children").read().split()]; return its[0] if its else pid
 
 def talk_bytes(*q): return b"*%d\r\n" % len(q) + b"".join(b"$%d\r\n%s\r\n" % (len(str(x)), str(x).encode()) for x in q)
 def talk(*q, s=None, at=("10.77.0.2", 6379)): s = s or socket.create_connection(at, timeout=15); s.sendall(talk_bytes(*q)); return s
@@ -310,9 +313,9 @@ def empty_copy(l):
     late = talk("INCR", "a"); s = l.settle(); assert s["state"] == "refused", s; l.die(); r = l.recover(p); assert r["state"] == "live", r; assert hear(late) == b":6\r\n"; return s["why"]
 def no_room(l):
     "more clients than the gate has descriptors for: some wait, and nothing ends"
-    sh(f"prlimit --pid {l.gate.pid} --nofile=100:100"); first = talk("INCR", "a"); hear(first)
+    sh(f"prlimit --pid {worker(l)} --nofile=100:100"); first = talk("INCR", "a"); hear(first)
     # They are all at its door when it looks.
-    l.gate.send_signal(signal.SIGSTOP); cs = [talk("INCR", "a") for _ in range(150)]; l.gate.send_signal(signal.SIGCONT); time.sleep(.5); assert l.gate.poll() is None
+    os.kill(worker(l), signal.SIGSTOP); cs = [talk("INCR", "a") for _ in range(150)]; os.kill(worker(l), signal.SIGCONT); time.sleep(.5); assert l.gate.poll() is None
     talk("INCR", "b", s=first); assert hear(first) == b":1\r\n"; got = []
     for c in cs: c.settimeout(10); got.append(int(hear(c)[1:])); c.close()
     assert sorted(got) == list(range(2, 152)), got; return "150 waited their turn"
@@ -384,9 +387,9 @@ def long_log(l):
     def much():
         talk("BIG", 10_000_000, s=s); g = 0
         while g < 10_000_013: g += len(s.recv(1 << 20))
-    peak = lambda: int(next(x for x in open(f"/proc/{l.gate.pid}/status") if x.startswith("VmHWM")).split()[1]) >> 10
+    peak = lambda: int(next(x for x in open(f"/proc/{worker(l)}/status") if x.startswith("VmHWM")).split()[1]) >> 10
     for _ in range(30): much()
-    r = l.ctl("status"); assert r["log"]["bytes"] < 33 << 20 and r["points"] == [], r; size = os.path.getsize(l.dir + "/log") >> 20; assert size < 160, size; p = l.point(); much(); live = peak()
+    r = l.ctl("status"); assert r["log"]["bytes"] < 40 << 20 and r["points"] == [], r; size = os.path.getsize(l.dir + "/log") >> 20; assert size < 160, size; p = l.point(); much(); live = peak()
     l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); again = peak(); l.back(p); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r; assert live < 150 and again < 100, (live, again)
     assert ask("INCR", "a") == b":2\r\n"; return f"300 MB went by, {size} MB on disk, {live} MB in memory, {again} MB when it started again"
 def shorter_log(l):
@@ -407,8 +410,8 @@ def keepers(l):
     l.ctl("release", "b"); assert l.ctl("status")["keeper"] == "a"; time.sleep(3.1); assert l.ctl("status")["keeper"] is None and l.ctl("hold", "b")["keeper"] == "b"
     assert "keeper b is at work" in l.ctl("restored", "p", "by", "a")["error"]; l.ctl("release", "b"); assert l.ctl("lost", "a")["state"] == "lost"; return "a, then b"
 
-def rss(l): return int(next(x for x in open(f"/proc/{l.gate.pid}/status") if x.startswith("VmRSS")).split()[1]) >> 10
-def cpu(l): f = open(f"/proc/{l.gate.pid}/stat").read().split(); return (int(f[13]) + int(f[14])) / 100
+def rss(l): return int(next(x for x in open(f"/proc/{worker(l)}/status") if x.startswith("VmRSS")).split()[1]) >> 10
+def cpu(l): f = open(f"/proc/{worker(l)}/stat").read().split(); return (int(f[13]) + int(f[14])) / 100
 def one_by_one(l):
     "a server that takes one connection at a time, with more clients than it lets wait at its door, twice"
     l.machine.kill(); l.machine.wait(); l.machine = l.start("--one-by-one"); l.new_gate(); seen = []
@@ -527,7 +530,7 @@ def silent(s, seconds=.4):
 def disk_held(l):
     # The gate waits for the disk in a thread of its own. That one is held like in a debugger, and the gate goes on.
     trace = ctypes.CDLL(None, use_errno=True).ptrace; trace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; SEIZE, INTERRUPT, DETACH, ANY_THREAD = 0x4206, 0x4207, 17, 0x40000000
-    [disk] = [int(t) for t in os.listdir(f"/proc/{l.gate.pid}/task") if int(t) != l.gate.pid]
+    its = worker(l); [disk] = [int(t) for t in os.listdir(f"/proc/{its}/task") if int(t) != its]
     assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
     try: yield
     finally: trace(DETACH, disk, None, None)
@@ -704,12 +707,13 @@ def masked(l):
     try: time.sleep(.3); closed = far(); assert not closed, closed; assert not put_on("box3", "10.77.1.3", "--open"); opened = far(); assert opened and opened[1] == "10.77.1.3", opened; return "closed, then open"
     finally: other.kill(); other.wait()
 
+from gate_lost import *
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
-             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
+             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST)
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

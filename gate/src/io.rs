@@ -1,7 +1,9 @@
 //! The gate's sockets. It carries out what [`Core`] decides and tells it what happened.
 
+use self::unread::Mark;
 use crate::control::{self, Command};
 use crate::core::{Action, Answer, Core, Cover, Excuse, Id, Near, Side, State, To, Turns};
+use crate::hold::{Given, Hands};
 use crate::journal::{Entry, Journal, Sink};
 use crate::past::{self, EndsAt, Past};
 use crate::pulse::{Pulse, Verdict};
@@ -9,13 +11,16 @@ use crate::sys::{self, Addr, Ends, Poll, Prober};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::Ipv4Addr;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod far;
 mod scene;
 mod second;
+mod unread;
+pub use far::Known;
 use second::{Beside, moved};
 
 pub struct Config {
@@ -45,6 +50,8 @@ pub struct Config {
 
 struct Sock {
     fd: OwnedFd,
+    /// By what the process that holds the sockets knows this one, if it does.
+    cookie: u64,
     out: VecDeque<u8>,
     connecting: bool,
     end_after: bool,
@@ -68,8 +75,13 @@ fn said(action: &Action) -> usize {
 
 impl Sock {
     fn new(fd: OwnedFd, connecting: bool) -> Self {
+        Self::named(fd, connecting, 0)
+    }
+
+    fn named(fd: OwnedFd, connecting: bool, cookie: u64) -> Self {
         Self {
             fd,
+            cookie,
             out: VecDeque::new(),
             connecting,
             end_after: false,
@@ -272,6 +284,13 @@ pub struct Gate {
     far: HashMap<Id, Sock>,
     ends: HashMap<Id, Ends>,
     ends_at: EndsAt,
+    /// What was read from the far sides and is still in their sockets.
+    heard: Vec<(Id, usize)>,
+    /// Those that were sent something they may not have yet, and when that was looked at.
+    sent: HashSet<Id>,
+    looked: Instant,
+    known: Known,
+    hands: Hands,
     listeners: Vec<OwnedFd>,
     service_listeners: Vec<OwnedFd>,
     /// A copy that is not to hear from them before the gate has asked it.
@@ -300,7 +319,9 @@ pub struct Gate {
     /// The machine was seen to listen.
     up: bool,
     /// Points that are ready. They count once the machine was seen to be the same one after that.
-    marks: Vec<(u64, UnixStream, String)>,
+    marks: Vec<Mark>,
+    /// Up to where the log has what the machine said and nobody has read yet.
+    noted: HashMap<Id, u64>,
     keeper: Option<(String, Instant)>,
     /// Points that somebody needs, and until when.
     pins: HashMap<String, Instant>,
@@ -318,34 +339,29 @@ pub struct Gate {
 }
 
 impl Gate {
-    pub fn new(config: Config) -> std::io::Result<Self> {
+    pub fn new(config: Config, given: Given) -> std::io::Result<Self> {
         let from = config.log.as_ref().filter(|_| config.resume);
-        let past = from.map_or(Ok(Past::new(config.turns)), |path| Past::read(path, config.turns))?;
-        Self::after(past, config)
+        let mut past = from.map_or(Ok(Past::new(config.turns)), |path| Past::read(path, config.turns))?;
+        past.known.call(&mut past.core);
+        Self::after(past, config, given)
     }
 
     /// Goes on from what an earlier one wrote down.
-    pub fn after(past: Past, config: Config) -> std::io::Result<Self> {
-        sys::settings()?;
+    pub fn after(past: Past, config: Config, given: Given) -> std::io::Result<Self> {
+        let Given { control, listeners, held, hands } = given;
         // Inside the copy nothing takes the way that this is about.
         if config.inside.is_none() {
             sys::guard(config.machine)?;
         }
-        let Past { mut core, ends, ends_at, kernel } = past;
+        let Past { mut core, ends, ends_at, kernel, known } = past;
         core.stall = config.stall;
         core.limit = config.limit;
         core.excuses.clone_from(&config.excuses);
         core.covers.clone_from(&config.covers);
-        let _ = std::fs::remove_file(&config.control);
-        let control = UnixListener::bind(&config.control)?;
-        control.set_nonblocking(true)?;
         let poll = Poll::new()?;
         poll.watch(control.as_raw_fd(), CONTROL, libc::EPOLLIN)?;
-        let mut listeners = Vec::new();
-        for (i, (at, _)) in config.listen.iter().enumerate().filter(|_| config.inside.is_none()) {
-            let fd = sys::listen(*at, false)?;
-            poll.watch(fd.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
-            listeners.push(fd);
+        for (i, l) in listeners.iter().enumerate() {
+            poll.watch(l.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
         }
         let machine = Addr { ip: config.machine, port: config.listen[0].1 };
         let mut pulse = Pulse::new(machine, config.inside)?;
@@ -362,6 +378,11 @@ impl Gate {
             far: HashMap::new(),
             ends,
             ends_at,
+            heard: Vec::new(),
+            sent: HashSet::new(),
+            looked: Instant::now(),
+            known,
+            hands,
             listeners,
             service_listeners: Vec::new(),
             deaf_to: None,
@@ -382,6 +403,7 @@ impl Gate {
             left: (Instant::now(), Instant::now()),
             up: false,
             marks: Vec::new(),
+            noted: HashMap::new(),
             keeper: None,
             pins: HashMap::new(),
             begun: Instant::now(),
@@ -405,6 +427,8 @@ impl Gate {
         if gate.core.state == State::Live {
             gate.open_services()?;
         }
+        gate.take_up(held)?;
+        gate.carry_out()?;
         Ok(gate)
     }
 
@@ -413,7 +437,8 @@ impl Gate {
     }
 
     fn snapshot(&self, put: Sink) -> std::io::Result<()> {
-        past::snapshot(&self.core, &self.ends, &self.ends_at, self.pulse.known(), put)
+        past::snapshot(&self.core, &self.ends, &self.ends_at, self.pulse.known(), put)?;
+        self.known.ends.iter().try_for_each(|(id, (cookie, ends))| put(Entry::Far { id: *id, cookie: *cookie, ends: *ends }))
     }
 
     fn open_services(&mut self) -> std::io::Result<()> {
@@ -451,8 +476,8 @@ impl Gate {
                 for (id, how) in std::mem::take(&mut self.leaving) {
                     self.claim(id, how);
                 }
-                for (from, ..) in self.marks.iter_mut().filter(|(from, ..)| *from == NOT_YET) {
-                    *from = self.pulse.look();
+                for m in self.marks.iter_mut().filter(|m| m.from == NOT_YET) {
+                    m.from = self.pulse.look();
                 }
             } else {
                 wait = wait.min(left.as_millis() as u64 + 1);
@@ -487,8 +512,8 @@ impl Gate {
             let (token, what) = (e.u64, e.events as i32);
             match token & KIND {
                 NEAR => self.near_event(token & !KIND, what),
-                FAR => self.far_event(token & !KIND, what),
-                LISTEN => self.accept_client((token & !KIND) as usize),
+                FAR => self.far_event(token & !KIND, what)?,
+                LISTEN => self.accept_client((token & !KIND) as usize)?,
                 SERVICE => self.accept_machine((token & !KIND) as usize),
                 PROBE => self.hear(),
                 PULSE => self.feel()?,
@@ -512,6 +537,7 @@ impl Gate {
         self.finish_closing();
         self.finish_breaking();
         self.carry_out()?;
+        self.look_far();
         if self.core.relieve() {
             self.tidy()?;
         }
@@ -535,21 +561,20 @@ impl Gate {
         }
     }
 
-    fn accept_client(&mut self, i: usize) {
+    fn accept_client(&mut self, i: usize) -> std::io::Result<()> {
         loop {
             // Each client needs a connection to the machine too, and the gate a few for itself.
             if (2 * self.far.len().max(self.near.len()) + SPARE) as u64 > sys::descriptors() {
-                return self.wait_for_room();
+                self.wait_for_room();
+                return Ok(());
             }
-            match sys::accept(self.listeners[i].as_raw_fd()) {
-                Ok(Some((fd, _))) => {
-                    sys::keep_asking(fd.as_raw_fd(), self.config.silence);
-                    let id = self.core.far_opened(self.config.listen[i].1);
-                    self.far.insert(id, Sock::new(fd, false));
-                    self.watch_far(id);
+            match self.hands.accept(&self.listeners, i) {
+                Ok(Some((fd, cookie))) => self.let_in(i, fd, cookie)?,
+                Ok(None) => return Ok(()),
+                Err(_) => {
+                    self.wait_for_room();
+                    return Ok(());
                 }
-                Ok(None) => return,
-                Err(_) => return self.wait_for_room(),
             }
         }
     }
@@ -636,7 +661,17 @@ impl Gate {
 
     /// The machine was the same one after these points were ready, so they are points of it.
     fn count_marks(&mut self, round: u64) -> std::io::Result<()> {
-        for (_, stream, name) in self.marks.extract_if(.., |(from, ..)| *from <= round).collect::<Vec<_>>() {
+        if self.marks.iter().any(|m| m.from <= round && !m.heard) {
+            // Whoever had connected by then is let in now.
+            self.hear_ends();
+            let next = if self.leaving.is_empty() { self.pulse.look() } else { NOT_YET };
+            self.marks.iter_mut().filter(|m| m.from <= round && !m.heard).for_each(|m| (m.from, m.heard) = (next, true));
+        }
+        for Mark { stream, name, .. } in self.marks.extract_if(.., |m| m.from <= round).collect::<Vec<_>>() {
+            self.note_unread()?;
+            if self.near.values().any(|s| sys::unread(s.fd.as_raw_fd()) > 0) {
+                self.core.is_ahead(&name);
+            }
             let result = self.core.mark_end(&name);
             if result.is_ok() {
                 self.ends_at.insert(name, self.ends.clone());
@@ -651,7 +686,7 @@ impl Gate {
         if self.suspect.is_none() && self.core.state == State::Live {
             return;
         }
-        for (_, stream, _) in self.marks.drain(..) {
+        for Mark { stream, .. } in self.marks.drain(..) {
             control::answer(&stream, Err(self.suspect.clone().unwrap_or("the machine is not live".into())));
         }
     }
@@ -831,26 +866,30 @@ impl Gate {
         }
     }
 
-    fn far_event(&mut self, id: Id, what: i32) {
+    fn far_event(&mut self, id: Id, what: i32) -> std::io::Result<()> {
         let Some(s) = self.far.get_mut(&id) else {
-            return;
+            return Ok(());
         };
         if s.connecting {
             if what & (libc::EPOLLOUT | libc::EPOLLERR | libc::EPOLLHUP) == 0 {
-                return;
+                return Ok(());
             }
             s.connecting = false;
             if sys::take_error(s.fd.as_raw_fd()).is_some() {
                 self.drop_far(id);
-                return self.core.far_broke(id);
+                self.core.far_broke(id);
+                return Ok(());
             }
+            self.know_far(id)?;
             self.core.far_connected(id);
-            return self.watch_far(id);
+            self.watch_far(id);
+            return Ok(());
         }
         if what & (libc::EPOLLERR | libc::EPOLLHUP) != 0 && !s.reading {
             // Both directions are over, or it broke off after its end.
             self.drop_far(id);
-            return self.core.far_broke(id);
+            self.core.far_broke(id);
+            return Ok(());
         }
         if what & libc::EPOLLOUT != 0 {
             s.flush();
@@ -863,13 +902,15 @@ impl Gate {
             self.core.far_ready(id);
         }
         self.watch_far(id);
+        Ok(())
     }
 
     fn read_far(&mut self, id: Id) {
         let Some(s) = self.far.get_mut(&id) else {
             return self.core.far_silent(id);
         };
-        match sys::read(s.fd.as_raw_fd(), &mut self.buffer) {
+        // It stays in the socket until it is in the log.
+        match sys::peek(s.fd.as_raw_fd(), &mut self.buffer) {
             Ok(0) => {
                 self.core.far_ended(id);
                 self.close_far_if_over(id);
@@ -877,6 +918,7 @@ impl Gate {
             Ok(n) => {
                 s.reading = true;
                 self.core.far_bytes(id, &self.buffer[..n]);
+                self.heard.push((id, n));
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
                 s.reading = true;
@@ -921,15 +963,27 @@ impl Gate {
 
     fn drop_near(&mut self, id: Id) -> Option<Sock> {
         let s = self.near.remove(&id);
+        self.noted.remove(&id);
         self.pace_far(id);
         s
     }
 
     /// Nobody reads what the machine still says here, so it does not have to wait for that.
-    fn drop_far(&mut self, id: Id) -> Option<Sock> {
-        let s = self.far.remove(&id);
+    fn drop_far(&mut self, id: Id) {
+        self.drop_far_with(id, |_| ());
+    }
+
+    /// Whatever has to be done with the socket comes first: the last one to close it may be the other process.
+    fn drop_far_with(&mut self, id: Id, first: impl FnOnce(RawFd)) {
+        if let Some(s) = self.far.remove(&id) {
+            first(s.fd.as_raw_fd());
+            // The other one still has it open, so the kernel would go on telling of it.
+            self.poll.forget(s.fd.as_raw_fd());
+            // If the other process is gone, so is this one.
+            let _ = self.hands.let_go(s.cookie);
+            self.forget_far(id);
+        }
         self.pace_near(id);
-        s
     }
 
     fn close_far_if_over(&mut self, id: Id) {
@@ -955,7 +1009,9 @@ impl Gate {
 
     fn write_down(&mut self) -> std::io::Result<()> {
         let entries = self.core.take_entries();
-        self.journal.as_mut().map_or(Ok(()), |j| j.write(&entries))
+        self.journal.as_mut().map_or(Ok(()), |j| j.write(&entries))?;
+        self.take_heard();
+        Ok(())
     }
 
     /// First the log, then the deeds.
@@ -1060,10 +1116,10 @@ impl Gate {
                     return;
                 };
                 let to = self.config.services.iter().find(|(at, _)| at.port == port).map(|(_, to)| *to);
-                match to.map(|to| sys::connect(to, false, None)) {
-                    Some(Ok(fd)) => {
+                match to.map(|to| self.hands.connect(to)) {
+                    Some(Ok((fd, cookie))) => {
                         sys::keep_asking(fd.as_raw_fd(), self.config.silence);
-                        self.far.insert(id, Sock::new(fd, true));
+                        self.far.insert(id, Sock::named(fd, true, cookie));
                         self.watch_far(id);
                     }
                     _ => self.core.far_broke(id),
@@ -1074,6 +1130,7 @@ impl Gate {
                 if let Some(s) = self.far.get_mut(&id) {
                     s.out.extend(bytes);
                     s.flush();
+                    self.sent.insert(id);
                     self.watch_far(id);
                     self.pace_near(id);
                 }
@@ -1086,9 +1143,7 @@ impl Gate {
                 }
             }
             Action::ResetFar(id) => {
-                if let Some(s) = self.drop_far(id) {
-                    sys::reset_on_close(s.fd.as_raw_fd());
-                }
+                self.drop_far_with(id, sys::reset_on_close);
             }
         }
     }
@@ -1150,6 +1205,7 @@ impl Gate {
             let more = if more > 0 { format!(", and {more} more") } else { String::new() };
             format!("the machine died each time it had the request from {from} that begins \"{}\"{more}", begins.escape_ascii())
         });
+        self.noted.clear();
         self.closing.clear();
         for id in std::mem::take(&mut self.breaking) {
             if let Some(s) = self.drop_near(id) {
@@ -1229,6 +1285,7 @@ impl Gate {
             let window = p.windows.get(&id).copied().unwrap_or(1024);
             match sys::rebuild(&self.ends[&id], c.sent_with_end(), c.written, window) {
                 Ok(fd) => {
+                    let _ = p.prober.acknowledge(&self.ends[&id], c.sent_with_end(), c.written);
                     let mut s = Sock::new(fd, false);
                     s.end_known = c.sent_with_end() > c.fed;
                     self.near.insert(id, s);
@@ -1257,10 +1314,10 @@ impl Gate {
         let command = control::read(&stream);
         let quit = matches!(command, Ok(Command::Quit));
         if let Ok(Command::MarkEnd(name)) = command {
-            // Whether it is a point of this machine shows only in a look that begins now. And the point knows which
-            // connections had ended, so the log has to have those before it.
-            let from = if self.leaving.is_empty() { self.pulse.look() } else { NOT_YET };
-            self.marks.push((from, stream, name));
+            // The machine takes a service for connected before the gate has let it in.
+            (0..self.service_listeners.len()).for_each(|i| self.accept_machine(i));
+            // Whether it is a point of this machine shows only in a look that begins now.
+            self.marks.push(Mark { from: self.pulse.look(), stream, name, heard: false });
             return Ok(false);
         }
         // A question changes nothing that the disk has to know, and comes often.
@@ -1400,8 +1457,12 @@ impl Gate {
             return Ok(());
         }
         self.write_down()?;
+        let unread: Vec<Entry> = self.noted.keys().filter_map(|id| self.unread(*id, 0)).collect();
         let mut j = self.journal.take().expect("just seen");
-        let bell = j.begin_rewrite(|put| self.snapshot(put));
+        let bell = j.begin_rewrite(|put| {
+            self.snapshot(put)?;
+            unread.into_iter().try_for_each(put)
+        });
         self.journal = Some(j);
         match bell {
             Ok(bell) => bell.map_or(Ok(()), |bell| self.poll.watch(bell, REWRITE, libc::EPOLLIN)),

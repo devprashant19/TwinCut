@@ -22,8 +22,8 @@ use crate::journal::Entry;
 use crate::tape::Tape;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
+mod far;
 mod queue;
-
 mod second;
 pub use second::Following;
 
@@ -136,6 +136,13 @@ pub struct Conn {
     runs_on: bool,
     /// The far side is not there any more, so nobody waits for the output.
     far_gone: bool,
+    /// It can be taken up again if the gate is lost: see [`Core::far_known`]. How much of the output it has for
+    /// certain, and how much of that the log on disk says.
+    far_kept: bool,
+    far_got: u64,
+    far_noted: u64,
+    /// What follows the output, and no record says so yet: see [`Entry::Unread`]. Only while a log is read.
+    unread: Vec<u8>,
     /// What a copy said past the end of the log. It counts once the whole log was reproduced.
     early: Vec<u8>,
     early_end: bool,
@@ -147,6 +154,8 @@ pub struct Conn {
     /// How many there were, and whether it heard something since the last one.
     answers: u32,
     heard: bool,
+    /// The same as it was where the log begins.
+    before: (u32, bool),
     /// What the machine said and no point that is ready holds. Nothing of it left yet, nor what came after it.
     owed: VecDeque<Owed>,
     /// The machine broke it off, and the far side is yet to be told.
@@ -223,6 +232,10 @@ impl Conn {
             in_parts: false,
             runs_on: false,
             far_gone: false,
+            far_kept: false,
+            far_got: 0,
+            far_noted: 0,
+            unread: Vec::new(),
             early: Vec::new(),
             early_end: false,
             early_reset: false,
@@ -230,6 +243,7 @@ impl Conn {
             cover: 0,
             answers: 0,
             heard: true,
+            before: (0, true),
             owed: VecDeque::new(),
             reset_owed: false,
             asks: None,
@@ -534,6 +548,8 @@ pub struct Core {
     /// nothing else: what each point needs is counted from its beginning.
     worked: u64,
     worked_at: BTreeMap<String, u64>,
+    /// Points that may hold more than what was read before they were ready: see [`Entry::Unread`].
+    ahead: BTreeSet<String>,
     /// Those that said something since, and it has to be in a point before it leaves.
     owing: BTreeSet<Id>,
     /// What was taken from the log for the copy that catches up now. It is put back if that one fails.
@@ -594,6 +610,7 @@ impl Core {
             asking: BTreeMap::new(),
             worked: 0,
             worked_at: BTreeMap::new(),
+            ahead: BTreeSet::new(),
             owing: BTreeSet::new(),
             unsaid: Vec::new(),
             from: None,
@@ -671,12 +688,11 @@ impl Core {
     /// machine cannot come back, so whoever takes them has to take the next one soon. That is still
     /// better than a gate that runs out of memory. Says whether anything was dropped.
     pub fn relieve(&mut self) -> bool {
-        // Adding it all up takes a while, so only after enough has come in to matter.
-        if self.state != State::Live || self.paused || self.grown < self.limit / 16 {
+        if !self.is_longer() {
             return false;
         }
         self.grown = 0;
-        self.held = self.held_bytes();
+        self.held = self.held_for_points();
         let over = self.held > self.limit;
         while self.held > self.limit {
             // The second machine is the first to go, if it is what the log is kept for.
@@ -688,15 +704,38 @@ impl Core {
             }
             let Some(p) = self.points.first() else {
                 self.trim();
-                self.held = self.held_bytes();
+                self.held = self.held_for_points();
                 break;
             };
             let (name, open) = (p.name.clone(), p.end.is_none());
             self.forget(&name).expect("it was just there");
             self.outgrown |= open;
-            self.held = self.held_bytes();
+            self.held = self.held_for_points();
         }
         over
+    }
+
+    /// Whether enough has come in to matter. Adding it all up takes a while.
+    pub fn is_longer(&self) -> bool {
+        self.state == State::Live && !self.paused && self.grown >= self.limit / 16
+    }
+
+    /// How much is held for the points. The rest is for those who have not received it yet, and no point goes for that.
+    fn held_for_points(&self) -> u64 {
+        let said = self.said_from();
+        let rest = self.conns.iter().map(|(id, c)| said.get(id).copied().unwrap_or(c.output.end()) - c.output.base());
+        self.held_bytes() - rest.sum::<u64>()
+    }
+
+    /// Where the output begins that has a record in the log, for each connection that has any.
+    fn said_from(&self) -> BTreeMap<Id, u64> {
+        let mut said = BTreeMap::new();
+        for r in &self.log {
+            if let Kind::Out { from, .. } = r.kind {
+                said.entry(r.id).or_insert(from);
+            }
+        }
+        said
     }
 
     // --- The log on disk ---
@@ -705,6 +744,7 @@ impl Core {
     /// copy of the whole log may not fit in the memory.
     pub fn snapshot<E>(&self, mut each: impl FnMut(Entry) -> Result<(), E>) -> Result<(), E> {
         each(Entry::First { lsn: self.first, next_id: self.next_id })?;
+        let said = self.said_from();
         for (id, c) in &self.conns {
             // What is before the log's front has no record of its own any more.
             each(Entry::Conn {
@@ -716,6 +756,16 @@ impl Core {
                 bases: (c.input.base(), c.output.base()),
                 ends: [c.in_end, c.out_end, c.reset, c.closed],
             })?;
+            let rest = c.output.copy(c.output.base(), said.get(id).copied().unwrap_or(c.output.end()));
+            if !rest.is_empty() {
+                each(Entry::Rest { id: *id, bytes: rest })?;
+            }
+            if c.cover > 0 && c.before != (0, true) {
+                each(Entry::Count { id: *id, answers: c.before.0, heard: c.before.1 })?;
+            }
+            if c.side == Side::Service && !c.far_kept && c.far_wanted && (c.far_up || c.far_gone) {
+                each(Entry::FarOver { id: *id })?;
+            }
         }
         for (_, r) in self.records() {
             let (id, at) = (r.id, r.at);
@@ -734,6 +784,8 @@ impl Core {
                 Kind::Unsaid { from } => Entry::Unsaid { id, at, from },
             })?;
         }
+        let asked = self.turn.as_ref().filter(|t| t.asked).map(|t| t.id);
+        asked.into_iter().chain(self.queue.unanswered()).try_for_each(|id| each(Entry::Turn { id }))?;
         each(Entry::Covered { lsn: self.covered })?;
         self.points.iter().try_for_each(|p| each(Entry::Point(p.clone())))
     }
@@ -751,6 +803,7 @@ impl Core {
     /// Takes one entry of the log on disk back.
     pub fn recall(&mut self, e: Entry) {
         self.state = State::Lost;
+        self.recall_turn(&e);
         let lsn = self.end();
         let mut record = |id, kind, at: u64| {
             self.log.push_back(Record { id, kind, at });
@@ -763,7 +816,20 @@ impl Core {
                 let mut c = Conn { cover, ..Conn::new(side, port, opened) };
                 (c.input, c.output) = (Tape::starting_at(bases.0), Tape::starting_at(bases.1));
                 [c.in_end, c.out_end, c.reset, c.closed] = ends;
+                (c.far_got, c.far_noted) = (bases.1, bases.1);
                 self.conns.insert(id, c);
+            }
+            Entry::Count { id, answers, heard } => {
+                let c = self.conn(id);
+                (c.answers, c.heard, c.before) = (answers, heard, (answers, heard));
+            }
+            Entry::Rest { id, bytes } => self.conn(id).output.push(&bytes),
+            Entry::Far { id, .. } => self.far_known(id),
+            Entry::Got { id, to } => self.far_has(id, to),
+            Entry::FarOver { id } => {
+                if let Some(c) = self.conns.get_mut(&id) {
+                    c.far_kept = false;
+                }
             }
             Entry::Open { id, side, port, cover, at } => {
                 record(id, Kind::Open, at);
@@ -779,7 +845,9 @@ impl Core {
                 self.conn(id).heard = true;
             }
             Entry::Out { id, at, bytes } => {
-                let t = &mut self.conns.get_mut(&id).expect("opened before").output;
+                let c = self.conns.get_mut(&id).expect("opened before");
+                c.unread.drain(..bytes.len().min(c.unread.len()));
+                let t = &mut c.output;
                 let from = t.end();
                 t.push(&bytes);
                 let kind = Kind::Out { from, to: t.end() };
@@ -821,6 +889,8 @@ impl Core {
             Entry::Unsay { id, lsn, to } => self.unsay(id, lsn, to),
             Entry::Covered { lsn } => self.cover(lsn),
             Entry::Point(p) => {
+                // The log does not say which of what is unread came with which point.
+                self.ahead.insert(p.name.clone());
                 self.points.retain(|known| known.name != p.name);
                 self.points.push(p);
             }
@@ -829,13 +899,54 @@ impl Core {
                 self.drop_before(first);
             }
             Entry::Cut { id, lsn } => _ = self.cut_from(id, lsn),
-            Entry::Ends { .. } | Entry::Kernel(_) => {}
+            Entry::Unread { id, at, bytes } => {
+                if let Some(c) = self.conns.get_mut(&id) {
+                    let known = (c.output.end() + c.unread.len() as u64).checked_sub(at).expect("all before it is there");
+                    c.unread.extend(bytes.iter().skip(known as usize));
+                }
+            }
+            Entry::Ends { .. } | Entry::Kernel(_) | Entry::Turn { .. } => {}
+        }
+    }
+
+    /// Whoever asked last has the turn until it is answered. Others could overtake it otherwise.
+    fn recall_turn(&mut self, e: &Entry) {
+        let lsn = self.end();
+        match e {
+            Entry::In { id, .. } | Entry::Turn { id } if self.conns.get(id).is_some_and(|c| c.side == Side::Client) => match self.turns {
+                Turns::Strict { .. } => self.turn = Some(Turn { id: *id, since: 0, until: 0, asked: true }),
+                Turns::Queued { .. } => self.queue.recall(*id, self.conns.get_mut(id).expect("just seen"), lsn),
+                Turns::Free => {}
+            },
+            Entry::Out { id, .. } if matches!(self.turns, Turns::Queued { .. }) => {
+                if let Some(c) = self.conns.get_mut(id) {
+                    (c.said_at, c.runs_on) = (lsn, c.runs_on || !self.queue.waits_for(*id));
+                }
+                self.end_turn(*id);
+            }
+            Entry::Out { id, .. }
+            | Entry::OutEnd { id, .. }
+            | Entry::Reset { id, .. }
+            | Entry::Break { id, .. }
+            | Entry::Cut { id, .. }
+            | Entry::Unsaid { id, .. } => {
+                self.end_turn(*id);
+            }
+            _ => {}
         }
     }
 
     /// That was all of the log on disk.
     pub fn recalled(&mut self) {
+        // The machine will not say this again. Where the connection broke off since, nobody waits for it.
+        let waits = |c: &Conn| !c.unread.is_empty() && c.reset.is_none();
+        let unread = self.conns.iter_mut().filter(|(_, c)| waits(c)).map(|(id, c)| (*id, std::mem::take(&mut c.unread)));
+        for (id, bytes) in unread.collect::<Vec<_>>() {
+            self.recall(Entry::Out { id, at: self.now, bytes });
+        }
         self.state = State::Lost;
+        let clients = self.conns.iter().filter(|(_, c)| c.side == Side::Client && c.input.end() > 0).map(|(id, _)| *id);
+        self.queue.recalled(clients, self.end());
         self.points.retain(|p| p.end.is_some());
         for c in self.conns.values_mut() {
             c.far_gone = true;
@@ -847,15 +958,16 @@ impl Core {
         self.now
     }
 
-    /// Forgets what a log on disk says of the time before `low`. No machine runs yet, and no client is
-    /// connected, so only the points count.
+    /// Forgets what a log on disk says of the time before `low`. No machine runs yet, so only the points count, and
+    /// what clients and services may not have yet.
     fn drop_before(&mut self, low: Lsn) {
         let need = self.drop_records(low);
         self.conns.retain(|id, c| {
             let (input, output) = need.get(id).copied().unwrap_or_default();
             c.input.trim(input.unwrap_or(c.input.end()));
-            c.output.trim(output.unwrap_or(c.output.end()));
-            !c.over_before(low)
+            let got = if c.far_kept { c.far_got } else { c.output.end() };
+            c.output.trim(output.unwrap_or(got).min(got));
+            !c.over_before(low) || c.far_kept
         });
         self.cursor = self.cursor.max(self.first);
     }
@@ -1176,6 +1288,7 @@ impl Core {
         self.entries.push(Entry::Point(p.clone()));
         self.points.push(p);
         self.worked_at.retain(|known, _| self.points.iter().any(|p| p.name == *known));
+        self.ahead.retain(|known| self.points.iter().any(|p| p.name == *known));
         self.worked_at.insert(name.into(), self.worked);
         // Without a point before this one, the log may still hold what this one does not need.
         self.trim();
@@ -1199,6 +1312,11 @@ impl Core {
         Ok(())
     }
 
+    /// The machine had said more by the time of this point than was read before it was ready.
+    pub fn is_ahead(&mut self, name: &str) {
+        self.ahead.insert(name.into());
+    }
+
     /// Gives up a point that nobody will say the end of. The ends of connections wait for that.
     pub fn abandon(&mut self) {
         while let Some(orphan) = self.points.iter().find(|p| p.end.is_none()).map(|p| p.name.clone()) {
@@ -1211,6 +1329,7 @@ impl Core {
         self.points.remove(i);
         self.release_ends();
         self.trim();
+        self.note_far();
         self.entries.push(Entry::Forget { name: name.into(), first: self.first });
         Ok(())
     }
@@ -1322,7 +1441,8 @@ impl Core {
                 Kind::Open => place.near == Near::None,
                 _ => true,
             };
-            let records: Vec<_> = c.owed.iter().map(kind).filter(is_lost).collect();
+            // What came after the first of them goes with it.
+            let records: Vec<_> = c.owed.iter().map(kind).skip_while(|r| !is_lost(r)).collect();
             if records.is_empty() {
                 continue;
             }
@@ -1393,9 +1513,21 @@ impl Core {
         if !from.second {
             self.proving.push_back((from.end, self.end()));
         }
-        for p in self.points.extract_if(.., |p| p.name != from.point && p.end.is_none_or(|end| end > gone)) {
+        let stay = self.without(&from.point, gone);
+        for p in self.points.extract_if(.., |p| !stay.contains(&p.name)) {
             self.entries.push(Entry::Forget { name: p.name, first: self.first });
         }
+    }
+
+    /// The points that cannot hold what is gone from `gone` on, for a machine that came from this one.
+    fn without(&self, from: &str, gone: Lsn) -> BTreeSet<String> {
+        // One that is newer may hold it even if it was read later.
+        let mut newer = self.points.iter().all(|p| p.name != from);
+        let holds = |p: &&Point| {
+            newer |= p.name == from;
+            p.name == from || p.end.is_some_and(|end| end <= gone) && !(newer && gone < Lsn::MAX && self.ahead.contains(&p.name))
+        };
+        self.points.iter().filter(holds).map(|p| p.name.clone()).collect()
     }
 
     fn release_ends(&mut self) {
@@ -1413,17 +1545,27 @@ impl Core {
         self.conns.retain(|id, c| {
             let (input, output) = need.get(id).copied().unwrap_or_default();
             c.input.trim(input.unwrap_or(c.fed).min(c.fed));
-            let unsent = if c.far_gone { c.written } else { c.far_sent };
+            let unsent = c.far_done();
             c.output.trim(output.unwrap_or(c.written).min(c.written).min(unsent));
             let waits = !c.far_gone && (c.reset_owed || !c.owed.is_empty());
-            !(c.over_before(low) && c.near == Near::Gone && unsent == c.output.end() && !waits)
+            !(c.over_before(low) && c.near == Near::Gone && unsent == c.output.end() && !waits && !c.far_kept)
         });
     }
 
     /// Drops the records before `low`, and says where the bytes of the others begin for each connection.
     fn drop_records(&mut self, low: Lsn) -> BTreeMap<Id, (Option<u64>, Option<u64>)> {
         let n = low.saturating_sub(self.first).min(self.log.len() as u64);
-        self.log.drain(..n as usize);
+        for r in self.log.drain(..n as usize) {
+            let Some(c) = self.conns.get_mut(&r.id) else { continue };
+            match r.kind {
+                Kind::In { .. } => c.before.1 = true,
+                Kind::Open if c.side == Side::Client => {}
+                Kind::Open | Kind::Out { .. } | Kind::OutEnd | Kind::Reset => {
+                    c.before = (c.before.0.saturating_add(c.before.1.into()), false);
+                }
+                Kind::InEnd | Kind::Break | Kind::Void | Kind::Unsaid { .. } => {}
+            }
+        }
         self.first += n;
         let mut need: BTreeMap<Id, (Option<u64>, Option<u64>)> = BTreeMap::new();
         for r in &self.log {
@@ -1562,7 +1704,12 @@ impl Core {
         let one = fresh().find(|(at, s)| at.0 >= s.answer).or_else(|| fresh().next()).or_else(|| left().next_back()).map(|(at, _)| *at);
         let out = match one.filter(|_| self.tried.len() < MOST_TRIALS) {
             Some(one) => vec![one],
-            None if self.tried_all || self.tried.is_empty() => return,
+            // A copy may also have died by chance while one of them was left out, so they are all tried again.
+            None if self.tried_all || self.tried.is_empty() => {
+                self.tried.clear();
+                self.tried_all = false;
+                return;
+            }
             // Without those that it cannot do without.
             None => {
                 self.tried_all = true;
@@ -2263,31 +2410,36 @@ impl Core {
             return;
         }
         for id in std::mem::take(&mut self.to_send) {
-            let Some(c) = self.conns.get_mut(&id) else { continue };
-            if c.side == Side::Service && !c.far_up && !c.far_wanted {
-                if c.owed.front().is_some_and(|o| o.lsn == c.opened) {
-                    continue;
-                }
-                c.far_wanted = true;
-                self.actions.push(Action::ConnectFar(id));
+            self.send_far(id);
+        }
+    }
+
+    /// Gives the far side what it was not given yet and may have.
+    fn send_far(&mut self, id: Id) {
+        let Some(c) = self.conns.get_mut(&id) else { return };
+        if c.side == Side::Service && !c.far_up && !c.far_wanted {
+            if c.owed.front().is_some_and(|o| o.lsn == c.opened) {
+                return;
             }
-            if !c.far_up || c.far_end_sent || (c.reset.is_some() && !c.reset_owed) {
-                continue;
-            }
-            let free = c.free();
-            if c.far_sent < free {
-                self.actions.push(Action::SendFar(id, c.output.copy(c.far_sent, free)));
-                c.far_sent = free;
-            }
-            if !c.owed.is_empty() {
-                continue;
-            }
-            if std::mem::take(&mut c.reset_owed) {
-                self.actions.push(Action::ResetFar(id));
-            } else if c.out_end.is_some() {
-                c.far_end_sent = true;
-                self.actions.push(Action::EndFar(id));
-            }
+            c.far_wanted = true;
+            self.actions.push(Action::ConnectFar(id));
+        }
+        if !c.far_up || c.far_end_sent || (c.reset.is_some() && !c.reset_owed) {
+            return;
+        }
+        let free = c.free();
+        if c.far_sent < free {
+            self.actions.push(Action::SendFar(id, c.output.copy(c.far_sent, free)));
+            c.far_sent = free;
+        }
+        if !c.owed.is_empty() {
+            return;
+        }
+        if std::mem::take(&mut c.reset_owed) {
+            self.actions.push(Action::ResetFar(id));
+        } else if c.out_end.is_some() {
+            c.far_end_sent = true;
+            self.actions.push(Action::EndFar(id));
         }
     }
 }

@@ -196,7 +196,13 @@ What is on its way is held besides the log. When either side of a connection is 
 
 The gate writes its log to a file. Each record has a checksum. A last record that was not written to its end is dropped, since nothing it describes was passed on. After a power cut that may also be a record whose end reads as zeros from the start of a disk block on. Any other damage makes the file unusable, because it might hide an answer that somebody was given.
 
-A gate that starts again reads the file. The clients' connections are gone, but the log and any point still rebuild every answer that was given. The gate's disk is written without waiting, which is enough when its process dies. With `--sync` nothing leaves before the disk has it, and then it also holds when the gate's whole machine dies.
+A gate that writes a log is two processes. The first does next to nothing: it opens every connection to clients and services, and keeps a second hand on each. The other one is the gate. When that one dies, whether it was killed, ran out of memory or hit a mistake of its own, its kernel says nothing to anyone, because the connections are still open in the first process. That one starts a new gate from the log and gives it the connections. The machine is then brought back from a point, as after any loss, and nobody has to connect again.
+
+For this the log and the connections have to agree to the byte. What a client says is looked at, written to the log, and only then taken from its connection. So a gate that died in between finds it in both, and takes what the log has already from the connection. For the other direction the kernel knows how much was given to it, and the log has the rest. What a client has not received yet stays in the log, also when no point needs it any more.
+
+Behind a client that reads slowly, the gate leaves what the machine says in its own kernel, so that the machine has to wait as well. But that kernel has told the machine that it arrived, and a point that is taken now holds it as delivered. No copy would ever say it again. So the log gets it too before the point counts.
+
+If the first process dies too, the connections are gone, but the log and any point still rebuild every answer that was given. The gate's disk is written without waiting, which is enough when its processes die. With `--sync` nothing leaves before the disk has it, and then it also holds when the gate's whole machine dies.
 
 When the file has grown to a few times what the points need, it is written anew beside the old one and takes its name. That can keep a disk busy for a while, so a forked copy of the gate does it, from the memory as it was at that moment. The gate goes on meanwhile. What comes in goes to the old file and is copied behind the new one, and the new one takes the name once both hold the same.
 

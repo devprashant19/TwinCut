@@ -53,15 +53,20 @@ impl Core {
         }
         let next = self.places(point, answers)?;
         let low = self.points.iter().find(|p| p.name == point).expect("checked by places").low;
-        let track = |p: Place| Track {
+        // It never says again what the first machine had said by then, also where nobody has read that yet.
+        let written = |id: &Id, p: &Place| match answers.get(id) {
+            Some(Answer::Holds { written, .. }) if p.near == Near::Up && self.conns[id].out_end.is_none() => *written,
+            _ => p.written,
+        };
+        let track = |id: &Id, p: Place| Track {
             near: p.near,
             fed: p.fed,
-            written: p.written,
+            written: written(id, &p),
             in_end_sent: p.in_end,
             out_end_seen: p.ended,
             ..Track::default()
         };
-        let tracks = next.into_iter().map(|(id, p)| (id, track(p))).collect();
+        let tracks = next.into_iter().map(|(id, p)| (id, track(&id, p))).collect();
         self.second_why = None;
         self.second = Some(Second { point: point.into(), tracks, cursor: low, progress: self.now, compared: 0, actions: Vec::new() });
         Ok(())
@@ -173,6 +178,12 @@ impl Core {
         if self.state != State::Lost {
             return Err("the machine was not reported lost".into());
         }
+        // It may have said some of it before the first machine did, and is not asked for that again.
+        let ids: Vec<Id> = self.second.iter().flat_map(|s| s.tracks.keys().copied()).collect();
+        if let Some(why) = ids.into_iter().find_map(|id| self.compare_second(id).err()) {
+            self.second = None;
+            return Err(why);
+        }
         let mut s = self.second.take().ok_or("there is no second machine")?;
         if self.trial.is_some() {
             return Err("the second machine knows the request that is left out".into());
@@ -183,18 +194,34 @@ impl Core {
         if let Some((id, _)) = unknown {
             return Err(format!("the second machine has connection {id}, and nobody else has"));
         }
+        // Where the client broke off, nobody is owed that.
+        let unheard = |(id, t): &(&Id, &Track)| {
+            t.near == Near::Up && self.conns.get(id).is_some_and(|c| c.output.end() < t.written && c.reset.is_none())
+        };
+        if let Some((id, _)) = s.tracks.iter().find(unheard) {
+            return Err(format!("connection {id}: what the first machine said last is lost, and the second one never says it again"));
+        }
         let mut next = BTreeMap::new();
-        for id in self.conns.keys() {
+        for (id, c) in &self.conns {
             let t = s.tracks.get(id).cloned().unwrap_or_default();
-            next.insert(*id, Place { near: t.near, fed: t.fed, written: t.written, in_end: t.in_end_sent, ended: t.out_end_seen });
+            next.insert(
+                *id,
+                Place { near: t.near, fed: t.fed, written: t.written.min(c.output.end()), in_end: t.in_end_sent, ended: t.out_end_seen },
+            );
         }
         self.take_back(&mut next);
+        let gone = self.unsaid.iter().flat_map(|b| &b.records).map(|(lsn, _)| *lsn).fold(Lsn::MAX, Lsn::min);
+        if self.without(&s.point, gone).is_empty() {
+            self.say_again();
+            return Err("no point would be left, since each holds what this machine did not say".into());
+        }
         for (id, p) in next {
             let t = s.tracks.remove(&id).unwrap_or_default();
             let c = self.conn(id);
             (c.near, c.fed, c.written, c.in_end_sent, c.out_end_seen) = (p.near, p.fed, p.written, p.in_end, p.ended);
             // What it said before the first machine did counts once all of the log is behind it.
             if p.near != Near::Gone || t.broke {
+                c.written += t.early.len() as u64;
                 (c.early, c.early_end) = (t.early, p.ended && c.out_end.is_none());
                 c.early_reset = t.broke && c.reset.is_none();
             }

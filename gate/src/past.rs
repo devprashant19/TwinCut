@@ -2,6 +2,7 @@
 //! any request of the past while the machine itself lives on.
 
 use crate::core::{Core, Id, Kind, Lsn, Side, Turns};
+use crate::io::Known;
 use crate::journal::{self, Entry, Sink};
 use crate::sys::{Ends, Fork};
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ pub struct Past {
     pub ends_at: EndsAt,
     /// By what the machine's kernel is known.
     pub kernel: Option<[u32; 2]>,
+    /// What it takes to go on with the connections of clients and services.
+    pub known: Known,
 }
 
 /// One thing that came in: a request, a piece of one, or what a service answered.
@@ -33,7 +36,7 @@ pub struct Input {
 
 impl Past {
     pub fn new(turns: Turns) -> Self {
-        Self { core: Core::new(turns), ends: HashMap::new(), ends_at: HashMap::new(), kernel: None }
+        Self { core: Core::new(turns), ends: HashMap::new(), ends_at: HashMap::new(), kernel: None, known: Known::default() }
     }
 
     pub fn read(path: &Path, turns: Turns) -> Result<Self> {
@@ -44,6 +47,7 @@ impl Past {
     }
 
     fn recall(&mut self, e: Entry) {
+        self.known.recall(&e);
         match &e {
             Entry::Ends { id, ends } => _ = self.ends.insert(*id, *ends),
             Entry::Point(p) if p.end.is_some() => _ = self.ends_at.insert(p.name.clone(), self.ends.clone()),

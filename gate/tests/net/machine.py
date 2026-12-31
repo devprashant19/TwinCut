@@ -6,8 +6,8 @@ import os, pickle, random, select, signal, socket, struct, sys, time
 T, MINE = socket.IPPROTO_TCP, ("10.77.1.2", 6379)
 SERVICE = ("10.77.1.1", 9001)
 def opt(s, name, value): s.setsockopt(T, name, value)
-def outq(s):
-    import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x5411, b"\0" * 4))[0]
+def outq(s, what=0x5411):
+    import fcntl; return struct.unpack("i", fcntl.ioctl(s, what, b"\0" * 4))[0]
 
 def inq(s):
     import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x541b, b"\0" * 4))[0]
@@ -30,11 +30,14 @@ class Conn:
             before = rcv, unread
         rcv = (rcv - unread) & 0xffffffff
         # Without the window it was given, a kernel says nothing for the first three seconds.
-        window = list(struct.unpack("5I", s.getsockopt(T, 29, 20))); window[4] = min(window[4], rcv, key=lambda at: (at - rcv + (1 << 31)) & 0xffffffff)
+        window = list(struct.unpack("5I", s.getsockopt(T, 29, 20)))
+        for i in (0, 4): window[i] = min(window[i], rcv, key=lambda at: (at - rcv + (1 << 31)) & 0xffffffff)
         opt(s, 19, -1); s.setsockopt(1, 2, 1)
         info = s.getsockopt(T, socket.TCP_INFO, 24); left = min(max(outq(s) - self.fin, 0), len(self.sent)); snd = (snd - self.fin) & 0xffffffff
+        # What the kernel has not sent for the first time yet is the program's again. Its place is after all that was sent.
+        waits = min(max(outq(s, 0x894b) - self.fin, 0), left); cut = len(self.sent) - waits; sent, wait = self.sent[:cut], self.sent[cut:]; snd = (snd - waits) & 0xffffffff; left -= waits
         return dict(window=window, me=s.getsockname(), peer=s.getpeername(), snd=snd, rcv=rcv, ws=info[6], opts=info[5], mss=struct.unpack("I", info[16:20])[0],
-                    inb=self.inb, outb=self.outb, sent=self.sent, left=left, ended=self.ended, quit=self.quit, fin=self.fin)
+                    inb=self.inb, outb=wait + self.outb, sent=sent, left=left, ended=self.ended, quit=self.quit, fin=self.fin and not wait)
     @staticmethod
     def load(d):
         s = socket.socket(); s.setsockopt(1, 2, 1); opt(s, 19, 1); s.bind(d["me"])
@@ -118,18 +121,23 @@ def handle(c, w):
     if op == "CONNS": return b":%d\r\n" % len(conns)
     if op == "QUIT": c.outb += b"+OK\r\n"; return None
     return b"-ERR\r\n"
+def gone(c, e): print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); c.outb, payers[:] = b"", [p if p is not c else Conn(None) for p in payers]
 def save(first=(), read=True):
     name = open("save-as").read().strip()
     # A machine's memory holds those as well that its kernel let in and the program has not seen yet.
     while select.select([l], [], [], 0)[0]: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
-    saved = [c.save(read) for c in conns]
-    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later], [conns.index(c) for c in first]), open(name + ".part", "wb"))
+    saved = []
+    for c in list(conns):
+        try: saved.append(c.save(read))
+        except OSError as e: gone(c, e)
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later], [conns.index(c) for c in first if c in conns]), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 if "--from" in sys.argv:
     data, saved, p, i, left, late, first = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
-    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j] if j is not None else Conn(None), k) for at, j, k in late]
+    # All that was sent and not acknowledged has to fit into the new sockets at once.
+    room = "/proc/sys/net/ipv4/tcp_wmem"; usual = open(room).read(); open(room, "w").write("4096 8388608 8388608"); conns = [Conn.load(d) for d in saved]; open(room, "w").write(usual); payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j] if j is not None else Conn(None), k) for at, j, k in late]
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
 open("up", "w").close()
 while "--one-by-one" in sys.argv:
@@ -190,4 +198,4 @@ while True:
             if c.ended and not c.stream and not c.outb and c not in payers and not any(x[1] is c for x in later):
                 c.s.close(); conns.remove(c)
         except BlockingIOError: pass
-        except OSError as e: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); c.outb, payers[:] = b"", [p if p is not c else Conn(None) for p in payers]
+        except OSError as e: gone(c, e)
