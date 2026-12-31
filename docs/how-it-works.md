@@ -73,6 +73,14 @@ A break is delivered like anything else in the log, but it differs in one way: a
 
 Some are gone without a word, because their host lost its power or its network. The machine could never find out by itself, because the gate's kernel answers in their place when it asks. So the gate asks the clients and services, and after 60 seconds without an answer it takes the connection for broken.
 
+## Answers that no copy could give again
+
+A copy that draws a random number draws another one than the machine did, says something else and is refused. For an answer like that there is only one safe moment to tell it: when a point holds it, because no copy will ever have to say it again.
+
+`--cover PORT` names a port whose answers wait for that, and `--cover-opening PORT` holds back only the first few of each connection, which is where TLS and passwords have their random numbers. The gate writes such an answer down, tells the keeper that somebody waits, and passes it on once a point that began after it is ready. The keeper takes points one right after the other as long as anyone waits. If the machine is lost first, nobody has heard the answer, so whatever the copy says in its place is as good.
+
+So the client waits for a point, some hundred milliseconds, and only on the ports that were named. `--excuse` is for the milder case: a date in a header, which may differ because nobody sends it back.
+
 ## Turns
 
 When two requests are in the machine at once, it may handle them in either order. The log shows when they were given and when the answers came, but not the order in between. A copy that takes the other order counts differently and is refused.
@@ -96,6 +104,18 @@ While the machine is suspect, or has not answered for 200 ms, nothing more is re
 The secret is part of the memory, so a copy has it too. A copy counts as brought up to date only after the gate has seen it there, and a point counts only after a look that began once the point was ready. Otherwise a machine that came up empty at the wrong moment could pass for the copy, or be captured as if it were the machine.
 
 The keeper hears of the rest from Virtax: machines that stop or are removed.
+
+## A second machine
+
+With `--standby` the keeper makes a copy from the newest point while the machine lives, on another worker, and the gate brings it up to date. It does not stop there. It gets every input as the machine gets it, and does everything again a few milliseconds behind it ([`second.rs`](../gate/src/io/second.rs)). When the machine is lost, the gate gives it the first one's place. It has to catch up with what came in during the last moments and nothing else.
+
+Two machines cannot have one address, and a connection cannot change the one it has. So the copy has a new address on the network and keeps the old one on its loopback, and its own kernel puts one in the place of the other in every packet, right behind the network card ([`mask.rs`](../gate/src/mask.rs)). No program in it notices. The same rules let it reach the gate and nobody else, until it is the machine. The gate asks its kernel about each connection, joins them, and compares, as after a loss.
+
+Nothing depends on it. It is one more reader of the log, with a cursor of its own. If it says another byte than the machine did, or falls too far behind, it is given up, and the keeper makes a new one, less often each time if they do not last. If it is ahead, what it said waits for the machine to say it too: only what the machine said is told to anyone. When both are lost at once, there are the points.
+
+While it is there, a silent machine is taken for lost after 100 ms and not after half a second: a wrong guess costs little when another machine is up to date. The gate asks every 20 ms then.
+
+It costs as much memory and processor time as the first one. Without `--standby` a kept machine costs a gate and its points.
 
 ## When a worker is gone
 
@@ -141,9 +161,22 @@ A point is a moment every few seconds. A point and the log together are every mo
 
 Clients were told of what came after, so their connections break. Services keep what they were asked in the meantime. It reaches back as far as the oldest kept point.
 
+## Looking at the past
+
+A point and the log are also a record of every moment since that point. `twincut scene` makes one of them come true again, beside the machine and without touching it ([`scene.ts`](../packages/keeper/src/scene.ts)):
+
+1. The gate's program reads the log on the gate's disk, cuts it off right before a request, and keeps only what a copy of the nearest point before it needs ([`past.rs`](../gate/src/past.rs)).
+2. A copy of that point starts on a network of its own that has nobody else in it, with no way out.
+3. The program goes into the copy, puts the addresses of the machine and of the gate on its loopback, and plays the log to it there. The clients and services are all this one process ([`io/scene.rs`](../gate/src/io/scene.rs)). It is the replay that a recovery uses, with the same comparison of every byte.
+4. The copy stands there as the machine did at that moment, with its connections open. `vx machine exec` can look around in it, and also change things, since nobody else will ever hear of it.
+
+`twincut bisect` does that many times. A check says whether all is well in a machine. It has to fail now and hold at the oldest point. In between lie some tens of thousands of requests, and one of them made the difference. The log is copied once, so that all looks are at the same past. Then three machines at a time live up to a quarter, half and three quarters of what is left, and the check is run in each. That leaves a quarter each time, and in the end one request. The gate is told to hold on to the points meanwhile (`pin`).
+
+It finds what one request did. If something broke only through two requests together, it names the second one. It reaches back as far as the points do: `--history` keeps older ones for that, spaced over the time that was asked for, as long as the log fits in the gate's memory.
+
 ## How much is kept
 
-The log from the oldest point on is held in the gate's memory, up to `--hold` MiB. The keeper sets that to a quarter of the gate's machine, so 128 MiB of 512. When the log is longer, the gate gives up points, the oldest first, and at last the only one. The keeper takes the next point early once half the room is used, at most once a second. So a machine that moves less than about 64 MB in a second always has a point. One that moves much more may have none, and is lost if it dies then.
+The log from the oldest point on is held in the gate's memory, up to `--hold` MiB. The keeper sets that to a quarter of the gate's machine, so 128 MiB of 512. When the log is longer, the gate gives up points, the oldest first, and at last the only one. The keeper takes the next point early once what came after the newest one fills a quarter of the room, at most once a second. So a machine that moves less than about 64 MB in a second always has a point. One that moves much more may have none, and is lost if it dies then.
 
 What is on its way is held besides the log. When either side of a connection is 1 MiB behind, the gate stops reading from the other side. That holds for what a copy says beyond the log, and with `--sync` for what waits for the disk, too. While there is no machine, nothing is read from clients or services.
 
@@ -160,6 +193,8 @@ When the gate's machine is lost for good and the machine runs on, `keep` with th
 ## The keeper
 
 The keeper ([`keeper.ts`](../packages/keeper/src/keeper.ts)) takes the points and carries out recoveries. It keeps nothing to itself: what a machine needs to be made again is in a file on the gate's machine and in the labels of each point, and everything it makes has a label. It can be killed and started again, and the next one goes on from what the gate and the cluster hold. A half-made gate is removed, and a point that nobody waits for any more is given up when the next one begins.
+
+How long a pause is depends on how much the copy has to catch up with. So a point is not only due every `--every` seconds. The gate counts for how long the machine has really worked since the newest point, and the keeper takes the next one once a copy would need longer than `--pause` seconds for the same. How fast a copy is for this software it learns from each recovery.
 
 Several keepers may run for one machine. The one at work tells the gate so every second. Another one can take over once the gate has heard nothing for three seconds, and until then the gate refuses it every step of a recovery.
 

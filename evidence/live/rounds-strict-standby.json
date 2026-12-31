@@ -1,0 +1,101 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53029865158",
+  "commit": "f25b96e6dd9b83eb02fce049fc145811f2e82cc6",
+  "turns": "strict",
+  "every_ms": 4000,
+  "rate": 150,
+  "answers_per_second": 1758,
+  "software": "redis 7.4, nothing on disk",
+  "asked_for": 4,
+  "recovered": 4,
+  "rounds": [
+    {
+      "how": "kernel panic",
+      "second": true,
+      "noticed_ms": 595,
+      "back_ms": 682,
+      "point_age_ms": 512,
+      "refused_first": 0,
+      "fed_again": 25,
+      "compared": 0,
+      "excused": 0,
+      "probe_ms": 0,
+      "replay_ms": 57,
+      "down_ms": 57,
+      "took": {
+        "told": 5,
+        "caught_up": 64
+      }
+    },
+    {
+      "how": "hypervisor killed",
+      "second": true,
+      "noticed_ms": 580,
+      "back_ms": 731,
+      "point_age_ms": 530,
+      "refused_first": 0,
+      "fed_again": 47,
+      "compared": 0,
+      "excused": 0,
+      "probe_ms": 0,
+      "replay_ms": 93,
+      "down_ms": 93,
+      "took": {
+        "told": 7,
+        "caught_up": 114
+      }
+    },
+    {
+      "how": "removed",
+      "second": true,
+      "noticed_ms": 111,
+      "back_ms": 184,
+      "point_age_ms": 97,
+      "refused_first": 0,
+      "fed_again": 37,
+      "compared": 0,
+      "excused": 0,
+      "probe_ms": 0,
+      "replay_ms": 42,
+      "down_ms": 42,
+      "took": {
+        "told": 5,
+        "caught_up": 60
+      }
+    },
+    {
+      "how": "reset",
+      "second": true,
+      "noticed_ms": 632,
+      "back_ms": 768,
+      "point_age_ms": 529,
+      "refused_first": 0,
+      "fed_again": 25,
+      "compared": 0,
+      "excused": 0,
+      "probe_ms": 0,
+      "replay_ms": 86,
+      "down_ms": 86,
+      "took": {
+        "told": 6,
+        "caught_up": 110
+      }
+    }
+  ],
+  "verdict": {
+    "ok": true,
+    "answers": 70494,
+    "acknowledged_writes": 64087,
+    "counted": 29132,
+    "lost": 0,
+    "forgotten": 0,
+    "unanswered": 0,
+    "doubled": 0,
+    "connections": 8,
+    "broken": 0,
+    "breaks": 0,
+    "wrong": {},
+    "longest_wait_s": 0.637,
+    "answers_per_second": 1758
+  }
+}
