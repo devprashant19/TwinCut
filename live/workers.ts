@@ -51,7 +51,9 @@ try {
     if (to === from || to === gate) throw new Error(`the machine came back on ${to}`);
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
-    while (!(await alive(from))) await sleep(200);
+    // It counts as alive for a while whatever happens. It is back once it has let go of the old machine.
+    const holds = async () => (await cloud.client.machine.list({ name: "redis" })).some((m) => m.on === from);
+    while ((await holds()) || !(await alive(from))) await sleep(200);
     await kept.next("point", back.at);
     if (standby) await kept.next("second", back.at, 120_000);
     if (over) console.log("the clients were done before the last loss");
