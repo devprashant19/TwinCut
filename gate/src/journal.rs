@@ -489,7 +489,7 @@ impl Journal {
     }
 }
 
-fn write_all(file: &File, entries: impl FnOnce(Sink) -> Result<()>) -> Result<u64> {
+pub fn write_all(file: &File, entries: impl FnOnce(Sink) -> Result<()>) -> Result<u64> {
     let (mut size, mut out) = (0, BufWriter::with_capacity(1 << 20, file));
     entries(&mut |e| {
         let b = frames(&[e]);

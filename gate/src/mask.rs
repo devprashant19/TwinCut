@@ -6,6 +6,9 @@
 //! word on any of these connections: its system took the address away when it gave it the new one.
 //!
 //! It can reach the gate and nothing else, so that nothing it does counts twice. This runs inside the copy, once.
+//!
+//! A copy that is only to be looked at is [sealed](Seal) instead: it keeps the machine's address and the gate's too, so
+//! that all it ever talked to is within itself.
 
 use crate::netlink::{APPEND, NEW, Netlink, PUT, attr, message, nest, text};
 use std::ffi::{CStr, CString};
@@ -36,12 +39,7 @@ impl Mask {
         // The rules come first. With the address but without them, the copy would speak in the machine's name.
         self.rules().map_err(|e| Error::other(format!("the packet rules: {e}")))?;
         let route = Netlink::open(libc::NETLINK_ROUTE)?;
-        let loopback = index_of(c"lo")?;
-        // struct ifaddrmsg: family, prefix, flags, scope, index.
-        let mut address = vec![libc::AF_INET as u8, 32, 0, libc::RT_SCOPE_HOST];
-        address.extend(loopback.to_ne_bytes());
-        address.extend([attr(libc::IFA_LOCAL, &self.face.octets()), attr(libc::IFA_ADDRESS, &self.face.octets())].concat());
-        route.change(libc::RTM_NEWADDR, PUT, &address).map_err(|e| Error::other(format!("the address: {e}")))?;
+        settle(&route, self.face)?;
         self.way(&route, index).map_err(|e| Error::other(format!("the way to the gate: {e}")))
     }
 
@@ -77,52 +75,115 @@ impl Mask {
         route.change(libc::RTM_NEWROUTE, PUT, &m)
     }
 
-    /// Three rules, in place of those that were there: a point of a masked copy brings them along.
     fn rules(&self) -> Result<()> {
-        const NEW_TABLE: u16 = 0;
-        const DROP_TABLE: u16 = 2;
-        const NEW_CHAIN: u16 = 3;
-        const NEW_RULE: u16 = 6;
-        const PREROUTING: u32 = 0;
-        const POSTROUTING: u32 = 4;
-        const SOURCE: u32 = 12;
-        const DESTINATION: u32 = 16;
-        let mut batch = Vec::new();
-        let mut number = 0;
-        let mut put = |kind: u16, flags: u16, body: Vec<Vec<u8>>| {
-            number += 1;
-            let subsystem = (libc::NFNL_SUBSYS_NFTABLES as u16) << 8;
-            batch.extend(message(
-                subsystem | kind,
-                flags | libc::NLM_F_ACK as u16,
-                number,
-                &[head(libc::AF_INET as u8, 0), body.concat()].concat(),
-            ));
-        };
-        let table = || text(1, TABLE);
-        // So that it can be removed whether it is there or not.
-        put(NEW_TABLE, NEW & !(libc::NLM_F_EXCL as u16), vec![table()]);
-        put(DROP_TABLE, 0, vec![table()]);
-        put(NEW_TABLE, NEW, vec![table()]);
-        for (name, hook, priority) in [("in", PREROUTING, -300i32), ("out", POSTROUTING, 300)] {
-            let hook = nest(4, &[attr(1, &hook.to_be_bytes()), attr(2, &priority.to_be_bytes())]);
-            put(NEW_CHAIN, NEW, vec![table(), text(3, name), hook, text(7, "filter")]);
-        }
-        let mut rule = |chain: &str, steps: &[Vec<u8>]| put(NEW_RULE, APPEND, vec![table(), text(2, chain), nest(4, steps)]);
         let swap = |at: u32, was: Ipv4Addr, now: Ipv4Addr| [vec![load(at), equals(true, &was.octets())], write(at, now)].concat();
-        let outside = || vec![leaves_by(), equals(false, &1u32.to_ne_bytes())];
-        rule("in", &swap(DESTINATION, self.own, self.face));
+        let mut rules = vec![(IN, swap(DESTINATION, self.own, self.face))];
         if !self.open {
-            rule("out", &[outside(), vec![load(DESTINATION), equals(false, &self.gate.octets()), drop_it()]].concat());
+            rules.push((OUT, [outside(), vec![load(DESTINATION), equals(false, &self.gate.octets()), drop_it()]].concat()));
         }
-        rule("out", &[outside(), swap(SOURCE, self.face, self.own)].concat());
-        let sum = number;
-        let edge = |kind: i32| message(kind as u16, 0, 0, &head(libc::AF_UNSPEC as u8, libc::NFNL_SUBSYS_NFTABLES as u16));
-        let filter = Netlink::open(libc::NETLINK_NETFILTER)?;
-        filter.send(&[edge(libc::NFNL_MSG_BATCH_BEGIN), batch, edge(libc::NFNL_MSG_BATCH_END)].concat())?;
-        // All of it is done or nothing, and the first complaint says why.
-        (0..sum).try_for_each(|_| filter.hear().map(drop))
+        rules.push((OUT, [outside(), swap(SOURCE, self.face, self.own)].concat()));
+        lay_down(&rules)
     }
+}
+
+/// Cuts a copy off from the network. Whoever wants to look at it can still connect to it, but it calls nobody.
+pub struct Seal {
+    /// The address of the machine that it is a copy of.
+    pub face: Ipv4Addr,
+    /// The gate's, which its connections lead to.
+    pub gate: Ipv4Addr,
+}
+
+impl Seal {
+    pub fn put_on(&self) -> Result<()> {
+        for (what, value) in [("arp_ignore", "1"), ("arp_announce", "2")] {
+            std::fs::write(format!("/proc/sys/net/ipv4/conf/all/{what}"), value)?;
+        }
+        // The rules come first here too, and the machine's address last: without that one, no connection can speak yet.
+        self.rules().map_err(|e| Error::other(format!("the packet rules: {e}")))?;
+        let route = Netlink::open(libc::NETLINK_ROUTE)?;
+        settle(&route, self.gate)?;
+        settle(&route, self.face)?;
+        // Its calls to services come from the machine's address, as they did.
+        let mut m = vec![libc::AF_INET as u8, 32, 0, 0, libc::RT_TABLE_LOCAL, libc::RTPROT_KERNEL, libc::RT_SCOPE_HOST, libc::RTN_LOCAL];
+        m.extend(0u32.to_ne_bytes());
+        let by = index_of(c"lo")?.to_ne_bytes();
+        m.extend(
+            [attr(libc::RTA_DST, &self.gate.octets()), attr(libc::RTA_OIF, &by), attr(libc::RTA_PREFSRC, &self.face.octets())].concat(),
+        );
+        route.change(libc::RTM_NEWROUTE, PUT, &m).map_err(|e| Error::other(format!("the way to the gate: {e}")))
+    }
+
+    fn rules(&self) -> Result<()> {
+        const SYN: u8 = crate::sys::SYN;
+        const ACK: u8 = crate::sys::ACK;
+        const TCP: [u8; 1] = [libc::IPPROTO_TCP as u8];
+        // A connection that has no socket on the other side yet would hear a reset from the copy's own kernel.
+        let own_resets = [
+            vec![leaves_by(), equals(true, &1u32.to_ne_bytes()), load(SOURCE), equals(true, &self.gate.octets())],
+            vec![about(PROTOCOL), equals(true, &TCP), flags(crate::sys::RST), equals(false, &[0])],
+            vec![about(MARK), equals(false, &crate::sys::MARK.to_ne_bytes()), drop_it()],
+        ];
+        let others = [outside(), vec![about(PROTOCOL), equals(false, &TCP), drop_it()]];
+        let calls = [outside(), vec![flags(SYN | ACK), equals(true, &[SYN]), drop_it()]];
+        let as_the_machine = [outside(), vec![load(SOURCE), equals(true, &self.face.octets()), drop_it()]];
+        lay_down(&[(OUT, own_resets.concat()), (OUT, others.concat()), (OUT, calls.concat()), (OUT, as_the_machine.concat())])
+    }
+}
+
+/// Gives the loopback this address as well.
+fn settle(route: &Netlink, address: Ipv4Addr) -> Result<()> {
+    // struct ifaddrmsg: family, prefix, flags, scope, index.
+    let mut m = vec![libc::AF_INET as u8, 32, 0, libc::RT_SCOPE_HOST];
+    m.extend(index_of(c"lo")?.to_ne_bytes());
+    m.extend([attr(libc::IFA_LOCAL, &address.octets()), attr(libc::IFA_ADDRESS, &address.octets())].concat());
+    route.change(libc::RTM_NEWADDR, PUT, &m).map_err(|e| Error::other(format!("the address {address}: {e}")))
+}
+
+/// Where a rule belongs: to what comes in, or to what goes out.
+type Chain = (&'static str, u32, i32);
+const IN: Chain = ("in", 0, -300);
+const OUT: Chain = ("out", 4, 300);
+
+const SOURCE: u32 = 12;
+const DESTINATION: u32 = 16;
+
+/// Puts these rules in place of those that were there: a point of a masked copy brings them along.
+fn lay_down(rules: &[(Chain, Vec<Vec<u8>>)]) -> Result<()> {
+    const NEW_TABLE: u16 = 0;
+    const DROP_TABLE: u16 = 2;
+    const NEW_CHAIN: u16 = 3;
+    const NEW_RULE: u16 = 6;
+    let mut batch = Vec::new();
+    let mut number = 0;
+    let mut put = |kind: u16, flags: u16, body: Vec<Vec<u8>>| {
+        number += 1;
+        let subsystem = (libc::NFNL_SUBSYS_NFTABLES as u16) << 8;
+        batch.extend(message(
+            subsystem | kind,
+            flags | libc::NLM_F_ACK as u16,
+            number,
+            &[head(libc::AF_INET as u8, 0), body.concat()].concat(),
+        ));
+    };
+    let table = || text(1, TABLE);
+    // So that it can be removed whether it is there or not.
+    put(NEW_TABLE, NEW & !(libc::NLM_F_EXCL as u16), vec![table()]);
+    put(DROP_TABLE, 0, vec![table()]);
+    put(NEW_TABLE, NEW, vec![table()]);
+    for (name, hook, priority) in [IN, OUT] {
+        let hook = nest(4, &[attr(1, &hook.to_be_bytes()), attr(2, &priority.to_be_bytes())]);
+        put(NEW_CHAIN, NEW, vec![table(), text(3, name), hook, text(7, "filter")]);
+    }
+    for ((chain, ..), steps) in rules {
+        put(NEW_RULE, APPEND, vec![table(), text(2, chain), nest(4, steps)]);
+    }
+    let sum = number;
+    let edge = |kind: i32| message(kind as u16, 0, 0, &head(libc::AF_UNSPEC as u8, libc::NFNL_SUBSYS_NFTABLES as u16));
+    let filter = Netlink::open(libc::NETLINK_NETFILTER)?;
+    filter.send(&[edge(libc::NFNL_MSG_BATCH_BEGIN), batch, edge(libc::NFNL_MSG_BATCH_END)].concat())?;
+    // All of it is done or nothing, and the first complaint says why.
+    (0..sum).try_for_each(|_| filter.hear().map(drop))
 }
 
 /// struct nfgenmsg: family, version, subsystem.
@@ -164,9 +225,31 @@ fn write(at: u32, address: Ipv4Addr) -> Vec<Vec<u8>> {
     vec![value, step("payload", &[place.concat(), sums.concat()])]
 }
 
+const MARK: u32 = 3;
+const INDEX_OUT: u32 = 5;
+const PROTOCOL: u32 = 16;
+
+/// Loads something that the kernel knows of the packet.
+fn about(what: u32) -> Vec<u8> {
+    step("meta", &[number(2, what), number(1, REGISTER)])
+}
+
 fn leaves_by() -> Vec<u8> {
-    const INDEX_OUT: u32 = 5;
-    step("meta", &[number(2, INDEX_OUT), number(1, REGISTER)])
+    about(INDEX_OUT)
+}
+
+/// Goes on only if the packet leaves the copy.
+fn outside() -> Vec<Vec<u8>> {
+    vec![leaves_by(), equals(false, &1u32.to_ne_bytes())]
+}
+
+/// Loads these of the packet's TCP flags.
+fn flags(these: u8) -> Vec<u8> {
+    const TRANSPORT_HEADER: u32 = 2;
+    const AT: u32 = 13;
+    let load = step("payload", &[number(1, REGISTER), number(2, TRANSPORT_HEADER), number(3, AT), number(4, 1)]);
+    let only = [number(1, REGISTER), number(2, REGISTER), number(3, 1), nest(4, &[attr(1, &[these])]), nest(5, &[attr(1, &[0])])];
+    [load, step("bitwise", &only)].concat()
 }
 
 fn drop_it() -> Vec<u8> {

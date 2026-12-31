@@ -13,7 +13,7 @@ sh("mount --make-rprivate /; mount -t tmpfs t /run; ip link set lo up")
 
 class Lab:
     def __init__(self, *flags):
-        self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []
+        self.dir = tempfile.mkdtemp(prefix="gate-"); self.n = 0; self.flags = flags; self.charges = []; self.scenes = []
         self.machine = self.second = None; self.box = 2; self.house(); self.wire(); self.machine = self.start(); self.gate = self.start_gate()
         self.server = socket.create_server(("10.77.0.1", 9001)); threading.Thread(target=self.serve, daemon=True).start()
     def house(self):
@@ -48,9 +48,9 @@ class Lab:
         # A machine from a point has its connections from the first moment. This one has to make them first.
         while p.poll() is None and not os.path.exists(self.dir + "/up"): time.sleep(.005)
         os.remove(self.dir + "/up"); return p
+    def gate_words(self): return [GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001"]
     def start_gate(self, *more):
-        p = subprocess.Popen(["ip", "netns", "exec", "gate", GATE, "run", "--machine", "10.77.1.2", "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001",
-                              "--control", self.dir + "/ctl", *self.flags, *more], stderr=open(self.dir + "/gate.err", "a"))
+        p = subprocess.Popen(["ip", "netns", "exec", "gate", *self.gate_words(), "--control", self.dir + "/ctl", *self.flags, *more], stderr=open(self.dir + "/gate.err", "a"))
         for _ in range(100):
             if os.path.exists(self.dir + "/ctl"): break
             time.sleep(.02)
@@ -102,6 +102,7 @@ class Lab:
     def close(self):
         for p in filter(None, (self.gate, self.machine, self.second)):
             p.kill(); p.wait()
+        for p, box in self.scenes: p.kill(); p.wait(); sh(f"ip netns pids {box} | xargs -r kill")
         self.server.shutdown(2); self.server.close(); sh("for n in gate box box3 box4; do ip netns del $n; done; ip link del c0", ok=True); time.sleep(.05)
         for f in ("gate.err", "machine.err"):
             t = open(f"{self.dir}/{f}").read()
@@ -119,8 +120,8 @@ def mask(box, card, own):
            + change("ingress", "dst", own, "10.77.1.2") + change("egress", "src", "10.77.1.2", own) + f"ip -n {box} addr add 10.77.1.2/32 dev lo; ip -n {box} route add 10.77.1.1/32 dev {card} src 10.77.1.2")
 by_hand = False
 
-def talk(*q, s=None, at=("10.77.0.2", 6379)):
-    s = s or socket.create_connection(at, timeout=15); s.sendall(b"*%d\r\n" % len(q) + b"".join(b"$%d\r\n%s\r\n" % (len(str(x)), str(x).encode()) for x in q)); return s
+def talk_bytes(*q): return b"*%d\r\n" % len(q) + b"".join(b"$%d\r\n%s\r\n" % (len(str(x)), str(x).encode()) for x in q)
+def talk(*q, s=None, at=("10.77.0.2", 6379)): s = s or socket.create_connection(at, timeout=15); s.sendall(talk_bytes(*q)); return s
 def hear(s, end=b"\r\n"):
     b = b""
     while not b.endswith(end): 
@@ -566,6 +567,42 @@ def beside_ahead(l):
     time.sleep(.5); r = l.ctl("status"); assert r["second"], r; r = l.change(); assert r["state"] == "live", r
     while got < 60_000_000 + 13: got += len(b.recv(1 << 20))
     talk("INCR", "a", s=b); assert hear(b) == b":2\r\n"; return f"{got} bytes, {r['recovery']}"
+def scene(l, p, *moment, n=3, sure=True):
+    # A copy in a place of its own, without the address that its connections have, as after a restore elsewhere.
+    past = json.loads(subprocess.run([GATE, "slice", "--log", l.dir + "/log", "--to", l.dir + "/slice", *map(str, moment)], capture_output=True, text=True, check=True).stdout); assert past["point"] == p, past
+    box, card, inner = l.names(n); sh(f"ip netns add {box}; ip -n {box} link set lo up; ip -n {box} addr add 10.77.1.2/32 dev lo; ip -n {box} route add 10.77.1.1/32 dev lo"); m = l.start("--from", p, n=n)
+    sh(f"ip -n {box} addr del 10.77.1.2/32 dev lo; ip -n {box} route del 10.77.1.1/32; ip -n gate link add {card} type veth peer name {inner}; ip -n gate link set {inner} netns {box}; ip -n gate addr add 10.77.{n}.1/24 dev {card}; ip -n gate link set {card} up; ip -n {box} addr add 10.77.{n}.2/24 dev {inner}; ip -n {box} link set {inner} up; ip -n {box} route add default via 10.77.{n}.1", ok=True)
+    r = subprocess.run(["ip", "netns", "exec", box, *l.gate_words(), "--log", l.dir + "/slice", "--inside", p], capture_output=True, text=True)
+    assert not sure or r.returncode == 0, r.stderr; l.scenes.append((m, box)); return past, json.loads(r.stdout) if r.stdout else r.stderr
+def within(box, *q): r = subprocess.run(["ip", "netns", "exec", box, sys.executable, "-c", f"import socket; s=socket.create_connection(('10.77.1.2',6379),2); s.sendall({talk_bytes(*q)!r}); print(s.recv(1<<16).decode().split(chr(13)+chr(10))[-2])"], capture_output=True, text=True); return (r.stdout or r.stderr).split(chr(10))[-2]
+def unscene(l): m, box = l.scenes.pop(); m.kill(); m.wait(); sh(f"ip netns pids {box} | xargs -r kill; sleep .05; ip netns del {box}")
+def looked_at(l):
+    "right before any request a copy of its own shows how things stood, while the machine goes on and hears nothing of it"
+    l.clients(seconds=7); time.sleep(.5); s = talk("SET", "note", "good"); hear(s); p = l.point(); time.sleep(.8); hear(talk("INCR", "own", s=s)); hear(talk("PAY", "one", s=s)); hear(talk("SET", "note", "spoiled", s=s)); hear(talk("PAY", "two", s=s)); time.sleep(.8)
+    past, said = scene(l, p, "--before", b"spoiled".hex()); assert past["next"]["text"].endswith("$7\\r\\nspoiled\\r\\n"), past; notes = [within("box3", "GET", "note"), within("box3", "INCR", "own")]; assert notes == ["good", ":2"], notes
+    # It would call the payment service, which is nowhere here.
+    assert "TimeoutError" in within("box3", "PAY", "three") and l.charges == ["one", "two"], l.charges; assert hear(talk("GET", "note", s=s)) == b"$7\r\nspoiled\r\n" and hear(talk("INCR", "own", s=s)) == b":2\r\n"
+    past, _ = scene(l, p, n=4); assert past["next"] is None and within("box4", "GET", "note") == "spoiled"; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {said}"
+def sealed(l):
+    "a copy that is looked at calls nobody, and whoever wants to look can still call it"
+    s = talk("INCR", "a"); hear(s); p = l.point(); hear(talk("INCR", "a", s=s)); scene(l, p); say = "import socket\nl=socket.create_server(('0.0.0.0',700))\nwhile True: s,a=l.accept(); s.sendall(a[0].encode()); s.close()"; who = "import socket; print(socket.create_connection(('{}',700),1).recv(99).decode())"
+    run = lambda box, what: subprocess.Popen(["ip", "netns", "exec", box, sys.executable, "-c", what], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); there = [run(box, say) for box in ("gate", "box3")]
+    try:
+        time.sleep(.3); out, inn = run("box3", who.format("10.77.3.1")).communicate()[0], run("gate", who.format("10.77.3.2")).communicate()[0]; assert (out, inn) == ("", "10.77.3.1\n"), (out, inn)
+        ask = "import socket; s=socket.socket(2,2); s.sendto(b'x',('10.77.3.1',53))"; before = int(sh("ip netns exec gate cat /sys/class/net/g3/statistics/rx_packets")); run("box3", ask).wait(); time.sleep(.1); assert int(sh("ip netns exec gate cat /sys/class/net/g3/statistics/rx_packets")) == before; return "no call and no datagram got out"
+    finally: [t.kill() or t.wait() for t in there]
+def found(l):
+    "among all that was asked since a point, the one request that spoiled something is found by looking at half of what is left each time; then the machine goes back to right before it"
+    l.clients(seconds=4); s = talk("SET", "note", "good"); hear(s); time.sleep(.3); p = l.point(); r = l.ctl("pin", p, "60"); assert "no point" in l.ctl("pin", "p9", "60")["error"] and l.ctl("forget", p)["points"] == r["points"] and r["pinned"] == [p], r; time.sleep(1 + random.random()); hear(talk("SET", "note", "spoiled", s=s)); hear(talk("INCR", "own", s=s)); l.load.wait(); log = l.dir + "/kept"; shutil.copy(l.dir + "/log", log)
+    inputs = lambda after, below, pick=1: json.loads(subprocess.run([GATE, "inputs", "--log", log, "--after", str(after), "--below", str(below), "--pick", str(pick)], capture_output=True, text=True, check=True).stdout)
+    good_at, bad_at, looks, of = 0, 1 << 62, 0, inputs(0, 1 << 62)["count"]; three = inputs(0, 1 << 62, 3); places = [i["lsn"] for i in [three["first"], *three["inputs"]]]; assert len(set(places)) == 4 and places == sorted(places), places
+    while (m := inputs(good_at, bad_at))["count"]:
+        [it] = m["inputs"]; scene(l, p, "--at", it["lsn"]); looks += 1; fine = within("box3", "GET", "note") == "good"; unscene(l)
+        if fine: good_at, last = it["lsn"], it
+        else: bad_at = it["lsn"]
+    it = last
+    assert "spoiled" in it["text"], it; good(l.verdict(), l); r = l.ctl("rewind", "at", str(it["lsn"])); assert r["state"] == "lost" and str(it["lsn"]) in r["why"], r
+    l.die(); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live" and hear(talk("GET", "note")) == b"$4\r\ngood\r\n", r; return f"request {it['lsn']} of {of}, after {looks} looks: {it['text']}"
 def masked(l):
     "a copy speaks to the gate as the machine and is known by its own address; others it reaches only once it is the machine"
     l.place(3)
@@ -578,7 +615,7 @@ def masked(l):
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
-             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[],
+             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
              held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
