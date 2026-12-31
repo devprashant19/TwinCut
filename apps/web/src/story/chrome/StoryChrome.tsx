@@ -15,9 +15,9 @@ export const STORY_NAV_TARGETS: StoryNavTarget[] = [
   { id: "overview", label: "Overview", at: 0.0 },
   { id: "failover", label: "Failover", at: 0.47 },
   { id: "experiment", label: "Experiment", at: 0.57 },
-  { id: "live", label: "Live Replay", at: 0.67 },
+  { id: "live", label: "Recorded Run", at: 0.67 },
   { id: "faults", label: "Fault Lab", at: 0.76 },
-  { id: "demo", label: "Live Demo", at: 0.85 },
+  { id: "demo", label: "Simulation", at: 0.85 },
 ];
 
 export interface StoryChromeHandle {
@@ -75,8 +75,8 @@ export function StoryChrome({ ref, onJump }: { ref?: Ref<StoryChromeHandle>; onJ
           </span>
         </nav>
 
-        <Link href="/experiment" className="s-btn s-btn-primary">
-          Open the console
+        <Link href="/failover" className="s-btn s-btn-primary">
+          See the runs
           <ArrowRight size={15} />
         </Link>
       </header>

@@ -2,8 +2,22 @@
 
 import React, { useState } from "react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
+import { count, runNumber, seconds } from "../../lib/format";
 
 type TabId = "redis-full" | "redis-300" | "postgres" | "orders" | "speed";
+
+const WAYS: Record<string, string> = {
+  direct: "straight to Redis",
+  strict: "through the gate",
+  free: "with --turns free",
+  "strict-sync": "with --sync",
+};
+
+/** The middle one of the rounds with eight connections. */
+function coresFigure(where: string): number {
+  const all = LIVE_EVIDENCE.cores.rows.filter((r) => r.where === where && r.connections === 8).map((r) => r.requests_per_second);
+  return Math.round(all.sort((a, b) => a - b)[all.length >> 1] ?? 0);
+}
 
 export function FailoverLabView({ compact = false }: { compact?: boolean }) {
   const [tab, setTab] = useState<TabId>("redis-full");
@@ -13,19 +27,19 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, minWidth: 0 }}>
         <div style={{ minWidth: 0 }}>
-          <span className="s-label">GATE + KEEPER LIVE BENCHMARKS</span>
+          <span className="s-label">RECORDED RUNS ON VIRTAX</span>
           <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.5vw, 24px)" : "clamp(22px, 4.2vw, 34px)", marginTop: 4 }}>
-            TCP Failover &amp; Workload Verification
+            What clients saw when the machine was lost
           </h2>
         </div>
-        <div className="segmented" role="tablist" aria-label="Benchmark suites">
+        <div className="segmented" role="tablist" aria-label="Recorded runs">
           {(
             [
-              ["redis-full", "Redis Full-Load"],
-              ["redis-300", "300x Kills"],
+              ["redis-full", "Redis, Full Load"],
+              ["redis-300", "300 Losses"],
               ["postgres", "Postgres 17"],
               ["orders", "Node Orders"],
-              ["speed", "Throughput & Affinity"],
+              ["speed", "Throughput"],
             ] as const
           ).map(([id, label]) => (
             <button key={id} type="button" data-active={tab === id} onClick={() => setTab(id)}>
@@ -39,25 +53,25 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
         <div style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
             <div className="tc-card">
-              <div className="s-label">Acknowledged Writes</div>
-              <div style={{ fontSize: 28, fontFamily: "var(--font-mono)", color: "var(--tc-neon)" }}>
-                {e.fullStrict.verdict.acknowledged_writes.toLocaleString()}
+              <div className="s-label">Writes Told</div>
+              <div style={{ fontSize: "clamp(20px, 5.2vw, 28px)", fontFamily: "var(--font-mono)", color: "var(--tc-neon)" }}>
+                {count(e.fullStrict.verdict.acknowledged_writes)}
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-3)" }}>Full gate throughput ({e.fullStrict.answers_per_second} ans/s)</div>
+              <div style={{ fontSize: 12, color: "var(--text-3)" }}>{count(e.fullStrict.answers_per_second)} answers a second</div>
             </div>
             <div className="tc-card">
               <div className="s-label">Lost / Doubled</div>
-              <div style={{ fontSize: 28, fontFamily: "var(--font-mono)", color: "var(--tc-cyan)" }}>
+              <div style={{ fontSize: "clamp(20px, 5.2vw, 28px)", fontFamily: "var(--font-mono)", color: "var(--tc-cyan)" }}>
                 {e.fullStrict.verdict.lost} / {e.fullStrict.verdict.doubled}
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-3)" }}>Ordinary restore lost {e.plain.verdict.forgotten?.toLocaleString()}</div>
+              <div style={{ fontSize: 12, color: "var(--text-3)" }}>Ordinary restore: {count(e.plain.verdict.forgotten ?? 0)} (other run)</div>
             </div>
             <div className="tc-card">
-              <div className="s-label">Broken Sockets</div>
-              <div style={{ fontSize: 28, fontFamily: "var(--font-mono)", color: "var(--tc-teal)" }}>
-                {e.fullStrict.verdict.broken} / {e.fullStrict.verdict.connections}
+              <div className="s-label">Connections Broken</div>
+              <div style={{ fontSize: "clamp(20px, 5.2vw, 28px)", fontFamily: "var(--font-mono)", color: "var(--tc-teal)" }}>
+                {e.fullStrict.verdict.breaks} / {e.fullStrict.verdict.connections}
               </div>
-              <div style={{ fontSize: 12, color: "var(--text-3)" }}>Longest wait {e.fullStrict.verdict.longest_wait_s} s</div>
+              <div style={{ fontSize: 12, color: "var(--text-3)" }}>Longest wait {e.fullStrict.verdict.longest_wait_s.toFixed(1)} s</div>
             </div>
           </div>
 
@@ -65,27 +79,31 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
             <table className="tc-matrix">
               <thead>
                 <tr>
-                  <th>Failure Trigger</th>
+                  <th>Loss</th>
                   <th>Point Age</th>
-                  <th>Back In</th>
+                  <th>Back After</th>
                   <th>Replay</th>
-                  <th>Re-Fed Bytes</th>
-                  <th>Compared Bytes</th>
+                  <th>Bytes Fed</th>
+                  <th>Bytes Compared</th>
                 </tr>
               </thead>
               <tbody>
                 {e.fullStrict.rounds.map((r, i) => (
                   <tr key={`${r.how}-${i}`}>
                     <td>{r.how}</td>
-                    <td className="mono">{(r.point_age_ms / 1000).toFixed(1)} s</td>
-                    <td className="mono" style={{ color: "var(--tc-neon)" }}>{(r.back_ms / 1000).toFixed(1)} s</td>
-                    <td className="mono">{(r.replay_ms / 1000).toFixed(2)} s</td>
-                    <td className="mono">{r.fed_again.toLocaleString()}</td>
-                    <td className="mono">{r.compared.toLocaleString()}</td>
+                    <td className="mono">{seconds(r.point_age_ms)}</td>
+                    <td className="mono" style={{ color: "var(--tc-neon)" }}>{seconds(r.back_ms)}</td>
+                    <td className="mono">{seconds(r.replay_ms)}</td>
+                    <td className="mono">{count(r.fed_again)}</td>
+                    <td className="mono">{count(r.compared)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+          <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
+            Redis with nothing on disk, eight clients that ask again as soon as they have an answer, and a point every{" "}
+            {e.fullStrict.every_ms / 1000} seconds. One virtual server, run {runNumber(e.fullStrict.run)}.
           </div>
         </div>
       )}
@@ -94,7 +112,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
         <div className="tc-card" style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 20 }}>
             <div>
-              <div className="s-label">Consecutive Recoveries</div>
+              <div className="s-label">Losses in a Row</div>
               <div style={{ fontSize: 32, fontFamily: "var(--font-mono)", color: "var(--tc-neon)" }}>
                 {e.longStrict.recovered} / {e.longStrict.asked_for}
               </div>
@@ -102,18 +120,27 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
             <div>
               <div className="s-label">Writes Told</div>
               <div style={{ fontSize: 32, fontFamily: "var(--font-mono)", color: "var(--tc-cyan)" }}>
-                {e.longStrict.verdict.acknowledged_writes.toLocaleString()}
+                {count(e.longStrict.verdict.acknowledged_writes)}
               </div>
             </div>
             <div>
-              <div className="s-label">Median / Max Back</div>
+              <div className="s-label">Back After, Median / Longest</div>
               <div style={{ fontSize: 32, fontFamily: "var(--font-mono)" }}>
-                {(e.longStrict.median_back_ms / 1000).toFixed(2)} s / {(e.longStrict.max_back_ms / 1000).toFixed(2)} s
+                {seconds(e.longStrict.median_back_ms)} / {seconds(e.longStrict.max_back_ms)}
               </div>
             </div>
           </div>
           <p className="s-body">
-            Zero dropped connections across 300 consecutive kills (kernel panic, hypervisor kill, forced remove, reset) on 8 persistent client sockets (`--turns strict`, `--every 4`). Contrast `--turns free`: {e.longFree.recovered} of {e.longFree.asked_for} refused on divergent replay.
+            Eight clients kept their connections while the machine was lost {e.longStrict.recovered} times in turn by kernel
+            panic, killed hypervisor, removal and reset: {e.longStrict.verdict.breaks} of {e.longStrict.verdict.connections}{" "}
+            connections broken, {e.longStrict.verdict.lost} writes lost, {e.longStrict.verdict.doubled} doubled. The load was
+            light, {e.longStrict.verdict.answers_per_second} answers a second in all, with one request at a time and a point
+            every 4 seconds. The first of these losses needed a second try. Run {runNumber(e.longStrict.run)}.
+          </p>
+          <p className="s-body">
+            With <code>--turns free</code>, a run planned for {e.longFree.asked_for} losses came back from{" "}
+            {e.longFree.recovered}. At the next one the requests had raced another way, every point was refused, and the clients
+            got no more answers. {e.longFree.verdict.lost} of the writes they had been told of were lost.
           </p>
         </div>
       )}
@@ -122,64 +149,80 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
         <div className="tc-card" style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <div>
-              <div className="s-label">--turns strict (4 kills)</div>
+              <div className="s-label">--turns strict (4 losses)</div>
               <div style={{ fontSize: 24, fontFamily: "var(--font-mono)", color: "var(--tc-neon)" }}>
-                {e.pgStrict.verdict.pgbench_counted} / {e.pgStrict.verdict.history_holds} txns
+                {count(e.pgStrict.verdict.pgbench_counted)} / {count(e.pgStrict.verdict.history_holds)}
               </div>
               <div style={{ fontSize: 13, color: "var(--text-2)" }}>
-                {Math.round(e.pgStrict.transactions_per_second.gated)} gated vs {Math.round(e.pgStrict.transactions_per_second.direct)} direct TPS · 0 clients aborted
+                {count(Math.round(e.pgStrict.transactions_per_second.gated))} transactions a second, {count(Math.round(e.pgStrict.transactions_per_second.direct))} without the gate · {e.pgStrict.verdict.clients_aborted} clients cut off
               </div>
             </div>
             <div>
-              <div className="s-label">--turns free (4 kills)</div>
+              <div className="s-label">--turns free (4 losses)</div>
               <div style={{ fontSize: 24, fontFamily: "var(--font-mono)", color: "var(--tc-cyan)" }}>
-                {e.pgFree.verdict.pgbench_counted} / {e.pgFree.verdict.history_holds} txns
+                {count(e.pgFree.verdict.pgbench_counted)} / {count(e.pgFree.verdict.history_holds)}
               </div>
               <div style={{ fontSize: 13, color: "var(--text-2)" }}>
-                {Math.round(e.pgFree.transactions_per_second.gated)} gated vs {Math.round(e.pgFree.transactions_per_second.direct)} direct TPS · open temp-table txns [{e.pgStrict.verdict.open_transaction_told.join(", ")}] kept
+                {count(Math.round(e.pgFree.transactions_per_second.gated))} transactions a second, {count(Math.round(e.pgFree.transactions_per_second.direct))} without the gate · {e.pgFree.verdict.clients_aborted} clients cut off
               </div>
             </div>
           </div>
+          <p className="s-body">
+            Transactions that pgbench counted, and rows that its history table holds: Postgres 17, eight clients. In both runs a
+            transaction that had made a temporary table before the first loss was still open after the last one, and committed.
+          </p>
         </div>
       )}
 
       {tab === "orders" && (
         <div className="tc-card" style={{ display: "grid", gap: 10 }}>
-          <div className="s-label">{e.orders.software}</div>
+          <div className="s-label">{e.orders.software} · {e.orders.rounds.length} losses</div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10 }}>
-            <div><strong>Confirmed</strong><div className="mono" style={{ fontSize: 24, color: "var(--tc-neon)" }}>{e.orders.verdict.confirmed}</div></div>
-            <div><strong>Charges</strong><div className="mono" style={{ fontSize: 24, color: "var(--tc-cyan)" }}>{e.orders.verdict.charges}</div></div>
+            <div><strong>Orders Confirmed</strong><div className="mono" style={{ fontSize: 24, color: "var(--tc-neon)" }}>{count(e.orders.verdict.confirmed)}</div></div>
+            <div><strong>Cards Charged</strong><div className="mono" style={{ fontSize: 24, color: "var(--tc-cyan)" }}>{count(e.orders.verdict.charges)}</div></div>
             <div><strong>Charged Twice</strong><div className="mono" style={{ fontSize: 24, color: "var(--tc-neon)" }}>{e.orders.verdict.charged_twice}</div></div>
-            <div><strong>Broken Sockets</strong><div className="mono" style={{ fontSize: 24 }}>{e.orders.verdict.broken_connections}</div></div>
+            <div><strong>Connections Broken</strong><div className="mono" style={{ fontSize: 24 }}>{e.orders.verdict.broken_connections}</div></div>
           </div>
         </div>
       )}
 
       {tab === "speed" && (
-        <div className="tc-card tc-table-wrap">
-          <div className="s-label" style={{ marginBottom: 8 }}>Throughput Cost · speed.json ({e.speed.worker})</div>
-          <table className="tc-matrix">
-            <thead>
-              <tr>
-                <th>Mode</th>
-                <th>Clients × Pipe</th>
-                <th>Req / s</th>
-                <th>p50 (ms)</th>
-                <th>p99 (ms)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {e.speed.rows.map((r, i) => (
-                <tr key={i}>
-                  <td>{r.way}</td>
-                  <td className="mono">{r.connections} × {r.pipeline}</td>
-                  <td className="mono" style={{ color: r.way === "strict" ? "var(--tc-cyan)" : "var(--text)" }}>{r.requests_per_second.toLocaleString()}</td>
-                  <td className="mono">{r.p50_ms}</td>
-                  <td className="mono">{r.p99_ms}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div style={{ display: "grid", gap: 12 }}>
+          {[
+            { of: e.speed, file: "speed.json", note: "" },
+            { of: e.speedElsewhere, file: "speed-elsewhere.json", note: ", with an older build of the gate" },
+          ].map(({ of, file, note }) => (
+            <div key={file} className="tc-card tc-table-wrap">
+              <div className="s-label" style={{ marginBottom: 8 }}>What It Costs · {of.worker} · {file}{note}</div>
+              <table className="tc-matrix">
+                <thead>
+                  <tr>
+                    <th>Way</th>
+                    <th>Connections × Requests at a Time</th>
+                    <th>Requests a Second</th>
+                    <th>p50 (ms)</th>
+                    <th>p99 (ms)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {of.rows.map((r) => (
+                    <tr key={`${r.way}-${r.connections}-${r.pipeline}`}>
+                      <td>{WAYS[r.way] ?? r.way}</td>
+                      <td className="mono">{r.connections} × {r.pipeline}</td>
+                      <td className="mono" style={{ color: r.way === "strict" ? "var(--tc-cyan)" : "var(--text)" }}>{count(Math.round(r.requests_per_second))}</td>
+                      <td className="mono">{r.p50_ms}</td>
+                      <td className="mono">{r.p99_ms}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
+            Each figure is the middle one of 3 rounds, on virtual servers with two cores for everything. On such an Intel server
+            eight connections got {count(coresFigure("anywhere"))} requests a second, and {count(coresFigure("on one processor"))}{" "}
+            when the test held the gate and the machine on one processor (cores.json). TwinCut has no option for that.
+          </div>
         </div>
       )}
     </div>

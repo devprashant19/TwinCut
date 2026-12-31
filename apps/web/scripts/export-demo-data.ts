@@ -41,7 +41,7 @@ const longStrict = readJson<{
   verdict: Record<string, unknown>;
 }>("long-strict.json");
 
-const plain = readJson<Record<string, unknown>>("plain.json");
+const plain = readJson<{ rounds: number; verdict: Record<string, unknown> }>("plain.json");
 const roundsStrict = readJson<Record<string, unknown>>("rounds-strict.json");
 const roundsFree = readJson<Record<string, unknown>>("rounds-free.json");
 const longFree = readJson<Record<string, unknown>>("long-free.json");
@@ -53,6 +53,7 @@ const rewind = readJson<Record<string, unknown>>("rewind.json");
 const faults = readJson<Record<string, unknown>>("faults.json");
 const workers = readJson<Record<string, unknown>>("workers.json");
 const speed = readJson<{ run: string; commit: string; worker: string; rows: Record<string, unknown>[] }>("speed.json");
+const speedElsewhere = readJson<{ run: string; commit: string; worker: string; rows: Record<string, unknown>[] }>("speed-elsewhere.json");
 const cores = readJson<{ run: string; commit: string; worker: string; rows: Record<string, unknown>[] }>("cores.json");
 const tourRaw = readJson<{ run: string; commit: string; scenes: TourScene[] }>("tour.json");
 
@@ -91,7 +92,7 @@ const bundle = {
   generatedAt: new Date().toISOString(),
   fullStrict,
   longStrict: longStrictStats,
-  plain: { verdict: (plain as { verdict: unknown }).verdict, roundsCount: 12 },
+  plain: { verdict: plain.verdict, roundsCount: plain.rounds },
   roundsStrict: {
     asked_for: (roundsStrict as { asked_for: number }).asked_for,
     recovered: (roundsStrict as { recovered: number }).recovered,
@@ -116,6 +117,7 @@ const bundle = {
   faults,
   workers,
   speed,
+  speedElsewhere,
   cores,
   tour: tourCompact,
 };

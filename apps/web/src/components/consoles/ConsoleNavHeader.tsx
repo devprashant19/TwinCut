@@ -8,10 +8,10 @@ import { TwinCutMark } from "../fx/TwinCutMark";
 
 const LINKS = [
   { href: "/failover", label: "Failover" },
-  { href: "/experiment", label: "Matrix (P0..A2)" },
-  { href: "/live", label: "Live Replay" },
+  { href: "/experiment", label: "Earlier Experiment" },
+  { href: "/live", label: "Recorded Run" },
   { href: "/faults", label: "Fault Lab" },
-  { href: "/demo", label: "Live Demo" },
+  { href: "/demo", label: "Simulation" },
 ];
 
 export function ConsoleNavHeader() {

@@ -8,12 +8,12 @@ export default function DemoPage() {
       <ConsoleNavHeader />
       <main className="tc-shell">
         <div>
-          <span className="s-label">INTERACTIVE LIVE SIMULATOR</span>
+          <span className="s-label">SIMULATION WITH FIGURES FROM RECORDED RUNS</span>
           <h1 className="s-display" style={{ fontSize: "clamp(24px, 4.5vw, 38px)", marginTop: 6 }}>
-            Crash the MicroVM Mid-Stream &amp; Watch TwinCut Splice It Back
+            What Happens When the Machine Is Lost
           </h1>
           <p className="s-body" style={{ marginTop: 8, maxWidth: "70ch" }}>
-            Trigger a kernel panic, hypervisor kill, worker network cut, or accidental FLUSHALL. Watch the client TCP stream stay uninterrupted (Cyan) while Gate replays the log at 2.4x and splices via TCP_REPAIR (Neon Green).
+            This is an animation. Nothing is killed here. Choose a kernel panic, a killed hypervisor, a lost worker or a rewind. The cyan line is a client&apos;s connection: it stays open and waits while a copy is brought up to date (amber), and goes on once the gate has joined the two (green). A rewind breaks the connections.
           </p>
         </div>
         <TwinCutOscilloscope />

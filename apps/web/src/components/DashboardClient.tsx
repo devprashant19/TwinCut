@@ -303,7 +303,7 @@ export function DashboardClient({
         <div>
           <h1 style={{ margin: 0, fontSize: "20px" }}>TwinCut Operator Console</h1>
           <div style={{ color: "var(--muted)", fontSize: "13px" }}>
-            Point-in-time fork recovery rehearsal · Zero automatic promotion
+            The earlier restore experiment: two machines that talk to each other, restored from points of different moments. The gate and the keeper are not part of it.
           </div>
         </div>
         <div className="tc-pills">

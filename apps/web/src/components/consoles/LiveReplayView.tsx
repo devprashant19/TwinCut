@@ -28,9 +28,9 @@ export function LiveReplayView({ compact = false, seen = true }: { compact?: boo
     <div style={{ display: "grid", gap: 14 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, minWidth: 0 }}>
         <div style={{ minWidth: 0 }}>
-          <span className="s-label">RECORDED CLUSTER TOUR REPLAY · evidence/live/tour.json</span>
+          <span className="s-label">RECORDED RUN, REPLAYED · evidence/live/tour.json</span>
           <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.2vw, 22px)" : "clamp(22px, 4.2vw, 32px)", marginTop: 4 }}>
-            Watch Live Recoveries Stream Line-by-Line
+            Four Scenes from a Run on Virtax
           </h2>
         </div>
         <div className="segmented">
@@ -54,7 +54,7 @@ export function LiveReplayView({ compact = false, seen = true }: { compact?: boo
       <div className="tc-card" style={{ display: "grid", gap: 10 }}>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
           <div style={{ fontFamily: "var(--font-mono)", fontSize: 12, color: "var(--tc-cyan)" }}>
-            {scene.name} · {cursor}/{maxCursor} sampled ({scene.totalLines} raw events)
+            {scene.name} · line {cursor} of {maxCursor} shown here ({scene.totalLines} were recorded)
           </div>
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="btn btn-sm" onClick={() => setPlaying((v) => !v)}>

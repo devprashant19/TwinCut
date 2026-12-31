@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, ShieldAlert, Skull, WifiOff, Rewind } from "lucide-react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
+import { count } from "../../lib/format";
 
 type FaultPreset = "panic" | "kill9" | "worker" | "rewind";
 
@@ -12,19 +13,13 @@ interface DemoTick {
   phase: string;
 }
 
-const fullCatchupRatio = (() => {
-  const age = LIVE_EVIDENCE.fullStrict.rounds.reduce((s, r) => s + r.point_age_ms, 0);
-  const rep = LIVE_EVIDENCE.fullStrict.rounds.reduce((s, r) => s + r.replay_ms, 0);
-  return rep > 0 ? (age / rep).toFixed(2) : "2.41";
-})();
-
 const SCRUB_TICKS: DemoTick[] = [
-  { pct: 0.04, label: "01 Healthy Stream", phase: "STEADY" },
-  { pct: 0.22, label: "02 Virtax Point Ready", phase: "POINT" },
-  { pct: 0.36, label: "03 Inject Loss", phase: "FAULT" },
-  { pct: 0.48, label: "04 ISN Pulse & ACK Probe", phase: "PROBE" },
-  { pct: 0.68, label: `05 Log Replay (${fullCatchupRatio}x)`, phase: "REPLAY" },
-  { pct: 0.86, label: "06 TCP_REPAIR Splice", phase: "SPLICE" },
+  { pct: 0.04, label: "01 Running", phase: "STEADY" },
+  { pct: 0.22, label: "02 Point Ready", phase: "POINT" },
+  { pct: 0.36, label: "03 Machine Lost", phase: "FAULT" },
+  { pct: 0.48, label: "04 Noticed", phase: "PROBE" },
+  { pct: 0.68, label: "05 Log Replayed", phase: "REPLAY" },
+  { pct: 0.86, label: "06 Joined Again", phase: "SPLICE" },
 ];
 
 interface FaultSpec {
@@ -33,68 +28,68 @@ interface FaultSpec {
   noticedMs: number | null;
   backMs: number;
   pointAgeMs: number | null;
-  fedAgain: number;
-  compared: number;
-  runWritesTotal: number;
-  metricUnit: string;
-  modeNote: string;
+  /** Of the whole run, not of this loss alone. */
+  writesTold: number;
+  lostNote: string;
+  replayNote: string;
+  backNote: string;
 }
 
+type Round = (typeof LIVE_EVIDENCE.fullStrict.rounds)[number];
+
+/** What the recording says of one loss. */
+function recorded(r: Round, writesTold: number) {
+  return {
+    noticedMs: r.noticed_ms ?? null,
+    backMs: r.back_ms,
+    pointAgeMs: r.point_age_ms,
+    writesTold,
+    replayNote: `Clients wait. The copy is fed ${count(r.fed_again)} bytes again, and ${count(r.compared)} bytes it says are compared`,
+    backNote: `Back ${count(r.back_ms)} ms after the kill. In the whole run: 0 lost, 0 doubled, 0 of 8 connections broken`,
+  };
+}
+
+const fullWrites = LIVE_EVIDENCE.fullStrict.verdict.acknowledged_writes;
 const roundPanic = LIVE_EVIDENCE.fullStrict.rounds[0]!;
-const roundKill9 = LIVE_EVIDENCE.fullStrict.rounds[5] ?? LIVE_EVIDENCE.fullStrict.rounds[1]!;
-const roundWorker = LIVE_EVIDENCE.workers.rounds[2] ?? LIVE_EVIDENCE.workers.rounds[0]!;
+const roundKill9 = LIVE_EVIDENCE.fullStrict.rounds[5]!;
+const roundWorker = LIVE_EVIDENCE.workers.rounds[2]!;
 const rewindVerdict = LIVE_EVIDENCE.rewind.verdict;
 
 const FAULT_META: Record<FaultPreset, FaultSpec> = {
   panic: {
-    title: `Kernel Panic (${roundPanic.how} · full-strict.json #1)`,
-    cmd: "echo c > /proc/sysrq-trigger  # silent guest freeze",
-    noticedMs: roundPanic.noticed_ms ?? 561,
-    backMs: roundPanic.back_ms,
-    pointAgeMs: roundPanic.point_age_ms,
-    fedAgain: roundPanic.fed_again,
-    compared: roundPanic.compared,
-    runWritesTotal: LIVE_EVIDENCE.fullStrict.verdict.acknowledged_writes,
-    metricUnit: "writes acked",
-    modeNote: `pulse.rs detects new ISN hash delta in ${roundPanic.noticed_ms ?? 561}ms`,
+    ...recorded(roundPanic, fullWrites),
+    title: "Kernel panic (full-strict.json, loss 1)",
+    cmd: "echo c > /proc/sysrq-trigger  # in the machine",
+    lostNote: `Noticed after ${roundPanic.noticed_ms} ms. The keeper starts a copy from the newest point`,
   },
   kill9: {
-    title: `Hypervisor Kill (${roundKill9.how} · full-strict.json #6)`,
-    cmd: "kill -9 $(pidof virtax-vmm)  # immediate VM memory loss",
-    noticedMs: roundKill9.noticed_ms ?? 499,
-    backMs: roundKill9.back_ms,
-    pointAgeMs: roundKill9.point_age_ms,
-    fedAgain: roundKill9.fed_again,
-    compared: roundKill9.compared,
-    runWritesTotal: LIVE_EVIDENCE.fullStrict.verdict.acknowledged_writes,
-    metricUnit: "writes acked",
-    modeNote: "Keeper spawns replacement sibling from Virtax point",
+    ...recorded(roundKill9, fullWrites),
+    title: "Hypervisor killed (full-strict.json, loss 6)",
+    cmd: "sudo kill -9 PID  # the process that runs the machine",
+    lostNote: `Noticed after ${roundKill9.noticed_ms} ms. The keeper starts a copy from the newest point`,
   },
   worker: {
-    title: `Worker Lost (${roundWorker.how} · ${roundWorker.from} -> ${roundWorker.to} · workers.json #3)`,
-    cmd: "ip link set dev worker1 down  # cluster quorum eviction",
-    noticedMs: roundWorker.noticed_ms ?? 570,
-    backMs: roundWorker.back_ms,
-    pointAgeMs: roundWorker.point_age_ms,
-    fedAgain: roundWorker.fed_again,
-    compared: roundWorker.compared,
-    runWritesTotal: LIVE_EVIDENCE.workers.verdict.acknowledged_writes,
-    metricUnit: "writes acked",
-    modeNote: `Migrates VM (${roundWorker.from} -> ${roundWorker.to}); old VM output blocked`,
+    ...recorded(roundWorker, LIVE_EVIDENCE.workers.verdict.acknowledged_writes),
+    title: "Worker killed (workers.json, loss 3)",
+    cmd: `docker kill ${roundWorker.from}  # each worker is a container`,
+    lostNote: `Noticed after ${roundWorker.noticed_ms} ms. The copy starts on worker ${roundWorker.to} once Virtax calls worker ${roundWorker.from} dead`,
   },
   rewind: {
-    title: "Accidental FLUSHALL + Time-Travel Rewind (rewind.json)",
-    cmd: `twincut rewind --before -> ${rewindVerdict.came_back_from}`,
+    title: "FLUSHALL and rewind (rewind.json)",
+    cmd: "twincut rewind redis --before FLUSHALL",
     noticedMs: null,
     backMs: rewindVerdict.took_ms,
     pointAgeMs: null,
-    fedAgain: 0,
-    compared: rewindVerdict.keys_after_rewind,
-    runWritesTotal: rewindVerdict.keys_after_rewind,
-    metricUnit: "keys restored",
-    modeNote: `Restored ${rewindVerdict.keys_after_rewind.toLocaleString()} of ${rewindVerdict.keys_before.toLocaleString()} keys (${rewindVerdict.keys_after_flushall} post-FLUSHALL) in ${rewindVerdict.took_ms} ms`,
+    writesTold: 0,
+    lostNote: "The log ends right before FLUSHALL. The connections break",
+    replayNote: `A copy from ${rewindVerdict.came_back_from} is brought up to that end`,
+    backNote: `${count(rewindVerdict.keys_after_rewind)} keys again after ${rewindVerdict.took_ms} ms. Clients have to connect again`,
   },
 };
+
+const FAULT_AT = 0.34;
+const PROBE_AT = 0.5;
+const SPLICE_AT = 0.84;
 
 /** `seen` is false while it is out of sight, and then it stands still. */
 export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?: boolean; seen?: boolean }) {
@@ -160,9 +155,9 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
       ctx.stroke();
     }
 
-    const xFault = 0.34;
-    const xProbe = 0.5;
-    const xSplice = 0.84;
+    const xFault = FAULT_AT;
+    const xProbe = PROBE_AT;
+    const xSplice = SPLICE_AT;
 
     // Shaded fault/replay window
     if (progress > xFault) {
@@ -193,7 +188,7 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
     ctx.stroke();
     ctx.restore();
 
-    // CH1: Client TCP Connection Continuity (Electric Cyan — uninterrupted)
+    // CH1: a client's connection. It waits while the machine is away, and only a rewind breaks it.
     ctx.strokeStyle = "#1CE8FF";
     ctx.lineWidth = 2.2;
     ctx.shadowColor = "rgba(28, 232, 255, 0.55)";
@@ -205,7 +200,7 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
       const paused = t >= xFault && t < xSplice;
       const ripple = paused ? 0 : Math.sin(t * 90 + progress * 20) * 3.5;
       const y = (paused ? h * 0.34 : h * 0.24) + ripple;
-      if (i === 0) ctx.moveTo(x, y);
+      if (i === 0 || (paused && preset === "rewind")) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
@@ -250,30 +245,14 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
     ctx.restore();
   }, [progress, preset]);
 
+  const away = progress >= FAULT_AT && progress < SPLICE_AT;
   const stage = useMemo(() => {
-    if (progress < 0.2) return { code: "HEALTHY", msg: "8/8 TCP sockets open · Gate forwarding strict turns", color: "#39FF88" };
-    if (progress < 0.34) return { code: "POINT", msg: "Virtax point mark-begin -> ready (low-mark pruned)", color: "#1CE8FF" };
-    if (progress < 0.5) return { code: "ISN PROBE", msg: meta.modeNote, color: "#FF4D6D" };
-    if (progress < 0.84)
-      return {
-        code: `REPLAY ${fullCatchupRatio}x`,
-        msg:
-          preset === "rewind"
-            ? meta.modeNote
-            : `Holding client sockets open · Replaying ${meta.fedAgain.toLocaleString()} bytes + comparing ${meta.compared.toLocaleString()} out`,
-        color: "#FFB020",
-      };
-    return {
-      code: "SPLICED",
-      msg:
-        preset === "rewind"
-          ? meta.modeNote
-          : `TCP_REPAIR complete (${meta.backMs} ms) · 0 lost · 0 doubled · 0 broken sockets`,
-      color: "#39FF88",
-    };
-  }, [progress, meta, preset]);
-
-  const writesAcked = Math.round(progress * meta.runWritesTotal);
+    if (progress < 0.2) return { code: "RUNNING", msg: "Clients talk to the machine through the gate, one request at a time", color: "#39FF88" };
+    if (progress < FAULT_AT) return { code: "POINT", msg: "Virtax takes a point while the machine runs", color: "#1CE8FF" };
+    if (progress < PROBE_AT) return { code: "LOST", msg: meta.lostNote, color: "#FF4D6D" };
+    if (progress < SPLICE_AT) return { code: "REPLAY", msg: meta.replayNote, color: "#FFB020" };
+    return { code: "BACK", msg: meta.backNote, color: "#39FF88" };
+  }, [progress, meta]);
 
   return (
     <div className="demo-rack">
@@ -294,7 +273,7 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ width: 8, height: 8, borderRadius: "50%", background: stage.color, boxShadow: `0 0 10px ${stage.color}` }} />
-          <span style={{ color: "var(--tc-cyan)" }}>TWINCUT GATE + KEEPER</span>
+          <span style={{ color: "var(--tc-cyan)", whiteSpace: "nowrap" }}>SIMULATION</span>
           <span style={{ color: "var(--text-3)" }}>| {meta.title}</span>
         </div>
         <span style={{ color: stage.color, fontWeight: 600 }}>● {stage.code}</span>
@@ -314,9 +293,9 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
         {(
           [
             { id: "panic", label: "Kernel Panic", icon: ShieldAlert },
-            { id: "kill9", label: "Kill -9 VMM", icon: Skull },
-            { id: "worker", label: "Sever Worker", icon: WifiOff },
-            { id: "rewind", label: "Rewind --before", icon: Rewind },
+            { id: "kill9", label: "Kill Hypervisor", icon: Skull },
+            { id: "worker", label: "Lose Worker", icon: WifiOff },
+            { id: "rewind", label: "Rewind", icon: Rewind },
           ] as const
         ).map(({ id, label, icon: Icon }) => {
           const active = preset === id;
@@ -348,7 +327,7 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
         className={compact ? undefined : "tc-demo-grid"}
         style={compact ? { display: "grid", gridTemplateColumns: "1fr", gap: 14, padding: 14 } : undefined}
       >
-        {/* Left: Live Client & Keeper State Terminal */}
+        {/* Left: what the recording says */}
         <div
           style={{
             borderRadius: 12,
@@ -363,33 +342,37 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-3)", fontSize: 11 }}>
-            <span>10.64.0.4:6379 · client_tcp_state</span>
-            <span style={{ color: "var(--tc-cyan)" }}>ESTABLISHED (8/8)</span>
+            <span>the clients&apos; connections</span>
+            <span style={{ color: away ? "#FFB020" : "var(--tc-cyan)" }}>
+              {!away ? "OPEN" : preset === "rewind" ? "BROKEN" : "OPEN, WAITING"}
+            </span>
           </div>
           <code style={{ color: "#1CE8FF", background: "rgba(28,232,255,0.08)", padding: "6px 8px", borderRadius: 6, border: "0" }}>
             $ {meta.cmd}
           </code>
           <div style={{ display: "grid", gap: 4, color: "var(--text-2)" }}>
-            <div>
-              {meta.metricUnit}: <strong style={{ color: "#ecfff9" }}>{writesAcked.toLocaleString()}</strong>{" "}
-              <span style={{ color: "#39FF88" }}>of {meta.runWritesTotal.toLocaleString()} (0 lost · 0 doubled)</span>
-            </div>
-            <div>
-              {meta.pointAgeMs !== null ? (
-                <>point age: <strong style={{ color: "#1CE8FF" }}>{meta.pointAgeMs} ms</strong> · </>
-              ) : (
-                <>FLUSHALL post-key: <strong style={{ color: "#1CE8FF" }}>{rewindVerdict.keys_after_flushall}</strong> · </>
-              )}
-              back in: <strong style={{ color: "#39FF88" }}>{meta.backMs} ms</strong>
-            </div>
-            <div>
-              {meta.noticedMs !== null ? (
-                <>ISN pulse detect: <strong style={{ color: "#FFB020" }}>{meta.noticedMs} ms</strong> · </>
-              ) : (
-                <>restored point: <strong style={{ color: "#FFB020" }}>{rewindVerdict.came_back_from}</strong> · </>
-              )}
-              broken sockets: <strong style={{ color: "#39FF88" }}>0 / 8</strong>
-            </div>
+            {preset === "rewind" ? (
+              <>
+                <div>keys before: <strong style={{ color: "#ecfff9" }}>{count(rewindVerdict.keys_before)}</strong></div>
+                <div>after FLUSHALL and one more write: <strong style={{ color: "#1CE8FF" }}>{rewindVerdict.keys_after_flushall}</strong></div>
+                <div>after the rewind: <strong style={{ color: "#39FF88" }}>{count(rewindVerdict.keys_after_rewind)}</strong></div>
+              </>
+            ) : (
+              <>
+                <div>
+                  writes told in the whole run: <strong style={{ color: "#ecfff9" }}>{count(meta.writesTold)}</strong>{" "}
+                  <span style={{ color: "#39FF88" }}>(0 lost · 0 doubled)</span>
+                </div>
+                <div>
+                  point age: <strong style={{ color: "#1CE8FF" }}>{count(meta.pointAgeMs ?? 0)} ms</strong> · back after:{" "}
+                  <strong style={{ color: "#39FF88" }}>{count(meta.backMs)} ms</strong>
+                </div>
+                <div>
+                  noticed after: <strong style={{ color: "#FFB020" }}>{meta.noticedMs} ms</strong> · connections broken:{" "}
+                  <strong style={{ color: "#39FF88" }}>0 / 8</strong>
+                </div>
+              </>
+            )}
           </div>
           <div
             style={{
@@ -413,9 +396,9 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
             style={{ width: "100%", height: compact ? 150 : 184, borderRadius: 10, border: "1px solid rgba(88,255,214,0.16)" }}
           />
           <div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 11.5, fontFamily: "var(--font-mono)" }}>
-            <span style={{ color: "#1CE8FF" }}>━ CH1 Client TCP Open</span>
-            <span style={{ color: "#39FF88" }}>━ CH2 Gate Splice / Catch-up</span>
-            <span style={{ color: "#FF4D6D" }}>┄ Ordinary Restore Drop</span>
+            <span style={{ color: "#1CE8FF" }}>━ CH1 A Client's Connection</span>
+            <span style={{ color: "#39FF88" }}>━ CH2 The Machine, Then Its Copy</span>
+            <span style={{ color: "#FF4D6D" }}>┄ An Ordinary Restore: Connections Break</span>
           </div>
         </div>
       </div>
@@ -436,7 +419,7 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
           type="button"
           className="btn btn-sm"
           onClick={() => setPlaying((v) => !v)}
-          aria-label={playing ? "Pause demo" : "Play demo"}
+          aria-label={playing ? "Pause the simulation" : "Play the simulation"}
         >
           {playing ? <Pause size={14} /> : <Play size={14} />}
           {playing ? "Pause" : "Play"}

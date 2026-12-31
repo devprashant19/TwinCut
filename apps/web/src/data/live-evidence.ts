@@ -190,6 +190,7 @@ export const LIVE_EVIDENCE = raw as {
     verdict: RedisVerdict;
   };
   speed: { run: string; worker: string; rows: SpeedRow[] };
+  speedElsewhere: { run: string; worker: string; rows: SpeedRow[] };
   cores: { run: string; worker: string; rows: CoreRow[] };
   tour: { run: string; scenes: TourScene[] };
 };
