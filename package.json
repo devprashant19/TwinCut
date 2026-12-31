@@ -45,7 +45,7 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.19.0",
     "@twincut/keeper": "workspace:*",
-    "virtax": "0.1.27",
+    "virtax": "0.1.29",
     "vitest": "^2.1.8"
   }
 }

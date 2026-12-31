@@ -30,7 +30,7 @@ flowchart LR
 
 - **Node.js**: `v22.15.1` (`pnpm 10.20.0`, TypeScript strict mode)
 - **Python**: `3.12.10` (`sqlite3` WAL mode, stdlib HTTP & control sockets)
-- **Virtax**: the live trials below ran on `v0.1.25`; the code now uses the `0.1.27` SDK (gRPC SDK + live `virtax-host-dkms` ABI 2 on Ubuntu 24.04 / Linux `7.0.0-1021-aws`)
+- **Virtax**: the live trials below ran on `v0.1.25`; the code now uses the `0.1.29` SDK (gRPC SDK + live `virtax-host-dkms` ABI 2 on Ubuntu 24.04 / Linux `7.0.0-1021-aws`)
 - **Terraform**: `nebius/nebius ~> 0.6.8` (`v0.6.103`) and `hashicorp/aws ~> 6.33` (`v6.75.0`)
 
 ## Quick Local Reproduction

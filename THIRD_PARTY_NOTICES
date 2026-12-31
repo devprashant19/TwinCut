@@ -1,7 +1,7 @@
 # Third-Party Notices & Attributions
 
 ## Software Dependencies
-- **virtax** (`0.1.27`) — Boxd / Virtax microVM TypeScript SDK (`https://github.com/boxd-sh/virtax`)
+- **virtax** (`0.1.29`) — Boxd / Virtax microVM TypeScript SDK (`https://github.com/boxd-sh/virtax`)
 - **libc** (`0.2`, Rust crate in `gate/`) — MIT OR Apache-2.0 License (`https://github.com/rust-lang/libc`)
 - **Fastify** (`^5.2.0`), `@fastify/cors`, `@fastify/rate-limit` — MIT License
 - **Next.js** (`^15.1.6`), **React** (`^19.0.0`) — MIT License

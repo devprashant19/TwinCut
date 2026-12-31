@@ -8,7 +8,7 @@
 #   live/cluster.sh cut NAME      the server lives on, and nobody can reach it
 #   live/cluster.sh join NAME     it is back, after either
 set -euo pipefail
-version=${VIRTAX_VERSION:-0.1.27}
+version=${VIRTAX_VERSION:-0.1.29}
 base=https://storage.googleapis.com/virtax-releases
 work=${VIRTAX_WORK:-$HOME/virtax-cluster}
 # How long a worker is silent before the cluster calls it dead, in seconds. Virtax takes 30 unless told.

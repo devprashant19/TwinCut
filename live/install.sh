@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-node Virtax on this host. The host is changed for good: run it on a throwaway server only.
 set -euo pipefail
-version=${VIRTAX_VERSION:-0.1.27}
+version=${VIRTAX_VERSION:-0.1.29}
 base=https://storage.googleapis.com/virtax-releases
 work=${VIRTAX_WORK:-$HOME/virtax-node}
 

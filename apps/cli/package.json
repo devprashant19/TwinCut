@@ -15,6 +15,6 @@
     "@twincut/runner": "workspace:*",
     "@twincut/telemetry": "workspace:*",
     "@twincut/virtax": "workspace:*",
-    "virtax": "0.1.27"
+    "virtax": "0.1.29"
   }
 }
