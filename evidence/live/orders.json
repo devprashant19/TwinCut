@@ -1,79 +1,79 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52883692752",
-  "commit": "3df1989870bdbb1bccf06a744ff42a58db02958b",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52902207756",
+  "commit": "66cb97cd3d43dccc5cfa183c93e2fb2099e73d1d",
   "software": "node 22, orders in memory, payments elsewhere",
   "rounds": [
     {
       "how": "kernel panic",
-      "point_age_ms": 1323,
-      "fed_again": 7840,
-      "compared": 10238,
-      "excused": 12,
-      "probe_ms": 7,
-      "replay_ms": 122,
-      "down_ms": 1757
+      "point_age_ms": 2590,
+      "fed_again": 25533,
+      "compared": 33861,
+      "excused": 55,
+      "probe_ms": 9,
+      "replay_ms": 269,
+      "down_ms": 1820
     },
     {
       "how": "hypervisor killed",
-      "point_age_ms": 1797,
-      "fed_again": 16218,
-      "compared": 21532,
-      "excused": 54,
-      "probe_ms": 10,
-      "replay_ms": 206,
-      "down_ms": 649
+      "point_age_ms": 1969,
+      "fed_again": 17866,
+      "compared": 23626,
+      "excused": 84,
+      "probe_ms": 8,
+      "replay_ms": 189,
+      "down_ms": 607
     },
     {
       "how": "removed",
-      "point_age_ms": 2005,
-      "fed_again": 24943,
-      "compared": 33076,
-      "excused": 51,
+      "point_age_ms": 2640,
+      "fed_again": 32142,
+      "compared": 42793,
+      "excused": 110,
       "probe_ms": 6,
-      "replay_ms": 214,
-      "down_ms": 537
+      "replay_ms": 243,
+      "down_ms": 601
     },
     {
       "how": "reset",
-      "point_age_ms": 3235,
-      "fed_again": 38507,
-      "compared": 51188,
-      "excused": 197,
+      "point_age_ms": 2686,
+      "fed_again": 27301,
+      "compared": 36224,
+      "excused": 104,
       "probe_ms": 9,
-      "replay_ms": 471,
-      "down_ms": 2247
+      "replay_ms": 274,
+      "down_ms": 1834
     },
     {
       "how": "kernel panic",
-      "point_age_ms": 2213,
-      "fed_again": 22115,
-      "compared": 29262,
-      "excused": 49,
+      "point_age_ms": 1847,
+      "fed_again": 16096,
+      "compared": 21262,
+      "excused": 108,
       "probe_ms": 3,
-      "replay_ms": 165,
-      "down_ms": 1744
+      "replay_ms": 144,
+      "down_ms": 1713
     },
     {
       "how": "hypervisor killed",
-      "point_age_ms": 2392,
-      "fed_again": 25237,
-      "compared": 33468,
-      "excused": 76,
+      "point_age_ms": 1344,
+      "fed_again": 9176,
+      "compared": 11976,
+      "excused": 17,
       "probe_ms": 8,
-      "replay_ms": 222,
-      "down_ms": 698
+      "replay_ms": 102,
+      "down_ms": 617
     }
   ],
   "verdict": {
-    "confirmed": 2165,
-    "stored": 2165,
-    "charges": 2165,
+    "confirmed": 1976,
+    "stored": 1976,
+    "charges": 1976,
     "charged_twice": 0,
     "confirmed_and_not_charged": 0,
     "confirmed_twice": 0,
     "wrong_receipt": 0,
     "confirmed_and_not_stored": 0,
     "broken_connections": 0,
-    "longest_wait_ms": 3096
+    "longest_wait_ms": 2632
   }
 }
