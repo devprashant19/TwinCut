@@ -272,7 +272,10 @@ In a run of 8 losses it came back from all. In a run planned for 100 losses it c
 | [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `rewind`, `start-over`, `unkeep` |
 | [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main`. |
 | [`proof/`](proof) | The clients that write down what they are told, and the checker |
-| [`docs/experiment/`](docs/experiment/README.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments. The rest of `apps/` and `packages/`, `guests/` and `infra/` belong to it. |
+| [`evidence/`](evidence/live) | What those tests saved. The figures on this page come from here. |
+| [`apps/web/`](apps/web) | The site |
+| [`docs/`](docs/how-it-works.md) | How it works, in full |
+| [`experiment/`](experiment/README.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments. Nothing above needs it, except that the site shows its results. |
 
 The gate's decisions are in [`core.rs`](gate/src/core.rs), which does no input or output. [`model.rs`](gate/tests/model.rs) runs it in some hundreds of random worlds with thousands of deaths, and checks that every client was told the truth. [`run.py`](gate/tests/net/run.py) then does it with real sockets.
 
