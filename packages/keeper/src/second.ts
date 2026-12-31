@@ -1,5 +1,5 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import type { Gate} from "./gate.js";
+import type { Gate } from "./gate.js";
 import { netOf, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import type { Seat } from "./seat.js";
@@ -32,7 +32,8 @@ export class Second {
 
   constructor(
     private readonly client: Client,
-    private readonly gate: Gate,
+    /** It may be another one later. */
+    private readonly gate: () => Gate,
     private readonly id: string,
     private readonly tell: (event: SecondEvent) => void,
   ) {}
@@ -87,7 +88,7 @@ export class Second {
     const took: Record<string, number> = {};
     const lap = (step: string) => void (took[step] = Math.round(performance.now() - began));
     await seat.clearSecond();
-    const [point, first, gate] = await Promise.all([find(name), seat.taken(), this.client.machine.get(this.gate.machine)]);
+    const [point, first, gate] = await Promise.all([find(name), seat.taken(), this.client.machine.get(this.gate().machine)]);
     if (!point || !first) throw new Error(point ? "there is no first machine" : `${name} is not there any more`);
     const copies = await seat.copies(point);
     lap("copied");
@@ -96,12 +97,12 @@ export class Second {
     const at = netOf(made).ip;
     lap("started");
     // It cannot say a word yet: the network does not know the address that its connections have.
-    await this.gate.command("expect", at, "by", this.id);
+    await this.gate().command("expect", at, "by", this.id);
     await this.wear(made, seat.kept);
     lap("masked");
-    await this.gate.command("follow", name, "at", at, "by", this.id);
+    await this.gate().command("follow", name, "at", at, "by", this.id);
     for (const end = Date.now() + UP_MS; ; await new Promise((r) => setTimeout(r, 20))) {
-      const { second, second_why, state } = await this.gate.status();
+      const { second, second_why, state } = await this.gate().status();
       if (second?.at !== at) throw new Error(second_why ?? "it was given up");
       if (second.state === "following") break;
       if (state !== "live" || Date.now() > end) throw new Error("it did not answer in time");
@@ -117,8 +118,8 @@ export class Second {
    */
   async wear(machine: OciMachine, kept: Kept, open = false): Promise<void> {
     const own = netOf(machine).ip;
-    const program = await this.gate.lend(machine);
-    const words = [program, "mask", "--as", kept.face ?? kept.ip, "--own", own, "--gate", this.gate.address, ...(open ? ["--open"] : [])];
+    const program = await this.gate().lend(machine);
+    const words = [program, "mask", "--as", kept.face ?? kept.ip, "--own", own, "--gate", this.gate().address, ...(open ? ["--open"] : [])];
     for (const end = Date.now() + UP_MS; ; await new Promise((r) => setTimeout(r, 100))) {
       const { code, errors } = await this.client.machine.exec(machine, words, { user: "root", timeout: 10 });
       if (code === 0) return;

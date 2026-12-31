@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, VirtaxError, type Client, type Machine, type NetworkId } from "virtax";
-import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
-import { closeScenes, FACE, FOR, GATE_FOR, Keeper, Past, SCENE_FOR, SECOND_FOR, startOver, unprotect, type KeeperEvent, type KeeperOptions, type Looked, type Moment } from "./testing.js";
+import { control, type Control, type FakeEntry, type FakeExec, type FakeRan } from "virtax/testing";
+import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, startOver, unprotect, type KeeperEvent, type KeeperOptions, type Looked, type Moment } from "./testing.js";
 
 /** How far the gate's clock is from the one here. */
 const AHEAD = -1_000_000;
@@ -47,9 +47,13 @@ class FakeGate {
   counts: Promise<void> = Promise.resolve();
   /** What happens to the answer once a command has done its work. */
   afterwards: (command: string) => void = () => undefined;
+  mirror: string | null = null;
+  /** The mirror that has all that this gate ever passed on. */
+  mirrorAt = "none";
   constructor(
     private readonly taken: (ip: string) => Promise<boolean>,
     private readonly files: { read(machine: string, path: string): Promise<string>; write(machine: string, path: string, text: string): Promise<unknown> },
+    private readonly mirrors: () => Promise<number>,
   ) {}
 
   async exec({ command, machine }: FakeExec): Promise<FakeRan> {
@@ -161,6 +165,12 @@ class FakeGate {
       case "rewind":
         this.state = "lost";
         return undefined;
+      case "mirror":
+        if (more[0] !== "by" || more[1] !== this.keeper) return `keeper ${this.keeper} is at work`;
+        if (point === "none" && (await this.mirrors()) > 0) throw new Error("a next gate would not know what this one says from now on");
+        this.mirror = point === "none" ? "alone" : "whole";
+        this.mirrorAt = point;
+        return undefined;
       case "restored": {
         if (more.at(-2) !== "by" || (this.keeper ??= more.at(-1)!) !== more.at(-1)) return `keeper ${this.keeper} is at work`;
         if (this.state !== "lost") return "the machine was not reported lost";
@@ -196,6 +206,7 @@ class FakeGate {
       second_why: this.secondWhy,
       keeper: this.keeper,
       cut: this.cut,
+      mirror: this.mirror,
       recovery: { replay_ms: this.replayed },
     });
   }
@@ -212,17 +223,24 @@ describe("keeper", () => {
   const named = (what: KeeperEvent["what"]) => events.filter((e) => e.what === what);
   const kept = async () => (await client.machine.list({ labels: { [FOR]: "redis" } }))[0];
   const redis = async () => (await client.machine.list({ name: "redis" }))[0];
+  const count = async (label: string) => (await client.machine.list({ labels: { [label]: "redis" } })).length;
   const ipOf = (m?: Machine) => m?.devices.find((d) => d.kind === "net")?.ip;
   const emptyGate = () =>
-    new FakeGate(async (ip) => (await client.machine.list()).some((m) => m.phase === "running" && ipOf(m) === ip), {
-      read: (machine, path) => client.machine.fs.readText(machine as never, path),
-      write: (machine, path, text) => client.machine.fs.write(machine as never, path, text),
-    });
+    new FakeGate(
+      async (ip) => (await client.machine.list()).some((m) => m.phase === "running" && ipOf(m) === ip),
+      {
+        read: (machine, path) => client.machine.fs.readText(machine as never, path),
+        write: (machine, path, text) => client.machine.fs.write(machine as never, path, text),
+      },
+      () => count(MIRROR_FOR),
+    );
+  let answer: (exec: FakeExec, files: Map<string, FakeEntry>) => Promise<FakeRan>;
 
   beforeEach(async () => {
     events = [];
     gate = emptyGate();
-    cloud = await control({ exec: (exec) => gate.exec(exec) });
+    answer = (exec) => gate.exec(exec);
+    cloud = await control({ exec: (exec, files) => answer(exec, files) });
     client = await connect({ endpoint: "127.0.0.1", apiKey: "test" });
     net = (await client.network.create({ name: "n" })).id;
     const from = await client.image.oci("docker.io/library/redis:7.4-alpine");
@@ -1057,6 +1075,244 @@ describe("keeper", () => {
       await unprotect(client, "redis");
       expect((await client.machine.list()).map((m) => m.name)).toEqual(["redis"]);
       expect(await client.disk.list({ labels: { [FOR]: "redis" } })).toHaveLength(0);
+    });
+  });
+
+  describe("with a mirror", () => {
+    const mirrored = { ...program, mirror: true };
+    type FakeWorker = { node: { worker: { name: string } } };
+    /** The machine that the gate runs on, and those that say nothing any more. */
+    let runsOn: string;
+    let dead: Set<string>;
+    /** Whether the gate's kernel was silent, and no gate had begun, when the point for the next one was taken. */
+    let silent: string[];
+    let seeds: string[][];
+    const theMirror = async () => (await client.machine.list({ labels: { [MIRROR_FOR]: "redis" } }))[0];
+    const address = (m: { devices: readonly { kind: string; ip?: string }[] } | undefined) => m?.devices.find((d) => d.kind === "net")?.ip;
+    const text = (files: Map<string, FakeEntry>, path: string) => Buffer.from(files.get(path)?.bytes ?? []).toString();
+
+    beforeEach(() => {
+      [runsOn, dead, silent, seeds] = ["", new Set(), [], []];
+      gate.mirror = "alone";
+      answer = async (exec, files) => {
+        if (dead.has(exec.machine)) return new Promise(() => undefined);
+        if (exec.command[0] === "sh") return {};
+        // This runs in the second machine.
+        if (exec.command[1] === "mask") return gate.exec(exec);
+        if (exec.command[1] === "shut") {
+          silent.push(exec.machine);
+          return {};
+        }
+        if (!files.has("/twincut/run")) return { errors: "no gate runs here", code: 1 };
+        if (exec.machine !== runsOn) {
+          const from = text(files, "/twincut/mirror");
+          if (from !== "none" && from !== gate.mirrorAt) {
+            files.set("/twincut/out", { type: "ENTRY_TYPE_FILE", bytes: Buffer.from(`the mirror at ${from} has no complete log`) });
+            return { errors: "no gate runs here", code: 1 };
+          }
+          if (from !== "none") {
+            const { points, mirrorAt } = gate;
+            gate = Object.assign(emptyGate(), { points, mirrorAt, mirror: "whole", state: "lost" });
+          }
+          runsOn = exec.machine;
+        }
+        return gate.exec(exec);
+      };
+      // The cluster here does not keep files in points.
+      let kept: [string, FakeEntry][] = [];
+      const [capture, create] = [client.machine.capture.bind(client.machine), client.machine.create.bind(client.machine)];
+      vi.spyOn(client.machine, "capture").mockImplementation((async (...args: Parameters<typeof capture>) => {
+        if (args[1]?.name === "redis-seed") {
+          const { id } = args[0] as { id: string };
+          kept = [...cloud.files(id)];
+          seeds.push([...kept.map(([path]) => path).filter((path) => path.startsWith("/twincut/")), ...silent.filter((s) => s === id)]);
+        }
+        return capture(...args);
+      }) as never);
+      vi.spyOn(client.machine, "create").mockImplementation((async (...args: Parameters<typeof create>) => {
+        const made = await create(...args);
+        if (args[0].name === "redis-gate" && !("command" in args[0]) && "arrived" in made) for (const [path, entry] of kept) cloud.files(made.arrived.id).set(path, entry);
+        return made;
+      }) as never);
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    const protect = () => Keeper.protect(client, "redis", mirrored, options);
+    /** Everything on it is gone, and the cluster knows. */
+    const loseWorker = async (name: string) => {
+      for (const m of await client.machine.list()) {
+        if (m.on !== name) continue;
+        dead.add(m.id);
+        Object.defineProperty(cloud.state["machines"].get(m.id), "phase", { get: () => "PHASE_STOPPED", set: () => undefined });
+        if (m.labels?.[MIRROR_FOR]) gate.mirror = "away";
+      }
+      cloud.state["members"].find((w: FakeWorker) => w.node.worker.name === name).health = "HEALTH_DEAD";
+    };
+    const anotherWorker = (name: string) => void cloud.state["members"].push({ ...cloud.state["members"][0], node: { worker: { name, at: "10.0.0.13" } } });
+
+    it("has a machine on another worker keep the log, and takes a point for the next gate before the first one begins", async () => {
+      await during(await protect(), () => until(() => named("mirrored").length === 1));
+      const [door, mirror] = [(await theGate())!, (await theMirror())!];
+      expect([door.on, mirror.on, gate.mirrorAt]).toEqual(["worker-2", "worker-1", `${address(mirror)}:7000`]);
+      expect(seeds).toEqual([["/twincut/kept.json", "/twincut/words.json", "/twincut/gate", "/twincut/run.new", door.id]]);
+      expect(cloud.files(mirror.id).has("/twincut/gate")).toBe(true);
+      expect(text(cloud.files(door.id), "/twincut/run")).toMatch(/^mirror=.*\n.*--resume\nexec .* --mirror \$mirror \$again\n$/);
+    });
+
+    it("makes another gate at the same address when the gate's worker is gone, and brings the machine back", async () => {
+      const keeper = await protect();
+      const before = (await theGate())!;
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        await loseWorker("worker-2");
+        await until(() => named("recovered").length === 1);
+      });
+      const after = (await theGate())!;
+      expect([address(after), after.on, after.id === before.id, await count(GATE_FOR)]).toEqual([address(before), "worker-1", false, 1]);
+      expect(events.map((e) => e.what).filter((what) => /gate|lost|recovered|given/.test(what))).toEqual(["gate-lost", "gate-back", "lost", "recovered"]);
+      expect(text(cloud.files(after.id), "/twincut/mirror")).toBe(gate.mirrorAt);
+      expect(keeper.gate.machine.id).toBe(after.id);
+    });
+
+    it("tells the next gate where the machine is once a second one took over, and then has a second one again", async () => {
+      anotherWorker("worker-3");
+      const first = address(await redis());
+      const keeper = await Keeper.protect(client, "redis", mirrored, { ...options, standby: true });
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1 && gate.second !== null);
+        const second = gate.second!.at;
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1 && named("second").length === 2 && named("point").length === 2);
+        await loseWorker("worker-2");
+        await until(() => named("recovered").length === 2);
+        const next = JSON.parse(text(cloud.files((await theGate())!.id), "/twincut/kept.json"));
+        expect([next.ip, next.face, gate.machine]).toEqual([second, first, second]);
+        await until(() => gate.second !== null);
+      });
+      expect(named("second-gone")).toEqual([]);
+    }, 20_000);
+
+    it("goes on without a mirror that is gone, and then has another one", async () => {
+      anotherWorker("worker-3");
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        await loseWorker((await theMirror())!.on);
+        await until(() => named("mirrored").length === 2);
+      });
+      expect(gate.heard.filter((h) => h.startsWith("mirror"))).toEqual([expect.stringMatching(/^mirror 10/), "mirror none", expect.stringMatching(/^mirror 10/)]);
+      expect(named("no-mirror")).toMatchObject([{ why: expect.stringMatching(/stopped|gone/) }]);
+      expect((await theMirror())!.on).not.toBe((await theGate())!.on);
+      expect(await count("twincut-spent")).toBe(0);
+    });
+
+    it("waits a while for a mirror that says nothing", async () => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        const first = (await theMirror())!.id;
+        gate.mirror = "away";
+        await new Promise((r) => setTimeout(r, 1500));
+        gate.mirror = "whole";
+        await new Promise((r) => setTimeout(r, 1500));
+        expect([gate.mirrorAt === "none", (await theMirror())?.id]).toEqual([false, first]);
+        gate.mirror = "away";
+        const began = Date.now();
+        await until(() => gate.mirror === "alone");
+        expect(Date.now() - began).toBeGreaterThan(2900);
+      });
+    }, 20_000);
+
+    it("never makes a gate from a mirror that the last one went on without", async () => {
+      const keeper = await protect();
+      const door = address(await theGate());
+      const running = keeper.run();
+      await until(() => named("mirrored").length === 1);
+      const place = vi.spyOn(client.node, "list");
+      await client.machine.stop((await theMirror())!, { force: true, wait: true });
+      gate.mirror = "away";
+      // No other one can be made meanwhile.
+      const create = vi.spyOn(client.machine, "create").mockImplementation(() => Promise.reject(noRoom()));
+      await until(() => gate.mirror === "alone");
+      await loseWorker("worker-2");
+      expect(await running).toBe("given-up");
+      expect(named("given-up")).toMatchObject([{ why: "the gate's machine is lost, and nobody else has its log" }]);
+      create.mockRestore();
+      place.mockRestore();
+      expect([await isKept(client, "redis"), await count(GATE_FOR), await count(MIRROR_FOR), (await client.point.list({ labels: { [SEED_FOR]: "redis" } })).length]).toEqual([false, 0, 0, 0]);
+      // The machine runs on, and gets a new gate at the old address when somebody asks for one.
+      [gate, runsOn] = [Object.assign(emptyGate(), { mirror: "alone" }), ""];
+      await protect();
+      expect(address(await theGate())).toBe(door);
+    });
+
+    it("gives up when the mirror did not have all of the log yet", async () => {
+      const keeper = await protect();
+      const running = keeper.run();
+      await until(() => named("mirrored").length === 1);
+      gate.mirrorAt = "10.9.9.9:7000";
+      await loseWorker("worker-2");
+      expect(await running).toBe("given-up");
+      expect(await count(GATE_FOR)).toBe(0);
+    });
+
+    it("makes one gate when two keepers find the last one lost", async () => {
+      const first = await protect();
+      const other = await Keeper.resume(client, "redis", options);
+      const running = [first.run(), other.run()];
+      await until(() => named("mirrored").length === 1);
+      await loseWorker("worker-2");
+      await until(() => named("recovered").length === 1 && named("gate-back").length === 2);
+      [first, other].forEach((k) => k.stop());
+      expect(await Promise.all(running)).toEqual(["stopped", "stopped"]);
+      expect([await count(GATE_FOR), new Set([first.gate.machine.id, other.gate.machine.id]).size]).toEqual([1, 1]);
+    }, 20_000);
+
+    it.each(["took the old gate away", "made the machine of the next one"])("goes on where a keeper died that %s", async (step) => {
+      const keeper = await protect();
+      const door = address(await theGate());
+      await during(keeper, () => until(() => named("mirrored").length === 1));
+      await loseWorker("worker-2");
+      if (step.startsWith("took")) {
+        await client.machine.remove((await theGate())!, { disks: "all" });
+        expect(await isKept(client, "redis")).toBe(true);
+      } else {
+        vi.spyOn(client.machine.fs, "rename").mockRejectedValueOnce(new Error("the keeper died"));
+        await expect(Keeper.resume(client, "redis", options)).rejects.toThrow("the keeper died");
+        expect(await count(GATE_FOR)).toBe(1);
+      }
+      await during(await Keeper.protect(client, "redis", mirrored, options), () => until(() => named("recovered").length === 1));
+      expect([address(await theGate()), await count(GATE_FOR), named("protected").length]).toEqual([door, 1, 1]);
+    });
+
+    it("moves the mirror away from the gate's worker once there is another one", async () => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        await loseWorker("worker-2");
+        await until(() => named("recovered").length === 1);
+        expect((await theMirror())!.on).toBe((await theGate())!.on);
+        anotherWorker("worker-3");
+        await until(async () => (await theMirror())?.on === "worker-3" && gate.mirror === "whole");
+      });
+    });
+
+    it("takes the mirror and the point for the next gate away as well", async () => {
+      await during(await protect(), () => until(() => named("mirrored").length === 1));
+      await unprotect(client, "redis");
+      expect((await client.machine.list()).map((m) => m.name)).toEqual(["redis"]);
+      expect(await client.point.list()).toEqual([]);
+      for (const label of [GATE_FOR, MIRROR_FOR]) expect(await client.disk.list({ labels: { [label]: "redis" } })).toEqual([]);
+    });
+
+    it("starts over without what the mirror has", async () => {
+      await during(await protect(), () => until(() => named("mirrored").length === 1));
+      const old = (await theMirror())!.id;
+      gate.state = "refused";
+      setTimeout(() => void (gate = Object.assign(emptyGate(), { mirror: "alone" })), 0);
+      await startOver(client, "redis", mirrored, options);
+      expect([await count(GATE_FOR), await count(MIRROR_FOR), named("gate-lost").length]).toEqual([1, 0, 0]);
+      expect((await client.machine.list()).map((m) => m.id)).not.toContain(old);
     });
   });
 });

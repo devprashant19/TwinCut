@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { connect, type Client } from "virtax";
-import { closeScenes, Gate, Keeper, Past, startOver, unprotect, type Cover, type GateOptions, type Input, type KeeperEvent, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
+import { closeScenes, Gate, isKept, Keeper, Past, startOver, unprotect, type Cover, type GateOptions, type Input, type KeeperEvent, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
 
 const PROGRAM = fileURLToPath(new URL("../../../gate/target/release/twincut-gate", import.meta.url));
 
@@ -26,6 +26,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
                                     again (random numbers, the time): each waits until a point holds it
       --cover-opening PORT[=N]      only the first N answers of each connection (4), as for TLS and passwords
       --sync                        wait for the disk before passing anything on
+      --mirror                      keep the log on another worker as well, before passing anything on: then clients
+                                    stay connected when the gate's worker is lost
       --address IP                  the gate's own address, to have the one of an earlier gate
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
@@ -69,6 +71,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       excuse: { type: "string", multiple: true, default: [] },
       patience: { type: "string", default: "1000" },
       sync: { type: "boolean", default: false },
+      mirror: { type: "boolean", default: false },
       gate: { type: "string", default: PROGRAM },
       json: { type: "boolean", default: false },
       before: { type: "string" },
@@ -97,6 +100,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       excuse: values.excuse,
       cover: [...values.cover.map((p) => ({ port: number("--cover", p, 65_535) })), ...values["cover-opening"].map(opening)],
       sync: values.sync,
+      mirror: values.mirror,
       ...(values.address ? { address: values.address } : {}),
       ...(values["gate-memory"] ? { memory: number("--gate-memory", values["gate-memory"]) << 20 } : {}),
     };
@@ -138,8 +142,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
         (await startOver(client, name, gate(), options)).stop();
         return 0;
       default: {
-        const known = await Gate.find(client, name);
-        const keeper = known && !(await known.gone()) ? await Keeper.resume(client, name, options) : await Keeper.protect(client, name, gate(), options);
+        const keeper = (await isKept(client, name)) ? await Keeper.resume(client, name, options) : await Keeper.protect(client, name, gate(), options);
         for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => keeper.stop());
         return (await keeper.run()) === "stopped" ? 0 : 1;
       }
@@ -251,6 +254,14 @@ export function inWords(e: KeeperEvent): string {
       if (second) return `BACK${moved}: the second machine took over, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes it did not have yet`;
       return `BACK${moved} from ${point}, ${(age / 1000).toFixed(1)} s old, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes fed again, ${gate.compared} compared`;
     }
+    case "gate-lost":
+      return `THE GATE IS LOST: ${e.why}`;
+    case "gate-back":
+      return `another gate on ${e.on}, ${e.took} ms later, with the same address and all connections`;
+    case "mirrored":
+      return `the log is kept on ${e.on} as well`;
+    case "no-mirror":
+      return `the log is kept at the gate only: ${e.why}`;
     case "given-up":
       return `GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;
   }
