@@ -1,8 +1,8 @@
 # TwinCut
 
-A machine dies. An older copy of it takes over, and nobody who was talking to it notices.
+A machine dies. An older copy of it takes over, and all that its clients see is a pause.
 
-You run Redis, Postgres or something of your own in one Virtax machine, and its server fails. The usual way back is the last point: every write since then is gone, and every connection breaks. TwinCut starts from the same point and brings it up to the last byte. Clients keep the connections they have. They see a pause of a second or two, and no error.
+You run Redis, Postgres or something of your own in one Virtax machine, and it is lost with its memory and its disk. The usual way back is the last point: every write since then is gone, and every connection breaks. TwinCut starts from the same point and brings it up to the last byte. Clients keep the connections they have. They wait for a few seconds, and see no error.
 
 The software in the machine is not changed and knows nothing of it. Nothing is installed in the machine.
 
@@ -109,7 +109,7 @@ flowchart LR
   K --> G
 ```
 
-A **gate** stands in front of the machine and writes down every byte that goes in and out, in one order. A **keeper** takes a point every few seconds. When the machine is lost:
+A **gate** stands in front of the machine and writes down every byte that goes in and out, in one order. A **keeper** takes a point every so often (`--every`, 30 seconds if you do not say). When the machine is lost:
 
 1. The keeper starts a copy from the newest point, at the same address. The copy's memory holds the connections as they were when the point was taken.
 2. The gate has to learn how far that was. It sends a byte outside the window on each connection, and the copy's kernel answers with the two numbers that say what it has received and what it has sent.
@@ -117,13 +117,13 @@ A **gate** stands in front of the machine and writes down every byte that goes i
 4. The copy says again what the machine said before. The gate compares each byte with the log and passes none of it on. An input is given only after all output that came before it.
 5. At the end of the log the copy is where the machine was. The gate joins it to the clients, who never lost their connections.
 
-If one byte differs, the gate stops and tries an older point. It never passes on an answer that contradicts an earlier one.
+If one byte differs, or one too many is said, the gate stops and tries an older point. No client gets an answer from a copy that contradicted an earlier one.
 
 Three problems took most of the work:
 
 - **A crashed machine can look alive.** After a kernel panic Virtax has the machine running again in under a second, empty, at the same address. The gate knows a kernel by the secret in its TCP sequence numbers, and lets nothing new through before it has seen that the kernel is still the same one ([`pulse.rs`](gate/src/pulse.rs)).
 - **Calls to other services.** The copy makes its calls again. The gate answers those from the log, so a card is charged once.
-- **A request that kills the machine kills the copy too.** When the copy dies as well, the gate looks for the request that waited for its answer both times, and takes it out. Only the client that sent it loses its connection.
+- **A request that kills the machine kills the copy too.** When the copy dies as well, the gate leaves out a request that waited for its answer each time, and tries again. Such a copy has to say every byte that anyone was ever told, and to stay alive after that. Only then is the request gone, and its client loses its connection.
 
 [How it works](docs/how-it-works.md) has the rest: where a point lies in the log, what the gate does when it is lost itself, and why each step is safe.
 
@@ -139,7 +139,7 @@ Three problems took most of the work:
 
 ## What it does not do
 
-- **One request at a time.** So that a copy does the same as the machine did, the gate lets one client's request in and waits until its answer begins. That costs throughput:
+- **One request at a time.** So that a copy does the same as the machine did, the gate lets one client's request in and waits until its answer begins, for up to a second (`--patience`). One that takes longer, or that gets no answer, like a blocking read, holds the others up for that second. After it they may race. That costs throughput:
 
 <!-- cost -->
 | Requests per second | straight to Redis | through the gate | `--turns free` | `--sync` |
@@ -152,10 +152,14 @@ Three problems took most of the work:
 One connection waits 0.38 ms for an answer instead of 0.16 ms.
 <!-- /cost -->
 
-- `--turns free` lets requests race. The gate then refuses a recovery when the race ends another way. <!-- refusals -->
+- `--turns free` lets requests race. The gate then refuses a recovery when the race ends another way. In the simulated world of our tests, where everything races all the time, that is nearly always. On Virtax it was not: <!-- refusals -->
 In our test it came back 8 times out of 8: 98,132 writes told, 0 lost, 0 doubled.
 <!-- /refusals -->
 - **Output made of fresh randomness is refused**: TLS in the machine, session keys, random identifiers, if they are newer than the point. End TLS in front of the gate. `--excuse` names output that may differ, such as the `Date` of HTTP.
+- **So are answers that come from a clock**, if a client was told one since the point: `TIME`, `now()`, what is left of a time to live. When only the moment matters, as with a key that had expired, the copy is tried once more at the original pace. The machine is then away for as long as the point is old.
+- **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either. `twincut start-over` then goes back to the newest point the ordinary way, and what came after it is gone.
+- **Only a machine that is lost, or in which nothing listens any more, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
+- **Clients connect to the gate**, so an ingress or a name that pointed at the machine has to point there. New connections are let in one after the other at each port.
 - **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP is not covered.
 - **One machine with one network, made from a container image.**
 - **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
@@ -169,7 +173,7 @@ In our test it came back 8 times out of 8: 98,132 writes told, 0 lost, 0 doubled
 | [`gate/`](gate) | The gate, in Rust. `libc` is its only dependency. |
 | [`packages/keeper/`](packages/keeper) | The keeper, a library over the Virtax SDK |
 | [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `rewind`, `start-over`, `unkeep` |
-| [`live/`](live) | The tests on Virtax. [They run on every push](.github/workflows/live.yml). |
+| [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main`. |
 | [`proof/`](proof) | The clients that write down what they are told, and the checker |
 | [`docs/experiment.md`](docs/experiment.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments, with its runner, API and console |
 

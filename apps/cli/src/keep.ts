@@ -14,7 +14,7 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --every SECONDS               between two points (30)
       --points N                    how many to keep (3)
       --turns strict|free           one client request at a time (default), or all at once
-      --patience MS                 how long a request may keep its turn without an answer (100)
+      --patience MS                 how long a request may keep its turn without an answer (1000)
       --excuse WHAT                 output that may differ in a replay: http-date, postgres-key or TEXT*LENGTH
       --sync                        wait for the disk before passing anything on
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
@@ -39,7 +39,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
       points: { type: "string", default: "3" },
       turns: { type: "string", default: "strict" },
       excuse: { type: "string", multiple: true, default: [] },
-      patience: { type: "string", default: "100" },
+      patience: { type: "string", default: "1000" },
       sync: { type: "boolean", default: false },
       gate: { type: "string", default: PROGRAM },
       json: { type: "boolean", default: false },

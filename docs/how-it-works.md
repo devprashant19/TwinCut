@@ -44,7 +44,7 @@ The gate sends one byte that lies a billion places before the window and gets th
 
 A reset as the answer means that the copy does not know the connection. That is right if it was opened after the point or had ended before it. If neither is so, this point is not used.
 
-One case needs more care: a client that came and went while the point was being taken. Was it after the point, so that its request has to be given again, or before, so that giving it again would count it twice? The side that ends a connection first remembers it for a minute. During a capture that is the machine, because the gate holds the ends of clients back. So a connection that the copy does not know came later. But it remembers only so many. The gate counts what the machine has ended in the last minute, also what a copy ended once more in a replay, and when that is more than the kernel is sure to hold, such a point is refused. An end that the gate has seen is always in the log before the point becomes ready.
+One case needs more care: a client that came and went while the point was being taken. Was it after the point, so that its request has to be given again, or before, so that giving it again would count it twice? The side that ends a connection first remembers it for a minute. During a capture that is the machine, because the gate holds the ends of clients back. So a connection that the copy does not know came later. But it remembers only so many. The gate counts what the machine has ended in the last minute, also what a copy ended once more in a replay, and when that is more than the kernel is sure to hold, such a point is refused. An end that the gate has seen is always in the log before the point becomes ready. When a keeper dies during a capture and no other one is at work, the gate gives that point up after ten seconds, so that ends do not wait for ever.
 
 ## Joining
 
@@ -68,7 +68,7 @@ A point can be taken while clients are at the door. The gate notes which, since 
 
 When two requests are in the machine at once, it may handle them in either order. The log shows when they were given and when the answers came, but not the order in between. A copy that takes the other order counts differently and is refused.
 
-With **strict** turns, the default, the gate gives the machine one client request at a time. The next one follows when the answer begins, or after `--patience` (100 ms) when there is none, as with a blocking read. Answers from services are never held back, since the request that has the turn may be waiting for one.
+With **strict** turns, the default, the gate gives the machine one client request at a time. The next one follows when the answer begins, or after `--patience` (a second) when there is none, as with a blocking read. While more of a request comes in, or while the machine waits for a service that it asked during this turn, it may take longer: twice the patience, or 10 seconds. After that, requests may race, and the status counts how often it came to that (`overtaken`). A client that ends its side right after a request keeps its turn like any other. Answers from services are never held back, since the request that has the turn may be waiting for one.
 
 With **free** turns requests race. Even Redis, which has one thread, does not always take them in the same order again. The gate refuses such a recovery.
 
@@ -128,7 +128,7 @@ Clients were told of what came after, so their connections break. Services keep 
 
 The log from the oldest point on is held in the gate's memory, up to `--hold` MiB. The keeper sets that to a quarter of the gate's machine, so 128 MiB of 512. When the log is longer, the gate gives up points, the oldest first, and at last the only one. The keeper takes the next point early once half the room is used, at most once a second. So a machine that moves less than about 64 MB in a second always has a point. One that moves much more may have none, and is lost if it dies then.
 
-What is on its way is held besides the log. When either side of a connection is 1 MiB behind, the gate stops reading from the other side. That holds for what a copy says beyond the log, too. While there is no machine, nothing is read from clients or services.
+What is on its way is held besides the log. When either side of a connection is 1 MiB behind, the gate stops reading from the other side. That holds for what a copy says beyond the log, and with `--sync` for what waits for the disk, too. While there is no machine, nothing is read from clients or services.
 
 ## When the gate is lost
 

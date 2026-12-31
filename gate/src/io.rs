@@ -46,6 +46,13 @@ struct Sock {
     ended: bool,
     /// Actions for this socket that wait for the disk.
     held: usize,
+    /// And the bytes in them.
+    held_bytes: usize,
+}
+
+/// How many bytes the action sends to a client or a service.
+fn said(action: &Action) -> usize {
+    if let Action::SendFar(_, bytes) = action { bytes.len() } else { 0 }
 }
 
 impl Sock {
@@ -60,6 +67,7 @@ impl Sock {
             paused: false,
             ended: false,
             held: 0,
+            held_bytes: 0,
         }
     }
 
@@ -117,6 +125,9 @@ const MOST_UNREAD: usize = 1 << 20;
 
 /// How long a keeper is taken to be at work after it last said so.
 const KEEPER: Duration = Duration::from_secs(3);
+
+/// A point that nobody has said the end of for so long, with no keeper at work, never gets one.
+const ORPHAN: Duration = Duration::from_secs(10);
 
 /// Descriptors that clients cannot use up.
 const SPARE: usize = 40;
@@ -191,6 +202,8 @@ pub struct Gate {
     /// What leaves once this much of the log is on the disk.
     held: VecDeque<(u64, Action)>,
     failed: Option<String>,
+    /// Why the machine was given up, if someone asked for that.
+    rewound: Option<String>,
     /// The request that was taken out of the log at the last loss, in words.
     cut: Option<String>,
     pulse: Pulse,
@@ -206,6 +219,8 @@ pub struct Gate {
     /// Points that are ready. They count once the machine was seen to be the same one after that.
     marks: Vec<(u64, UnixStream, String)>,
     keeper: Option<(String, Instant)>,
+    /// When the newest point was begun.
+    begun: Instant,
     no_room: Option<Instant>,
     /// Why the machine may be lost. Nothing new that it does counts from here on.
     suspect: Option<String>,
@@ -275,6 +290,7 @@ impl Gate {
             closing: HashSet::new(),
             held: VecDeque::new(),
             failed: None,
+            rewound: None,
             cut: None,
             pulse,
             claims: Vec::new(),
@@ -285,6 +301,7 @@ impl Gate {
             up: false,
             marks: Vec::new(),
             keeper: None,
+            begun: Instant::now(),
             no_room: None,
             suspect: None,
             times: Times::default(),
@@ -379,6 +396,10 @@ impl Gate {
             let n = self.poll.wait(&mut events, wait as i32);
             let now = self.now();
             self.core.tick(now);
+            let since = self.keeper.as_ref().map_or(self.begun, |(_, held)| self.begun.max(*held));
+            if self.core.window_open() && since.elapsed() > ORPHAN {
+                self.core.abandon();
+            }
             for e in &events[..n] {
                 let (token, what) = (e.u64, e.events as i32);
                 match token & KIND {
@@ -789,7 +810,7 @@ impl Gate {
     /// that changes: once nothing is left to send, no event would come any more to say so.
     fn pace_near(&mut self, id: Id) {
         // What a copy says again is only compared, so it does not matter who is behind with it.
-        let behind = self.far.get(&id).filter(|_| self.core.state == State::Live).map_or(0, |s| s.out.len());
+        let behind = self.far.get(&id).filter(|_| self.core.state == State::Live).map_or(0, |s| s.out.len() + s.held_bytes);
         let unread = behind + self.core.unbelieved(id);
         if let Some(n) = self.near.get_mut(&id)
             && n.is_turned_by(unread)
@@ -865,10 +886,13 @@ impl Gate {
             for a in actions {
                 match (&a, wait_for) {
                     (Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) | Action::ConnectFar(id), Some(until)) => {
-                        if let Some(s) = self.far.get_mut(id) {
+                        let id = *id;
+                        if let Some(s) = self.far.get_mut(&id) {
                             s.held += 1;
+                            s.held_bytes += said(&a);
                         }
                         self.held.push_back((until, a));
+                        self.pace_near(id);
                     }
                     _ => self.do_one(a),
                 }
@@ -885,6 +909,7 @@ impl Gate {
                 && let Some(s) = self.far.get_mut(id)
             {
                 s.held -= 1;
+                s.held_bytes -= said(&a);
             }
             self.do_one(a);
         }
@@ -992,6 +1017,7 @@ impl Gate {
         }
         self.probing = None;
         self.suspect = None;
+        self.rewound = None;
         self.claims.clear();
         self.leaving.clear();
         self.queue.clear();
@@ -1179,6 +1205,7 @@ impl Gate {
                         s.out.len() as u64 + u64::from(s.end_after) + if s.end_known { 0 } else { sys::unacknowledged(s.fd.as_raw_fd()) }
                     })
                 };
+                self.begun = Instant::now();
                 self.core.mark_begin(&name, left).map(drop)
             }
             Command::MarkEnd(_) => unreachable!("it is answered later"),
@@ -1205,6 +1232,7 @@ impl Gate {
             Command::Rewind(text) => {
                 self.core.rewind(&text)?;
                 self.lose();
+                self.rewound = Some(format!("it goes back to before \"{}\"", text.escape_ascii()));
                 self.write_anew().map_err(|e| format!("the log: {e}"))
             }
             Command::Restored { point, paced, keeper } => {
@@ -1243,7 +1271,7 @@ impl Gate {
             (State::Lost, Some(why)) => ("refused", Some(why.clone())),
             (State::Live, _) if self.suspect.is_some() => ("suspect", self.suspect.clone()),
             (State::Live, _) => ("live", None),
-            (State::Lost, None) => ("lost", None),
+            (State::Lost, None) => ("lost", self.rewound.clone()),
             (State::Replaying, _) => ("replaying", None),
             (State::Refused(why), _) => ("refused", Some(why.clone())),
         };
@@ -1257,8 +1285,9 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"overtaken\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"keeper\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
             c.conns.len(),
+            c.overtaken,
             c.first(),
             c.cursor(),
             c.end(),

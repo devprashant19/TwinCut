@@ -178,7 +178,7 @@ impl World {
             disk: Vec::new(),
             reread: 0,
             given_up: 0,
-            hasty: turns == Turns::Free,
+            hasty: turns != Turns::Strict { patience: PATIENCE },
             calm: false,
         }
     }
@@ -658,11 +658,10 @@ fn no_answer_is_lost_or_given_twice() {
     assert!(deaths > seeds && cuts > 0 && reread > seeds && given_up > 0);
 }
 
-#[test]
-fn racing_requests_are_refused_or_right() {
+fn refused_or_right(turns: Turns) {
     let (mut right, mut refused) = (0, 0);
     for seed in 1..=300 {
-        let mut w = run(seed, Turns::Free);
+        let mut w = run(seed, turns);
         if matches!(w.core.state, State::Refused(_)) {
             refused += 1;
         } else {
@@ -672,6 +671,17 @@ fn racing_requests_are_refused_or_right() {
             right += 1;
         }
     }
-    println!("{right} right, {refused} refused");
+    println!("{turns:?}: {right} right, {refused} refused");
     assert!(right > 0 && refused > 0);
+}
+
+#[test]
+fn racing_requests_are_refused_or_right() {
+    refused_or_right(Turns::Free);
+}
+
+/// Here the machine is mostly slower than a turn may last, so requests race with strict turns as well.
+#[test]
+fn requests_that_outlast_their_turn_are_refused_or_right() {
+    refused_or_right(Turns::Strict { patience: 3 });
 }

@@ -225,7 +225,7 @@ export class Keeper {
       case "suspect":
         return status.why ?? "the machine is not itself";
       case "lost":
-        return "it was lost before this keeper looked";
+        return status.why ?? "it was lost before this keeper looked";
       case "refused":
         return status.why ?? "the last copy was refused";
       default:

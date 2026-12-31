@@ -10,7 +10,7 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
   twincut-gate run --machine IP --listen ADDRESS:PORT[=PORT] [options]
       --service ADDRESS:PORT=ADDRESS:PORT  where the machine reaches a service, and the service
       --turns strict|free     one client request at a time (default), or all at once
-      --patience MS           how long a request may keep the turn without an answer (100)
+      --patience MS           how long a request may keep the turn without an answer (1000)
       --excuse WHAT           output that may differ in a replay: http-date, postgres-key, or
                               TEXT*LENGTH for LENGTH bytes after TEXT; only for what nobody sends back
       --log FILE              keep the log on disk as well
@@ -48,7 +48,7 @@ fn run(args: &[String]) -> Result<(), String> {
         machine: [0, 0, 0, 0].into(),
         listen: Vec::new(),
         services: Vec::new(),
-        turns: Turns::Strict { patience: 100 },
+        turns: Turns::Strict { patience: 1000 },
         excuses: Vec::new(),
         control: "/run/twincut-gate.sock".into(),
         log: None,
@@ -58,7 +58,7 @@ fn run(args: &[String]) -> Result<(), String> {
         stall: 10_000,
         limit: 128 << 20,
     };
-    let (mut patience, mut free) = (100, false);
+    let (mut patience, mut free) = (1000, false);
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let mut value = || args.next().map(String::as_str).ok_or(format!("{flag} needs a value"));

@@ -113,7 +113,7 @@ pub struct Conn {
     early_end: bool,
     early_reset: bool,
     /// The machine asked this service something and has no answer yet.
-    asking: bool,
+    asked_at: Option<u64>,
 }
 
 impl Conn {
@@ -142,7 +142,7 @@ impl Conn {
             early: Vec::new(),
             early_end: false,
             early_reset: false,
-            asking: false,
+            asked_at: None,
         }
     }
 
@@ -232,8 +232,11 @@ const AT_ONCE_MS: u64 = 2_000;
 /// The longest that a silent service can keep everyone else waiting.
 const SERVICE_PATIENCE_MS: u64 = 10_000;
 
+/// How long the end of a client that asked nothing may keep the turn.
+const END_PATIENCE_MS: u64 = 100;
+
 /// How many times its patience a request may keep the turn while more of it still comes in.
-const LONG_REQUEST: u64 = 10;
+const LONG_REQUEST: u64 = 2;
 
 /// Output that follows this soon on an answer belongs to it.
 const SAME_ANSWER_MS: u64 = 100;
@@ -323,6 +326,8 @@ struct Turn {
     id: Id,
     since: u64,
     until: u64,
+    /// Whether it said anything since it has the turn. If so, the machine works on that.
+    asked: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -378,6 +383,8 @@ pub struct Core {
     last_word: Lsn,
     /// The requests that the next copy has to do without: whose, and how each begins.
     pub cut: Vec<(Id, Vec<u8>)>,
+    /// How many requests had no answer when their turn was over. What came in after them may have raced.
+    pub overtaken: u64,
     /// Whether the machine may be gone. What clients ask then stays with them.
     paused: bool,
     actions: Vec<Action>,
@@ -418,6 +425,7 @@ impl Core {
             trial: None,
             tried: BTreeMap::new(),
             tried_all: false,
+            overtaken: 0,
             paused: false,
             actions: Vec::new(),
             entries: Vec::new(),
@@ -664,11 +672,14 @@ impl Core {
         let Some(c) = self.conns.get_mut(&id).filter(|c| c.reset.is_none()) else {
             return;
         };
-        c.asking = false;
+        c.asked_at = None;
         let from = c.input.end();
         c.input.push(bytes);
         let to = c.input.end();
         self.append(id, Kind::In { from, to });
+        if let Some(t) = self.turn.as_mut().filter(|t| t.id == id) {
+            t.asked = true;
+        }
         self.advance();
     }
 
@@ -678,8 +689,13 @@ impl Core {
         };
         c.end_held = true;
         self.log_ends();
-        if self.conns.get(&id).is_some_and(|c| c.end_held) {
-            self.end_turn(id);
+        // Its last request may still be on the way through the machine, and then nobody may overtake it.
+        // An end alone is soon dealt with, and most software has nothing to say to it.
+        if let Some(t) = self.turn.as_mut().filter(|t| t.id == id && !t.asked) {
+            t.until = t.until.min(self.now + END_PATIENCE_MS);
+            if self.conns.get(&id).is_some_and(|c| c.end_held) {
+                self.turn = None;
+            }
         }
         self.advance();
     }
@@ -772,7 +788,7 @@ impl Core {
         if old < bytes.len() && self.state == State::Replaying {
             c.early.extend(&bytes[old..]);
         } else if old < bytes.len() {
-            c.asking = true;
+            c.asked_at = Some(self.now);
             let from = c.output.end();
             c.output.push(&bytes[old..]);
             let to = c.output.end();
@@ -864,9 +880,7 @@ impl Core {
             return Err(format!("{name} is marked already"));
         }
         // One that never became ready has nobody any more who waits for it.
-        while let Some(orphan) = self.points.iter().find(|p| p.end.is_none()).map(|p| p.name.clone()) {
-            self.forget(&orphan)?;
-        }
+        self.abandon();
         self.outgrown = false;
         let sure: BTreeMap<Id, u64> =
             self.conns.iter().map(|(id, c)| (*id, c.sent_with_end().saturating_sub(unacknowledged(*id)))).collect();
@@ -914,6 +928,13 @@ impl Core {
         self.entries.push(Entry::Point(p.clone()));
         self.release_ends();
         Ok(())
+    }
+
+    /// Gives up a point that nobody will say the end of. The ends of connections wait for that.
+    pub fn abandon(&mut self) {
+        while let Some(orphan) = self.points.iter().find(|p| p.end.is_none()).map(|p| p.name.clone()) {
+            self.forget(&orphan).expect("just seen");
+        }
     }
 
     pub fn forget(&mut self, name: &str) -> Result<(), String> {
@@ -1217,7 +1238,7 @@ impl Core {
             for end in [&mut c.in_end, &mut c.out_end, &mut c.reset, &mut c.closed] {
                 end.take_if(|at| *at >= lsn);
             }
-            (c.near, c.end_held, c.asking) = (Near::None, false, false);
+            (c.near, c.end_held, c.asked_at) = (Near::None, false, None);
             (c.far_up, c.far_gone, c.far_wanted) = (false, true, true);
         }
         self.cursor = self.cursor.min(lsn);
@@ -1406,9 +1427,15 @@ impl Core {
         if let (State::Live, Some(t), Turns::Strict { patience }) = (&self.state, &mut self.turn, self.turns)
             && t.until <= now
         {
-            // A machine that waits for a service is not slow, and its turn is not over.
-            let waits = self.conns.values().any(|c| c.side == Side::Service && c.asking && !c.over());
-            if waits && now < t.since + SERVICE_PATIENCE_MS { t.until = now + patience } else { self.turn = None }
+            // A machine that waits for a service is not slow, and its turn is not over. A question from
+            // before this turn says nothing: some services never answer.
+            let asked = |c: &Conn| c.side == Side::Service && !c.over() && c.asked_at.is_some_and(|at| at >= t.since);
+            if now < t.since + SERVICE_PATIENCE_MS && self.conns.values().any(asked) {
+                t.until = now + patience;
+            } else {
+                self.overtaken += u64::from(t.asked);
+                self.turn = None;
+            }
         }
         let due = self.pace.and_then(|pace| self.at_cursor().map(|r| r.at + pace)).unwrap_or(0);
         let waits_for_it = self.trial.as_ref().is_some_and(|t| t.whole.is_some());
@@ -1467,7 +1494,10 @@ impl Core {
         self.log.get((self.cursor - self.first) as usize).copied()
     }
 
-    fn refuse(&mut self, why: String) {
+    fn refuse(&mut self, mut why: String) {
+        if self.overtaken > 0 {
+            why += &format!(" (requests without an answer within --patience: {}, and others may have raced with them)", self.overtaken);
+        }
         self.state = State::Refused(why);
         self.fell = false;
         self.put_down();
@@ -1499,14 +1529,21 @@ impl Core {
                 Some(c) if c.side == Side::Client => live && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
                 _ => live,
             };
-            let Some(i) = self.waiting.iter().position(may_speak) else { return };
+            let Some(mut i) = self.waiting.iter().position(may_speak) else { return };
+            // Software that serves one connection at a time begins with the one that it let in first. If
+            // another newcomer spoke before that one, it would wait for an answer that cannot come yet.
+            let new = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.input.end() == 0);
+            if strict && new(&self.waiting[i]) {
+                let others = self.waiting.iter().enumerate().filter(|(_, id)| new(id) && may_speak(id));
+                i = others.min_by_key(|(_, id)| **id).map_or(i, |(i, _)| i);
+            }
             let id = self.waiting.remove(i).expect("just found");
             self.waiting_set.remove(&id);
             if let Turns::Strict { patience } = self.turns
                 && self.conns.get(&id).is_some_and(|c| c.side == Side::Client)
             {
                 let now = self.now;
-                let t = self.turn.get_or_insert(Turn { id, since: now, until: now + patience });
+                let t = self.turn.get_or_insert(Turn { id, since: now, until: now + patience, asked: false });
                 t.until = t.until.max((now + patience).min(t.since + LONG_REQUEST * patience));
             }
             self.actions.push(Action::ReadFar(id));

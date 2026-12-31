@@ -28,7 +28,9 @@ try {
       .then((p) => void (from === machine.id && (point = p)), () => undefined)
       .finally(() => (busy = false));
   }, 4000);
-  const load = cloud.sh(people, `python3 -u /clients.py ${net.ip}:6379 --clients 8 --seconds ${rounds * 9} --rate 150 --grace 60 --again --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${net.ip}:6379 --clients 8 --seconds ${rounds * 12} --rate 150 --grace 60 --again --out /history.jsonl`);
+  let over = false;
+  load.finally(() => (over = true)).catch(() => undefined);
   await sleep(6000);
   for (let i = 0; i < rounds; i++) {
     const how = DEATHS[i % DEATHS.length]!;
@@ -54,6 +56,7 @@ try {
     if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the restore did not start");
     machine = made.arrived;
   }
+  if (over) throw new Error("the clients were done before the last loss");
   await load;
   clearInterval(points);
   const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");

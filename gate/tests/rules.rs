@@ -147,15 +147,94 @@ fn a_long_request_keeps_its_turn_and_not_for_ever() {
     ask(&mut c, a, b"a part");
     c.far_ready(b);
     assert_eq!(drain(&mut c), []);
-    for at in (50..=950).step_by(50) {
+    for at in (50..=150).step_by(50) {
         c.tick(at);
         c.far_ready(a);
         assert_eq!(drain(&mut c), [Action::ReadFar(a)], "at {at}");
         c.far_bytes(a, b"another");
         drain(&mut c);
     }
-    c.tick(1_002);
+    c.tick(202);
     assert_eq!(drain(&mut c), [Action::ReadFar(b)]);
+}
+
+#[test]
+fn a_client_that_ends_after_its_request_keeps_the_turn_until_the_answer() {
+    for capture in [false, true] {
+        let mut c = core();
+        let (a, b) = (client(&mut c), client(&mut c));
+        if capture {
+            c.mark_begin("p", |_| 0).unwrap();
+        }
+        ask(&mut c, a, b"a question");
+        c.far_ready(b);
+        c.far_ready(a);
+        c.far_ended(a);
+        assert!(!drain(&mut c).contains(&Action::ReadFar(b)), "capture: {capture}");
+        c.near_bytes(a, b"the answer");
+        assert!(drain(&mut c).contains(&Action::ReadFar(b)), "capture: {capture}");
+    }
+}
+
+#[test]
+fn a_client_that_only_ends_holds_the_others_up_for_a_moment() {
+    let mut c = Core::new(Turns::Strict { patience: 5_000 });
+    let (a, b) = (client(&mut c), client(&mut c));
+    c.far_ready(a);
+    c.far_ended(a);
+    c.far_ready(b);
+    assert!(!drain(&mut c).contains(&Action::ReadFar(b)), "the machine may do something about it");
+    c.tick(101);
+    assert_eq!(drain(&mut c), [Action::ReadFar(b)]);
+}
+
+#[test]
+fn newcomers_speak_in_the_order_in_which_they_were_let_in() {
+    let mut c = core();
+    let [a, b, d] = [(); 3].map(|()| client(&mut c));
+    c.pause(true);
+    [d, b, a].into_iter().for_each(|id| c.far_ready(id));
+    c.pause(false);
+    for id in [a, b, d] {
+        let read: Vec<_> = drain(&mut c).into_iter().filter(|a| matches!(a, Action::ReadFar(_))).collect();
+        assert_eq!(read, [Action::ReadFar(id)]);
+        c.far_bytes(id, b"q");
+        c.near_bytes(id, b"a");
+    }
+}
+
+#[test]
+fn a_service_that_never_answers_makes_only_its_own_request_wait_longer() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    let s = c.near_opened(9);
+    ask(&mut c, a, b"write this to the log");
+    c.near_bytes(s, b"a line");
+    c.near_bytes(a, b"done");
+    c.tick(500);
+    ask(&mut c, a, b"wait for a job");
+    c.far_ready(b);
+    c.tick(601);
+    assert_eq!(drain(&mut c), [Action::ReadFar(b)]);
+    assert_eq!(c.overtaken, 1);
+    c.far_bytes(b, b"ask the service");
+    c.near_bytes(s, b"a question");
+    c.far_ready(a);
+    c.tick(900);
+    assert_eq!(drain(&mut c).iter().filter(|x| matches!(x, Action::ReadFar(_))).count(), 0);
+}
+
+#[test]
+fn a_point_that_nobody_ends_is_given_up() {
+    let mut c = core();
+    point(&mut c, "good");
+    c.mark_begin("orphan", |_| 0).unwrap();
+    let a = client(&mut c);
+    c.far_ended(a);
+    assert!(!drain(&mut c).contains(&Action::EndNear(a)));
+    c.abandon();
+    assert!(drain(&mut c).contains(&Action::EndNear(a)));
+    assert_eq!(c.points.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["good"]);
 }
 
 #[test]

@@ -122,7 +122,7 @@ export class Gate {
       ...options.ports.map((port) => `--listen ${this.address}:${port}`),
       ...(options.services ?? []).map((s) => `--service ${this.address}:${s.port}=${s.to}`),
       `--turns ${options.turns ?? "strict"}`,
-      `--patience ${options.patience ?? 100}`,
+      `--patience ${options.patience ?? 1000}`,
       `--log ${HOME}/log`,
       // The rest is for what is on its way, and for the kernel.
       `--hold ${Math.max(1, memory >> 22)}`,

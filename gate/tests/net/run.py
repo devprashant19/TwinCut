@@ -41,6 +41,7 @@ class Lab:
                 try: [s.sendall(bytes(1 << 20)) for _ in range(600)]
                 except OSError: pass
                 return
+            if line.startswith(b"mute"): continue
             self.charges.append(line.decode().split()[1]); time.sleep(.01); s.sendall(b"paid " + line.split()[1] + b"\n")
     def start(self, *a):
         p = subprocess.Popen(["ip", "netns", "exec", "box", "/usr/bin/python3", HERE + "/machine.py", *a], cwd=self.dir, stderr=open(self.dir + "/machine.err", "a")); time.sleep(.25); return p
@@ -221,7 +222,7 @@ def rewound(l):
     s = talk("SET", "early", "1"); hear(s); [hear(talk("INCR", "a", s=s)) for _ in range(5)]; p = l.point(); [hear(talk("INCR", "a", s=s)) for _ in range(3)]
     t = talk("SET", "k", "mistake"); hear(t); [hear(talk("INCR", "a", s=s)) for _ in range(2)]; l.point(); hear(talk("INCR", "a", s=s))
     assert "no request" in l.ctl("rewind", b"early".hex())["error"] and "no request" in l.ctl("rewind", b"never".hex())["error"] and l.ctl("status")["state"] == "live"
-    r = l.ctl("rewind", b"mistake".hex()); assert r["state"] == "lost" and [q["name"] for q in r["points"]] == [p], r
+    r = l.ctl("rewind", b"mistake".hex()); assert r["state"] == "lost" and "mistake" in r["why"] and [q["name"] for q in r["points"]] == [p], r
     try: assert False, s.recv(10)
     except ConnectionResetError: pass
     l.die(); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
@@ -372,7 +373,26 @@ def late_network(l):
     "a copy whose network takes a second longer is waited for, also when no connection is open"
     p = l.point(); assert ask("INCR", "a") == b":1\r\n"; l.die(); l.back(p); sh("ip -n box link set m0 down"); l.ctl("restored", p); time.sleep(1.2); assert (r := l.ctl("status"))["state"] == "replaying", r; sh("ip -n box link set m0 up"); r = l.settle(); assert r["state"] == "live", r; assert ask("INCR", "a") == b":2\r\n"; return "after 1.2 s"
 
-TESTS = dict(under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=[], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
+def slow(l):
+    "requests that take 50 to 300 ms and run side by side in the machine, six clients, some of which end right after they ask"
+    p = l.point(); stop = time.time() + 4; told = []
+    def one(ends):
+        s = None
+        while time.time() < stop:
+            s = talk("LATER", "a", random.randrange(50, 300), s=None if ends else s); ends and s.shutdown(1); told.append(int(hear(s)[1:]))
+    ts = [threading.Thread(target=one, args=(i < 2,)) for i in range(6)]; [t.start() for t in ts]; time.sleep(1); assert "error" not in l.ctl("mark-begin", "w"); [t.join() for t in ts]
+    l.die(); r = l.recover(p); assert r["state"] == "live", r; assert sorted(told) == list(range(1, len(told) + 1)); assert hear(talk("INCR", "a")) == b":%d\r\n" % (len(told) + 1); return f"{len(told)} answers"
+def raced(l):
+    "the same when a turn is over before they are done: a copy is right or refused, and then the refusal says why it may be"
+    p = l.point(); cs = [talk("LATER", "a", 300 - 40 * i) for i in range(6)]; told = [hear(c) for c in cs]; assert l.ctl("status")["overtaken"] > 0; l.die(); r = l.recover(p); assert r["state"] == "live" or "raced" in r["why"], r; return r["state"]
+def mute(l):
+    "a service that never answers, and a request that is never answered: the others wait for one turn and no longer"
+    s = talk("MUTE"); hear(s); time.sleep(1.2); t = time.time(); w = talk("NEVER"); time.sleep(.05); hear(talk("INCR", "a", s=s)); t = time.time() - t; assert .5 < t < 2, t; return f"{t:.2f} s"
+def orphan(l):
+    "a keeper dies while it takes a point: clients that end wait for a while and not for ever"
+    assert "error" not in l.ctl("mark-begin", "p"); s = talk("NOTE", "n"); s.shutdown(1); s.settimeout(20); t = time.time(); assert s.recv(9) == b""; t = time.time() - t; assert 5 < t < 12, t; assert "not marked" in l.ctl("mark-end", "p")["error"]; return f"{t:.1f} s"
+
+TESTS = dict(slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[])
 failed = 0

@@ -49,7 +49,7 @@ class Conn:
         if c.fin: s.shutdown(1)
         return c
 
-data, conns, payers, service, doom = {}, [], [], None, None
+data, conns, payers, later, service, doom = {}, [], [], [], None, None
 odd = "--odd" in sys.argv
 def parse(b):
     if not b.startswith(b"*"): return None, b
@@ -84,6 +84,11 @@ def handle(c, w):
     if op == "SLEEP": time.sleep(int(k) / 1000); return b"+OK\r\n"
     if op == "NOTE": data[k] = data.get(k, 0) + 1; return b""
     if op == "NEVER": return b""
+    # Like a server with a thread for each request: the slower one gets the later number.
+    if op == "LATER": later.append((time.time() + int(w[2]) / 1000, c, k)); return b""
+    if op == "MUTE":
+        if service is None: s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
+        service.outb += b"mute\n"; return b"+OK\r\n"
     if op == "LAST": data[k] = 10 if odd else 1; c.outb += str(data[k]).encode(); return None
     if op == "FLOOD":
         if service is None: s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
@@ -101,13 +106,13 @@ def save(*_):
     # A machine's memory holds those as well that its kernel let in and the program has not seen yet.
     while select.select([l], [], [], 0)[0]: s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
     saved = [c.save() for c in conns]
-    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time()), open(name + ".part", "wb"))
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c), k) for at, c, k in later]), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 if "--from" in sys.argv:
-    data, saved, p, i, left = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
-    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left
+    data, saved, p, i, left, late = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
+    conns = [Conn.load(d) for d in saved]; payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j], k) for at, j, k in late]
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
 while "--one-by-one" in sys.argv:
     s, _ = l.accept(); b, q = b"", None
@@ -118,7 +123,8 @@ l.setblocking(False)
 while True:
     if want: want.clear(); save()
     if doom and time.time() > doom: os._exit(1)
-    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .05)
+    for x in sorted(x for x in later if x[0] <= time.time()): later.remove(x); data[x[2]] = data.get(x[2], 0) + 1; x[1].outb += b":%d\r\n" % data[x[2]]
+    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .005 if later else .05)
     if l in r:
         s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
     for c in list(conns):
@@ -138,7 +144,7 @@ while True:
             if c.outb:
                 n = c.s.send(c.outb); c.sent = (c.sent + c.outb[:n])[-(4 << 20):]; c.outb = c.outb[n:]
             if c.quit and not c.outb and not c.fin: c.s.shutdown(1); c.fin = True
-            if c.ended and not c.outb and c not in payers:
+            if c.ended and not c.outb and c not in payers and not any(x[1] is c for x in later):
                 c.s.close(); conns.remove(c)
         except BlockingIOError: pass
         except OSError as e: print("dropped", c.s, e, file=sys.stderr, flush=True); c.s.close(); conns.remove(c); payers[:] = [p for p in payers if p is not c]
