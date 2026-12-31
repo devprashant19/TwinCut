@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, VirtaxError, type Client, type Machine, type NetworkId } from "virtax";
 import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
-import { FACE, FOR, GATE_FOR, Keeper, SECOND_FOR, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
+import { closeScenes, FACE, FOR, GATE_FOR, Keeper, Past, SCENE_FOR, SECOND_FOR, startOver, unprotect, type KeeperEvent, type KeeperOptions, type Looked, type Moment } from "./testing.js";
+
+/** How far the gate's clock is from the one here. */
+const AHEAD = -1_000_000;
 
 /** Stands in for the gate's program: it keeps the rules a keeper has to follow and complains when one is broken. */
 class FakeGate {
@@ -44,20 +47,70 @@ class FakeGate {
   counts: Promise<void> = Promise.resolve();
   /** What happens to the answer once a command has done its work. */
   afterwards: (command: string) => void = () => undefined;
-  constructor(private readonly taken: (ip: string) => Promise<boolean>) {}
+  constructor(
+    private readonly taken: (ip: string) => Promise<boolean>,
+    private readonly files: { read(machine: string, path: string): Promise<string>; write(machine: string, path: string, text: string): Promise<unknown> },
+  ) {}
 
-  async exec({ command }: FakeExec): Promise<FakeRan> {
+  async exec({ command, machine }: FakeExec): Promise<FakeRan> {
     const words = command.slice(2);
     if (command[1] === "mask") {
       if (!this.expected.has(words[3]!)) return { errors: "the gate was not told of it", code: 1 };
       this.masks.push(words.filter((w) => !w.startsWith("--") || w === "--open").slice(0, 2).join(" as ") + (words.includes("--open") ? " open" : ""));
       return { code: 0 };
     }
+    const tool = await this.past(machine, command);
+    if (tool) return tool;
     if (words[0] === "watch") return { output: `${this.status()}\n` };
     if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" ").replace(/ by \w{8}$/, "").replace(/^(restored .*) at \S+$/, "$1"));
     const error = await this.obey(words);
     this.afterwards(words.join(" "));
     return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
+  }
+
+  /** What came in, one a second. */
+  inputs: string[] = [];
+  /** How many of them each copy was told. */
+  readonly told = new Map<string, number>();
+  readonly runs: string[] = [];
+  readonly pinned = new Set<string>();
+  /** A copy says something else when it has less time than the machine had. */
+  hurried = false;
+
+  private input(i: number) {
+    return i < this.inputs.length ? { lsn: i + 1, at: (i + 1) * 1000, connection: 7, from: "client", port: 6379, text: this.inputs[i]! } : null;
+  }
+
+  /** The program's other half: it cuts the log, and plays it inside of a copy. */
+  private async past(machine: string, [program, what, ...words]: readonly string[]): Promise<FakeRan | undefined> {
+    const value = (flag: string) => (words.includes(flag) ? words[words.indexOf(flag) + 1]! : undefined);
+    const say = (said: object) => ({ output: JSON.stringify(said) });
+    if (program === "cp") {
+      await this.files.write(machine, words[0]!, await this.files.read(machine, what!));
+      return { code: 0 };
+    }
+    switch (what) {
+      case "slice": {
+        const [text, at, since] = [value("--before"), value("--at"), value("--since")];
+        const hears = Buffer.from(text ?? "", "hex").toString();
+        const i = text ? this.inputs.findLastIndex((input) => input.includes(hears)) : at ? Number(at) - 1 : since ? this.inputs.findIndex((_, n) => (n + 1) * 1000 >= Number(since)) : this.inputs.length;
+        if (i < 0) return { errors: "no request in the log holds that", code: 1 };
+        await this.files.write(machine, value("--to")!, String(i));
+        return say({ point: this.points.at(-1), next: this.input(i) });
+      }
+      case "inputs": {
+        const [after, below, pick] = [Number(value("--after")), Number(value("--below") ?? Infinity), Number(value("--pick"))];
+        const there = this.inputs.map((_, i) => this.input(i)!).filter((t) => t.lsn > after && t.lsn < below);
+        return say({ count: there.length, first: there[0] ?? null, inputs: there.length <= pick ? there : Array.from({ length: pick }, (_, i) => there[Math.floor(((i + 1) * there.length) / (pick + 1))]) });
+      }
+      case "run":
+        this.runs.push(words.join(" "));
+        if (this.hurried && !words.includes("--paced")) return { errors: "output byte 7 differs", code: 1 };
+        this.told.set(machine, Number(await this.files.read(machine, value("--log")!)));
+        return say({ connections: 2, fed_again: 9 });
+      default:
+        return undefined;
+    }
   }
 
   private async obey([what, point = "", ...more]: string[]): Promise<string | undefined> {
@@ -71,7 +124,11 @@ class FakeGate {
         this.behind = 0;
         return undefined;
       case "forget":
-        this.points = this.points.filter((p) => p !== point);
+        if (!this.pinned.has(point)) this.points = this.points.filter((p) => p !== point);
+        return undefined;
+      case "pin":
+        if (!this.points.includes(point) && more[0] !== "0") return `there is no point ${point}`;
+        this.pinned[more[0] === "0" ? "delete" : "add"](point);
         return undefined;
       case "hold":
         if ((this.keeper ?? point) === point) this.keeper = point;
@@ -127,7 +184,9 @@ class FakeGate {
       state: this.state,
       why: this.state === "refused" ? "output byte 7 differs" : null,
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
-      log: { bytes: this.bytes, limit: 100 },
+      pinned: [...this.pinned],
+      now: Date.now() + AHEAD,
+      log: { first: 0, end: 100, bytes: this.bytes, limit: 100 },
       held: this.held,
       behind: this.behind,
       machine: this.machine,
@@ -152,7 +211,11 @@ describe("keeper", () => {
   const kept = async () => (await client.machine.list({ labels: { [FOR]: "redis" } }))[0];
   const redis = async () => (await client.machine.list({ name: "redis" }))[0];
   const ipOf = (m?: Machine) => m?.devices.find((d) => d.kind === "net")?.ip;
-  const emptyGate = () => new FakeGate(async (ip) => (await client.machine.list()).some((m) => m.phase === "running" && ipOf(m) === ip));
+  const emptyGate = () =>
+    new FakeGate(async (ip) => (await client.machine.list()).some((m) => m.phase === "running" && ipOf(m) === ip), {
+      read: (machine, path) => client.machine.fs.readText(machine as never, path),
+      write: (machine, path, text) => client.machine.fs.write(machine as never, path, text),
+    });
 
   beforeEach(async () => {
     events = [];
@@ -679,7 +742,8 @@ describe("keeper", () => {
 
   it("leaves the points of another keeper alone when it was held up while it cleaned up", async () => {
     await protect();
-    gate.lease = 1000;
+    // Shorter than it takes one to look again, so that the other one gets its turn.
+    gate.lease = 400;
     const [slow, other] = [await resume(), await resume()];
     const list = client.point.list.bind(client.point);
     let running: Promise<unknown> | undefined;
@@ -712,6 +776,124 @@ describe("keeper", () => {
     expect(await client.point.list()).toHaveLength(1);
     await unprotect(client, "redis", { evenIfLost: true });
     expect(await client.point.list()).toEqual([]);
+  });
+
+  describe("looking at the past", () => {
+    const scenes = () => client.machine.list({ labels: { [SCENE_FOR]: "redis" } });
+    const looking = async <T>(work: (past: Past) => Promise<T>): Promise<T> => {
+      await client.machine.fs.write((await theGate())!, "/twincut/log", "all of it");
+      const past = await Past.of(client, "redis");
+      return work(past).finally(() => past.close());
+    };
+    const nothingLeft = async () => {
+      expect([await scenes(), (await client.network.list()).length, await client.disk.list({ labels: { [SCENE_FOR]: "redis" } })]).toEqual([[], 1, []]);
+      expect(gate.pinned.size).toBe(0);
+    };
+
+    it.each<[string, Moment, number, string | undefined]>([
+      ["right before the last request with a text", { before: "set b" }, 3, "set b 2"],
+      ["right before what came in at a place", { at: 2 }, 1, "set b 1"],
+      ["as it was some time ago", { ago: 1_500 }, 2, "set c"],
+      ["as it is now", "now", 4, undefined],
+    ])("shows the machine in one of its own %s", async (_, moment, told, next) => {
+      await protect();
+      gate.inputs = ["set a", "set b 1", "set c", "set b 2"];
+      // It is just after the last one.
+      vi.spyOn(Date, "now").mockReturnValue(4_100 - AHEAD);
+      const live = (await kept())!;
+      await looking(async (past) => {
+        const scene = await past.open(moment);
+        expect(gate.told.get(scene.machine.id)).toBe(told);
+        expect(scene.next?.text).toBe(next);
+        if (scene.next) expect(scene.next.when.getTime()).toBe((told + 1) * 1000 - AHEAD);
+        // It is alone on a network of its own, and the one that is kept is as it was.
+        const net = scene.machine.devices.find((d) => d.kind === "net")!;
+        expect([net.network === live.devices.find((d) => d.kind === "net")!.network, net.egress]).toEqual([false, false]);
+        expect((await client.network.members(net.network)).map((m) => m.machine)).toEqual([scene.machine.id]);
+        expect((await kept())?.id).toBe(live.id);
+        await scene.close();
+      });
+      expect(gate.heard.filter((h) => /^(lost|restored|expect)/.test(h))).toEqual([]);
+      vi.mocked(Date.now).mockRestore();
+      await nothingLeft();
+    });
+
+    it("plays the log with the words that the gate was started with, and at the original pace if it has to", async () => {
+      await Keeper.protect(client, "redis", { ...program, excuse: ["Date: *29"], cover: [{ port: 6379 }], sync: true }, options);
+      gate.inputs = ["set a"];
+      gate.hurried = true;
+      await looking((past) => past.open("now").then((scene) => scene.close()));
+      const [fast, slow] = gate.runs;
+      const door = ipOf(await theGate());
+      expect(fast).toBe(`--machine ${ipOf(await kept())} --listen ${door}:6379 --turns strict --patience 1000 --cover 6379 --excuse Date: *29 --log /twincut/scene --inside ${gate.points[0]}`);
+      expect(slow).toBe(`${fast} --paced`);
+      await nothingLeft();
+    });
+
+    it("finds the one request that broke something, and keeps the points for as long as it looks", async () => {
+      const keeper = await protect();
+      const [oldest] = gate.points;
+      gate.inputs = Array.from({ length: 100 }, (_, i) => (i === 61 ? "spoil" : `set key ${i}`));
+      const looks: Looked[] = [];
+      const found = await looking(async (past) => {
+        const found = await past.bisect(
+          async ({ machine }) => {
+            if (gate.told.size === 3) for (let i = 0; i < 3; i++) await keeper.takePoint();
+            return gate.told.get(machine.id)! <= 61;
+          },
+          { tell: (look) => looks.push(look) },
+        );
+        expect(gate.points).toContain(oldest);
+        return found;
+      });
+      expect(found).toMatchObject({ culprit: { place: 62, text: "spoil", connection: 7 }, inputs: 100, looks: looks.length });
+      // Three at once leave a quarter each time.
+      expect(looks.length).toBeLessThan(2 + 3 * 5);
+      await nothingLeft();
+      await keeper.takePoint();
+      expect(gate.points).not.toContain(oldest);
+    }, 30_000);
+
+    it.each([
+      ["it was so from the start", 0, /already at the oldest point/],
+      ["all is well", 1_000, /all is well now/],
+    ])("says so when %s", async (_, from, says) => {
+      await protect();
+      gate.inputs = ["set a", "set b"];
+      await expect(looking((past) => past.bisect(async ({ machine }) => gate.told.get(machine.id)! < from))).rejects.toThrow(says);
+      await nothingLeft();
+    });
+
+    it("leaves nothing behind when the moment is not there, the check cannot be made, or all is taken away", async () => {
+      await protect();
+      gate.inputs = ["set a"];
+      await expect(looking((past) => past.open({ before: "get" }))).rejects.toThrow(/no request in the log holds that/);
+      await nothingLeft();
+      await expect(looking((past) => past.bisect(() => Promise.reject(new Error("no such program"))))).rejects.toThrow(/no such program/);
+      await nothingLeft();
+      await looking((past) => past.open("now"));
+      await looking((past) => past.open("now"));
+      expect(await closeScenes(client, "redis")).toBe(2);
+      await nothingLeft();
+      await looking((past) => past.open("now"));
+      await unprotect(client, "redis");
+      await nothingLeft();
+    });
+
+    it("keeps older points when it is asked for a longer past", async () => {
+      let now = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const keeper = await Keeper.protect(client, "redis", program, { ...options, keep: 2, history: 60_000 });
+      for (let i = 0; i < 60; i++) {
+        now += 5_000;
+        await keeper.takePoint();
+      }
+      const ages = gate.points.map((p) => (now - parseInt(p.split("-").at(-2)!, 36)) / 1000);
+      vi.mocked(Date.now).mockRestore();
+      expect(ages[0]).toBeGreaterThanOrEqual(60);
+      expect(ages[0]).toBeLessThanOrEqual(70);
+      expect(ages.length).toBeLessThan(14);
+    });
   });
 
   describe("with a second machine", () => {

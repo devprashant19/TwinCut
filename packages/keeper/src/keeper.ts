@@ -3,6 +3,7 @@ import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import { AT, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, isMasked, netOf, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import { passes, removeMachine, Seat, sweepDisks } from "./seat.js";
+import { closeScenes } from "./scene.js";
 import { Second, type SecondEvent } from "./second.js";
 
 export interface KeeperOptions {
@@ -15,6 +16,11 @@ export interface KeeperOptions {
   readonly pause?: number;
   /** How many points are kept. An older one is only needed when a newer one cannot be used. */
   readonly keep?: number;
+  /**
+   * How far back the past of the machine can be looked at, in milliseconds, for which older points stay as well. The
+   * gate's memory may hold less than that.
+   */
+  readonly history?: number;
   /**
    * Keeps a second machine beside the first one, on another worker, that does everything again and takes over when the
    * first one is lost. It takes as much memory and work as the first one.
@@ -68,6 +74,9 @@ const PRUNE_MS = 1_000;
 
 /** The longest pause before something is tried again that the cluster could not do. */
 const PASSES_MS = 5_000;
+
+/** So many points, about, are kept of the time that is asked for. A copy may have to catch up with all between two. */
+const STEPS = 10;
 
 /** A gate that takes no commands for this long is not there any more. */
 const GATE_ANSWERS_MS = 10_000;
@@ -235,7 +244,10 @@ export class Keeper {
     if (held > 0) return 0;
     // A machine that is busy with its points has no time for its clients.
     if ((behind ?? 0) * this.pace > this.pauses) return Math.min(this.nextPoint, this.lastPoint + 4 * this.tookReady);
-    const soon = !points.some((p) => p.ready) || log.bytes > log.limit / 2;
+    const newest = points.findLast((p) => p.ready);
+    // How much of the log is newer than that.
+    const since = newest ? (log.bytes * (log.end - newest.low)) / Math.max(1, log.end - log.first) : Infinity;
+    const soon = since > log.limit / (this.keep + 1);
     return soon ? Math.min(this.nextPoint, this.lastPoint + 1000) : this.nextPoint;
   }
 
@@ -308,19 +320,20 @@ export class Keeper {
   }
 
   /**
-   * Goes back to right before the last request that holds `text`, as if nothing had happened since. All
+   * Goes back to right before the last request that holds a text, or what came in at a place, as if nothing had happened since. All
    * connections break. What services were asked since stays done. The keeper that is at work, here or
    * elsewhere, brings the machine back. If none is, this one does.
    */
-  async rewind(text: string): Promise<boolean> {
-    await this.gate.command("rewind", Buffer.from(text).toString("hex"));
+  async rewind(to: string | { readonly place: number }): Promise<boolean> {
+    const words = typeof to === "string" ? [Buffer.from(to).toString("hex")] : ["at", String(to.place)];
+    await this.gate.command("rewind", ...words);
     this.raise();
     for (const end = Date.now() + 60_000; Date.now() < end; await this.pause(50)) {
       const { state, keeper } = await (this.running ? this.gate.status() : this.hold());
       if (state === "live") return true;
       if (this.running && keeper === this.id && this.recovering) return this.recovering;
       if (this.running || keeper !== this.id) continue;
-      return this.recover(`it goes back to before "${text}"`).finally(() => this.release());
+      return this.recover(`it goes back to before ${typeof to === "string" ? `"${to}"` : `input ${to.place}`}`).finally(() => this.release());
     }
     return false;
   }
@@ -404,17 +417,18 @@ export class Keeper {
       if (this.recovering) throw new Error("a recovery needs what is there");
       await this.alone();
     };
-    const { points } = await this.gate.status();
+    const { points, pinned } = await this.gate.status();
     const names = points.filter((p) => p.ready).map((p) => p.name);
     const newest = takenAt(names.at(-1) ?? "");
-    const wanted = new Set(names.slice(-this.keep));
+    const wanted = new Set([...names.slice(-this.keep), ...pinned, ...this.past(names)]);
     // The machine may be dying again, and then the points taken since are of a dying machine.
     if (Date.now() < this.proven.until) wanted.add(this.proven.point);
     if (this.second?.from) wanted.add(this.second.from);
     for (const name of names) {
       if (wanted.has(name)) continue;
       await alone();
-      await this.gate.command("forget", name);
+      // Somebody may have begun to look at it just now.
+      if ((await this.gate.command("forget", name)).pinned.includes(name)) wanted.add(name);
     }
     for (const point of await this.points()) {
       if (wanted.has(point.name ?? "") || takenAt(point.name ?? "") > newest) continue;
@@ -423,6 +437,21 @@ export class Keeper {
     }
     await alone();
     await this.sweep(alone);
+  }
+
+  /** The points that reach back as far as was asked, and no more of them than it takes. */
+  private past(names: readonly string[]): string[] {
+    const back = this.options.history ?? 0;
+    if (back <= 0) return [];
+    const kept: string[] = [];
+    const since = Date.now() - back;
+    // The newest one that is old enough, and after it one for each step.
+    const first = Math.max(0, names.findLastIndex((name) => takenAt(name) <= since));
+    for (const name of names.slice(first)) {
+      const last = kept.at(-1);
+      if (last === undefined || takenAt(name) - takenAt(last) >= back / STEPS) kept.push(name);
+    }
+    return kept;
   }
 
   // --- Recovery ---
@@ -660,6 +689,7 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
   await new Seat(client, { name } as Kept).clearSecond();
   await new Seat(client, { name } as Kept).sweep();
+  await closeScenes(client, name);
   for (const machine of await client.machine.list({ labels })) {
     const { [FOR]: _, ...rest } = machine.labels ?? {};
     await client.machine.update(machine, { labels: rest });

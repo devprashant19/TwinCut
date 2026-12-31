@@ -139,8 +139,8 @@ export class Watched {
     return this.keeper.gate;
   }
 
-  rewind(text: string): Promise<boolean> {
-    return this.keeper.rewind(text);
+  rewind(to: Parameters<Keeper["rewind"]>[0]): Promise<boolean> {
+    return this.keeper.rewind(to);
   }
 
   /** Goes on where another keeper died. */
