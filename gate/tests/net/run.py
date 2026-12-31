@@ -507,6 +507,12 @@ def beside_crash(l):
     l.clients(); time.sleep(1); l.beside(l.point()); l.in_step(); time.sleep(.5); l.machine.kill(); end = time.time() + 3
     while l.ctl("status")["state"] != "suspect": assert time.time() < end; time.sleep(.005)
     s = l.change(); assert s["state"] == "live", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def beside_quiet(l):
+    "the first machine goes away without a word: with a second one in step, that is noticed much sooner"
+    l.clients(); time.sleep(1); l.beside(l.point()); l.in_step(); time.sleep(.5)
+    sh("ip -n gate link set g1 down"); t = time.time()
+    while l.ctl("status")["state"] != "suspect": assert time.time() < t + 3; time.sleep(.002)
+    seen = time.time() - t; s = l.change(); assert s["state"] == "live" and seen < .3, (seen, s); v = good(l.verdict(), l); assert v["longest_wait_s"] < .6, v; return f"noticed after {seen * 1000:.0f} ms, longest wait of a client {v['longest_wait_s'] * 1000:.0f} ms"
 def beside_pays(l):
     "with a second machine calls to a service are made once too, and the one that took over gets a second one of its own"
     orders, bad, n, stop = [], [], [0], time.time() + 8
@@ -565,7 +571,7 @@ def masked(l):
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
-             beside=[], beside_crash=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], masked=[],
+             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], masked=[],
              held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:

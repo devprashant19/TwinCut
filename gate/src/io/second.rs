@@ -6,6 +6,9 @@
 
 use super::*;
 
+/// One that is no further behind than this can take over at any moment.
+const IN_STEP_MS: u64 = 500;
+
 /// How long a connection to it may take before it is tried again.
 const DOOR: Duration = Duration::from_millis(200);
 
@@ -87,6 +90,7 @@ impl Gate {
             b.near.into_values().for_each(|s| sys::vanish(s.fd));
             b.strangers.into_iter().for_each(|(_, fd, _)| sys::vanish(fd));
             self.beside_why = Some(why.into());
+            self.pulse.hurry(false);
         }
     }
 
@@ -105,6 +109,7 @@ impl Gate {
         self.ends.extend(b.ends);
         self.write_ends()?;
         self.pulse = b.pulse;
+        self.pulse.hurry(false);
         self.pulse.start_over();
         self.poll.watch(self.pulse.fd(), PULSE, libc::EPOLLIN).map_err(|e| e.to_string())?;
         b.strangers.into_iter().for_each(|(_, fd, _)| sys::reset_on_close(fd.as_raw_fd()));
@@ -131,7 +136,13 @@ impl Gate {
         Ok(())
     }
 
-    /// Whether the second machine is what this command waits for.
+    /// The first machine says nothing any more, while the second one is in step and answers.
+    pub(super) fn second_outlives(&self) -> bool {
+        let in_step = self.core.following().is_some_and(|f| f.late < IN_STEP_MS);
+        in_step && self.beside.as_ref().is_some_and(|b| self.pulse.is_silent_beside(&b.pulse))
+    }
+
+    /// For `status`.
     pub(super) fn second_status(&self) -> String {
         let Some(b) = &self.beside else {
             let why = self.beside_why.as_ref().map_or("null".into(), |w| control::quote(w));
@@ -317,6 +328,8 @@ impl Gate {
         }
         up.into_iter().for_each(|id| self.watch_second(id));
         self.turn_deaf(None).map_err(|e| e.to_string())?;
+        self.pulse.hurry(true);
+        self.beside.as_mut().expect("it was asked").pulse.hurry(true);
         self.core.go_on_beside();
         Ok(())
     }

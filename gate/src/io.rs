@@ -511,7 +511,7 @@ impl Gate {
                 self.carry_out()?;
             }
             let at_work = self.core.state == State::Replaying || (self.up && self.core.state == State::Live);
-            if at_work && self.suspect.is_none() && self.pulse.is_silent() {
+            if at_work && self.suspect.is_none() && (self.pulse.is_silent() || self.second_outlives()) {
                 self.doubt(SILENT.into());
             }
             self.core.pause(self.suspect.is_some() || self.pulse.is_late());

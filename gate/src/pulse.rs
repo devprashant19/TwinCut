@@ -18,6 +18,10 @@ const PORTS: [u16; 3] = [1, 2, 3];
 const EVERY: Duration = Duration::from_millis(100);
 const AGAIN: Duration = Duration::from_millis(20);
 const SILENT: Duration = Duration::from_millis(500);
+/// The same while a second machine can take over: looks come more often, and silence is not waited for as long. If the
+/// first one was only slow after all, its clients are better off with the second one.
+const EVERY_BESIDE: Duration = Duration::from_millis(20);
+const SILENT_BESIDE: Duration = Duration::from_millis(100);
 /// The clock in the numbers ticks once in 64 ns. A busy machine may answer the three this far apart: 50 ms.
 /// Another kernel looks the same by chance once in seven million times.
 const SLACK: i32 = 50 * 15_625;
@@ -66,6 +70,7 @@ pub struct Pulse {
     round: Option<Round>,
     rounds: u64,
     wanted: bool,
+    every: Duration,
     next: Instant,
     answered: Instant,
     /// The machine, or the copy that took its place, has answered at all.
@@ -88,6 +93,7 @@ impl Pulse {
             round: None,
             rounds: 0,
             wanted: false,
+            every: EVERY,
             next: now,
             answered: now,
             met: false,
@@ -113,8 +119,15 @@ impl Pulse {
     pub fn start_over(&mut self) {
         self.odd = 0;
         self.round = None;
+        self.wanted = true;
         self.answered = Instant::now();
         self.met = false;
+    }
+
+    /// Whether there is a second machine.
+    pub fn hurry(&mut self, yes: bool) {
+        self.every = if yes { EVERY_BESIDE } else { EVERY };
+        self.next = self.next.min(Instant::now() + self.every);
     }
 
     /// Asks for a look that begins from now on, and says which one that will be.
@@ -127,6 +140,11 @@ impl Pulse {
     /// answered may still be on its way up.
     pub fn is_silent(&self) -> bool {
         self.met && self.unanswered(20, SILENT)
+    }
+
+    /// It has not answered for a moment, and the second machine has. So neither the gate nor the way is what is slow.
+    pub fn is_silent_beside(&self, second: &Self) -> bool {
+        self.met && self.unanswered(3, SILENT_BESIDE) && second.met && second.answered.elapsed() < 2 * EVERY_BESIDE
     }
 
     pub fn is_late(&self) -> bool {
@@ -222,7 +240,7 @@ impl Pulse {
     }
 
     fn over(&mut self) -> Option<u64> {
-        self.next = Instant::now() + EVERY;
+        self.next = Instant::now() + self.every;
         self.round.take().map(|r| r.number)
     }
 }
