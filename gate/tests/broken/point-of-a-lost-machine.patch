@@ -1,0 +1,14 @@
+No point is begun of a machine that is lost.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1065,9 +1065,6 @@
+     /// A capture is about to be asked for. `unacknowledged` says how many bytes, and ends, each
+     /// connection's kernel has not yet seen acknowledged by the machine.
+     pub fn mark_begin(&mut self, name: &str, unacknowledged: impl Fn(Id) -> u64) -> Result<Lsn, String> {
+-        if self.state != State::Live {
+-            return Err("the machine is not live".into());
+-        }
+         if self.points.iter().any(|p| p.name == name) {
+             return Err(format!("{name} is marked already"));
+         }

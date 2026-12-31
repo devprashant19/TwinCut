@@ -1,0 +1,13 @@
+A turn is not over while the machine waits for a service that it asked in this turn.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1858,7 +1858,7 @@
+             // A machine that waits for a service is not slow, and its turn is not over. A question from
+             // before this turn says nothing: some services never answer.
+             let asked = |c: &Conn| c.side == Side::Service && !c.over() && c.asked_at.is_some_and(|at| at >= t.since);
+-            if now < t.since + SERVICE_PATIENCE_MS && self.conns.values().any(asked) {
++            if false && self.conns.values().any(asked) {
+                 t.until = now + patience;
+             } else {
+                 self.overtaken += u64::from(t.asked);

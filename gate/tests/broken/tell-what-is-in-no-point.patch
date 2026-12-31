@@ -1,0 +1,13 @@
+A covered answer waits until a point has it.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1188,7 +1188,7 @@
+         }
+         let owed = Owed { lsn, from, answers: c.answers, heard: c.heard };
+         c.answers = c.answers.saturating_add(u32::from(std::mem::take(&mut c.heard)));
+-        if c.answers <= c.cover || !c.owed.is_empty() {
++        if false {
+             c.owed.push_back(owed);
+             self.owing.insert(id);
+         } else {

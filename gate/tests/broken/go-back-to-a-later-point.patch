@@ -1,0 +1,13 @@
+Points from after the request to go back to are given up.
+net: rewound
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1611,7 +1611,6 @@
+             return Err("every point is newer than that request".into());
+         }
+         self.let_go();
+-        self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
+         let Record { id, at, kind } = self.log[(lsn - self.first) as usize];
+         let Kind::In { from, .. } = kind else { unreachable!("it was found in an input") };
+         let stays = self.conns[&id].input.copy(from, begins);

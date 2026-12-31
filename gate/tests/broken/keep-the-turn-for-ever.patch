@@ -1,0 +1,12 @@
+A request that gets no answer keeps the turn for its patience and no longer.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1862,7 +1862,6 @@
+                 t.until = now + patience;
+             } else {
+                 self.overtaken += u64::from(t.asked);
+-                self.turn = None;
+                 self.log_ends();
+             }
+         }

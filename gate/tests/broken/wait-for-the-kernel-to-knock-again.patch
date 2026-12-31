@@ -1,0 +1,14 @@
+An attempt to connect that the machine dropped is made again at once.
+net: lost_knock
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -655,7 +655,7 @@
+         for (port, k) in self.knocks.iter_mut().filter(|(_, k)| !k.broke) {
+             let failed = match self.near.get(&k.id) {
+                 None => true,
+-                Some(s) if s.connecting => k.dropped,
++                Some(s) if s.connecting => false,
+                 Some(_) => continue,
+             };
+             let left = KNOCK.saturating_sub(k.since.elapsed());

@@ -1,0 +1,14 @@
+A machine that lets nobody in is asked in another way before it is called silent.
+net: busy
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -160,7 +160,7 @@
+         }
+         self.ask(us);
+         let round = self.round.as_ref().expect("just set");
+-        if round.tries >= DEAF {
++        if false {
+             let _ = self.prober.send(Addr { port: PORTS[0], ..us }, self.machine, round.number as u32, NOTHING, ACK, 0);
+         }
+     }

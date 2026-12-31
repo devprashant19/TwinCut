@@ -1,0 +1,14 @@
+A machine that does not answer for half a second is taken for lost.
+net: silenced
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -126,7 +126,7 @@
+     /// The machine has not answered for half a second, and was asked all the while. One that never
+     /// answered may still be on its way up.
+     pub fn is_silent(&self) -> bool {
+-        self.met && self.unanswered(20, SILENT)
++        false
+     }
+ 
+     pub fn is_late(&self) -> bool {

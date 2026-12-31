@@ -1,0 +1,13 @@
+A copy may say another thing where nobody heard the first.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1235,7 +1235,7 @@
+     /// Nobody heard what still waits for a point. The copy from this one holds some of it, and that counts. The rest
+     /// the copy may say anew. `next` tells where each connection stands in the copy.
+     fn take_back(&mut self, next: &mut BTreeMap<Id, Place>) {
+-        for id in self.owing.iter().copied().collect::<Vec<_>>() {
++        for id in Vec::<Id>::new() {
+             let Some(place) = next.get(&id).copied().filter(|p| p.near != Near::Gone) else { continue };
+             let c = &self.conns[&id];
+             // What was heard has to be said again, however far the copy is.

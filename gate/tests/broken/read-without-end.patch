@@ -1,0 +1,23 @@
+Nothing more is read from one side while the other is 1 MiB behind.
+net: flood slow_reader
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -823,7 +823,7 @@
+     fn pace_near(&mut self, id: Id) {
+         // What a copy says again is only compared, so it does not matter who is behind with it.
+         let behind = self.far.get(&id).filter(|_| self.core.state == State::Live).map_or(0, |s| s.out.len() + s.held_bytes);
+-        let unread = behind + self.core.unbelieved(id) + self.core.unsent(id);
++        let unread = 0 * behind;
+         if let Some(n) = self.near.get_mut(&id)
+             && n.is_turned_by(unread)
+         {
+@@ -833,7 +833,7 @@
+ 
+     /// The same for what the machine is to get.
+     fn pace_far(&mut self, id: Id) {
+-        let unread = self.near.get(&id).map_or(0, |s| s.out.len());
++        let unread = 0;
+         if let Some(f) = self.far.get_mut(&id)
+             && f.is_turned_by(unread)
+         {

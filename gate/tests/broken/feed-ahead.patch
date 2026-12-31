@@ -1,0 +1,15 @@
+An input is given only after all output before it was said again.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -2049,9 +2049,7 @@
+                     }
+                 }
+                 Kind::Out { to, .. } => {
+-                    if c.written < to {
+-                        break;
+-                    }
++                    _ = to;
+                 }
+                 Kind::InEnd => {
+                     if !c.in_end_sent {

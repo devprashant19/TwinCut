@@ -1,0 +1,14 @@
+The machine gets all that came before a break.
+net: cut_short
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1015,7 +1015,7 @@
+ 
+     /// A reset takes with it what was not sent yet. The log says that the machine got that.
+     fn finish_breaking(&mut self) {
+-        let sent = |s: &Sock| s.connecting || (s.out.is_empty() && sys::unsent(s.fd.as_raw_fd()) == 0);
++        let sent = |_: &Sock| true;
+         let done: Vec<Id> = self.breaking.iter().filter(|id| self.near.get(id).is_none_or(sent)).copied().collect();
+         for id in done {
+             self.breaking.remove(&id);

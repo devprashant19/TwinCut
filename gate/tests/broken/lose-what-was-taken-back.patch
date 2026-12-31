@@ -1,0 +1,13 @@
+What was taken from the log for a copy is put back when that copy fails.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1283,7 +1283,7 @@
+     /// The copy for which this was taken from the log did not catch up.
+     fn say_again(&mut self) {
+         self.from = None;
+-        for b in std::mem::take(&mut self.unsaid) {
++        for b in std::mem::take(&mut self.unsaid).into_iter().take(0) {
+             for (lsn, kind) in b.records {
+                 self.log[(lsn - self.first) as usize].kind = kind;
+             }

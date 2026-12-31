@@ -3,13 +3,13 @@
 
     gate/tests/net/run.py [NAME ...]
 """
-import json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+import contextlib, ctypes, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(HERE + "/../../.."); GATE = os.environ.get("GATE", ROOT + "/gate/target/release/twincut-gate")
 if os.environ.get("IN_NS") != "1":
     os.execvpe("unshare", ["unshare", "-rnm", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], {**os.environ, "IN_NS": "1"})
 
 def sh(c, ok=False): return subprocess.run(c, shell=True, check=not ok, capture_output=True, text=True).stdout
-sh("mount --make-rprivate /; mount -t tmpfs t /run; ip link set lo up")
+sh("mount --make-rprivate /; mount -t tmpfs t /run; mkdir /run/small; mount -t tmpfs -o size=1m t /run/small; ip link set lo up")
 
 class Lab:
     def __init__(self, *flags):
@@ -56,7 +56,7 @@ class Lab:
             time.sleep(.02)
         time.sleep(.05); return p
     def ctl(self, *w):
-        r = subprocess.run([GATE, "ctl", "--control", self.dir + "/ctl", *w], capture_output=True, text=True); return json.loads(r.stdout or '{"error":"%s"}' % r.stderr.strip())
+        r = subprocess.run([GATE, "ctl", "--control", self.dir + "/ctl", *w], capture_output=True, text=True, timeout=30); return json.loads(r.stdout or '{"error":"%s"}' % r.stderr.strip())
     def point(self, wait=.0):
         self.n += 1; p = f"p{self.n}"; assert "error" not in self.ctl("mark-begin", p); wait = wait if callable(wait) else lambda s=wait: time.sleep(s); wait()
         open(self.dir + "/save-as", "w").write(p); os.kill(self.machine.pid, signal.SIGUSR1)
@@ -308,7 +308,9 @@ def empty_copy(l):
     late = talk("INCR", "a"); s = l.settle(); assert s["state"] == "refused", s; l.die(); r = l.recover(p); assert r["state"] == "live", r; assert hear(late) == b":6\r\n"; return s["why"]
 def no_room(l):
     "more clients than the gate has descriptors for: some wait, and nothing ends"
-    sh(f"prlimit --pid {l.gate.pid} --nofile=100:100"); first = talk("INCR", "a"); hear(first); cs = [talk("INCR", "a") for _ in range(150)]; time.sleep(.5); assert l.gate.poll() is None
+    sh(f"prlimit --pid {l.gate.pid} --nofile=100:100"); first = talk("INCR", "a"); hear(first)
+    # They are all at its door when it looks.
+    l.gate.send_signal(signal.SIGSTOP); cs = [talk("INCR", "a") for _ in range(150)]; l.gate.send_signal(signal.SIGCONT); time.sleep(.5); assert l.gate.poll() is None
     talk("INCR", "b", s=first); assert hear(first) == b":1\r\n"; got = []
     for c in cs: c.settimeout(10); got.append(int(hear(c)[1:])); c.close()
     assert sorted(got) == list(range(2, 152)), got; return "150 waited their turn"
@@ -329,11 +331,37 @@ def busy(l):
     s = talk("INCR", "a"); hear(s); time.sleep(.3); talk("SLEEP", 1500, s=s); time.sleep(.05); cs = [talk("INCR", "b") for _ in range(110)]; end = time.time() + 1.5; seen = set()
     while time.time() < end: seen.add(l.ctl("status")["state"]); time.sleep(.01)
     assert seen == {"live"}, seen; assert sorted(int(hear(c)[1:]) for c in cs) == list(range(1, 111)); return "110 waited at the door"
+def lost_knock(l):
+    "an attempt to connect is lost on the way: the gate makes another one as soon as the machine answers again, and its kernel only after a second"
+    hear(talk("INCR", "a")); time.sleep(.2); sh("ip -n box route add blackhole 10.77.1.1"); t = time.time(); s = talk("INCR", "a"); time.sleep(.25); sh("ip -n box route del blackhole 10.77.1.1"); assert hear(s) == b":2\r\n"; t = time.time() - t; assert t < .8, t; return f"after {t * 1000:.0f} ms"
+def held_still(l):
+    "the gate stands still while the machine starts again, and hears of no silence: it knows the new kernel for another one, and no client hears that one"
+    l.clients(); time.sleep(1); p = l.point(); time.sleep(1)
+    # It has just asked something, and has no answer yet.
+    sh("ip -n gate link del g1"); time.sleep(.15); l.gate.send_signal(signal.SIGSTOP); l.machine.kill(); l.machine.wait(); sh("ip netns del box"); time.sleep(.5); restarted(l); sh("ip -n gate neigh flush dev g1"); l.gate.send_signal(signal.SIGCONT); t = time.time()
+    while (s := l.ctl("status"))["state"] == "live": assert time.time() < t + 2, s; time.sleep(.01)
+    t = time.time() - t; assert s["state"] == "suspect" and "started again" in s["why"], s
+    l.die(); r = l.recover(p); assert r["state"] == "live", r; v = good(l.verdict(), l); return f"{s['why']}, after {t * 1000:.0f} ms, {v['acknowledged_writes']} writes"
+def shuffled(l):
+    "a server in which chance says who is served first, lost three times: the clients hold the tickets that they drew"
+    l.machine.kill(); l.machine.wait(); l.machine = l.start("--shuffle"); l.new_gate(); l.clients("--tickets", seconds=5)
+    for _ in range(3): time.sleep(.7); p = l.point(); time.sleep(.5); l.die(); r = l.recover(p, "--shuffle"); assert r["state"] == "live", r
+    v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes"
+def shuffled_free(l):
+    "the same with several requests in the machine at a time: a copy that goes another way is refused, and nobody hears it"
+    l.machine.kill(); l.machine.wait(); l.machine = l.start("--shuffle"); l.new_gate(); l.clients("--tickets", "--grace", "4", seconds=4)
+    # From here on all numbers have as many digits. Otherwise a copy that goes another way could be told by its lengths.
+    while int(ask("GET", "total").split(b"\r\n")[1] or 0) < 100: time.sleep(.05)
+    p = l.point(); time.sleep(.5); l.die(); r = l.recover(p, "--shuffle")
+    v = l.verdict(); assert not (v["lost"] or v["doubled"] or v["breaks"] or v["wrong"]), (v, l.why, r); assert r["state"] == "refused" and v["unanswered"] == 8, (r, v); return r["why"]
 def older_first(l):
     "back from an older point, then a new point, and then the gate is lost as well"
     hear(talk("INCR", "z")); p0 = l.point(); s = talk("INCR", "a"); hear(s); p1 = l.point(); l.die(); assert (r := l.recover(p0))["state"] == "live", r
     talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; p2 = l.point(); l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p2); l.ctl("restored", p2); r = l.settle(); assert r["state"] == "live", r
     assert ask("INCR", "a") == b":3\r\n"; return "3"
+def younger_again(l):
+    "back from an older point and then from a younger one, in which a client has the connection that it had at first"
+    hear(talk("INCR", "z")); p0 = l.point(); s = talk("INCR", "a"); hear(s); p1 = l.point(); l.die(); r = l.recover(p0); assert r["state"] == "live", r; l.die(); r = l.recover(p1); assert r["state"] == "live", r; talk("INCR", "a", s=s); return hear(s).decode().strip()
 def long_log(l):
     "the log stays within its limit, in memory and on disk, and the machine comes back from a point after that"
     s = talk("INCR", "a"); hear(s); p = l.point()
@@ -377,10 +405,12 @@ def goodbyes(l):
     "the process dies, its kernel says goodbye and the clients leave: the gate waits without a sweat"
     cs = [talk("INCR", "a") for _ in range(20)]; [hear(c) for c in cs]; p = l.point(); l.machine.kill(); l.machine.wait(); time.sleep(.7); assert l.ctl("status")["state"] == "suspect"
     [c.close() for c in cs]; time.sleep(.2); a = rss(l), cpu(l); time.sleep(3); b = rss(l), cpu(l); assert b[0] - a[0] < 5 and b[1] - a[1] < .5, (a, b); l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":21\r\n"; return f"{b[1] - a[1]:.2f} s of work in 3 s"
-def set_big(n, s=None):
+def set_big(n, s=None, pause=0):
     got = []
     def send():
-        u = s or socket.create_connection(("10.77.0.2", 6379)); u.settimeout(60); u.sendall(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$%d\r\n" % n + b"x" * n + b"\r\n"); got.append(hear(u))
+        u = s or socket.create_connection(("10.77.0.2", 6379)); u.settimeout(60); b = b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$%d\r\n" % n + b"x" * n + b"\r\n"
+        for at in range(0, len(b), 50_000): u.sendall(b[at:at + 50_000]); pause and time.sleep(pause)
+        got.append(hear(u))
     t = threading.Thread(target=send, daemon=True); t.start(); return lambda: (t.join(30), got)[1]
 def dead_upload(l):
     "clients send more than the log holds to a machine that is dead, before anyone has said so: its point stays"
@@ -388,6 +418,10 @@ def dead_upload(l):
     small = "sysctl -qw net.ipv4.tcp_rmem='4096 131072 6291456'"; sh(f"ip netns exec gate {small}; ip netns exec box {small}")
     s = talk("INCR", "a"); hear(s); p = l.point(); l.die(); a, b = set_big(20_000_000, s), set_big(20_000_000); time.sleep(1.5); r = l.ctl("status"); assert [q["name"] for q in r["points"]] == [p], r; m = rss(l)
     r = l.recover(p); assert r["state"] == "live", r; got = a() + b(); assert got == [b"+OK\r\n"] * 2, (got, l.ctl("status")); assert m < 30, m; return f"{m} MB in memory"
+def dead_uploads(l):
+    "thirty clients do that at once, a second long, and each with less than the gate takes from one"
+    cs = [talk("INCR", "a") for _ in range(30)]; [hear(c) for c in cs]; p = l.point(); l.die(); all_of = [set_big(1_000_000, c, pause=.08) for c in cs]; time.sleep(1.5); r = l.ctl("status"); assert [q["name"] for q in r["points"]] == [p], r
+    r = l.recover(p); assert r["state"] == "live", r; got = sum((one() for one in all_of), []); assert got == [b"+OK\r\n"] * 30, got; return f"{r['log']['bytes'] >> 20} MB in the log"
 def noted(l):
     "a request whose only answer was the end of its connection stays, whatever happens after it"
     p = l.point(); s = talk("NOTE", "n"); s.shutdown(1); assert s.recv(10) == b""; s.close(); time.sleep(.3); assert l.ctl("status")["state"] == "live"; cuts = []
@@ -455,6 +489,10 @@ def half(l):
     "a service breaks off in the middle of an answer, or is not there: neither passes for an end, also in a replay"
     p = l.point(); s = talk("PART"); assert (a := hear(s)) == b"+ConnectionResetError after 14\r\n", a; l.server.shutdown(2); l.server.close(); assert (a := hear(talk("PART", s=s))) in (b"+ConnectionResetError after 0\r\n", b"+BrokenPipeError after 0\r\n"), a
     l.die(); r = l.recover(p); assert r["state"] == "live", r; l.server = socket.create_server(("10.77.0.1", 9001)); return hear(talk("INCR", "a", s=s)).decode().strip()
+def cut_short(l):
+    "a client breaks off right behind a large request that the machine has no time for yet: the machine gets all of it first"
+    a, b = talk("INCR", "a"), talk("INCR", "a"); hear(a); hear(b); talk("SLEEP", 1500, s=a); time.sleep(.3); b.sendall(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$900000\r\n" + b"x" * 900_000 + b"\r\n"); time.sleep(.3); broken(b)
+    hear(a); time.sleep(.3); talk("GET", "k", s=a); n = len(hear(a, b"x\r\n")); assert n == 900_011, n; assert hear(talk("CONNS", s=a)) == b":1\r\n"; return "900 kB"
 def breakers(l):
     "clients break off all the time, most of them before they have their answer, and the machine dies"
     l.clients(); stop = time.time() + 5; n = [0]
@@ -469,6 +507,37 @@ def silent(s, seconds=.4):
     s.settimeout(seconds)
     try: assert False, s.recv(1000)
     except TimeoutError: s.settimeout(15)
+@contextlib.contextmanager
+def disk_held(l):
+    # The gate waits for the disk in a thread of its own. That one is held like in a debugger, and the gate goes on.
+    trace = ctypes.CDLL(None, use_errno=True).ptrace; trace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; SEIZE, INTERRUPT, DETACH, ANY_THREAD = 0x4206, 0x4207, 17, 0x40000000
+    [disk] = [int(t) for t in os.listdir(f"/proc/{l.gate.pid}/task") if int(t) != l.gate.pid]
+    assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
+    try: yield
+    finally: trace(DETACH, disk, None, None)
+def slow_disk(l):
+    "the disk takes its time: nobody has an answer before the log is on it"
+    s = talk("INCR", "a"); hear(s)
+    with disk_held(l): talk("INCR", "a", s=s); silent(s); r = l.ctl("status"); assert r["state"] == "live", r
+    assert hear(s) == b":2\r\n"; return "2"
+def new_log(l):
+    "a request comes in after the log was written anew and before the new one has its name: it is in that one too"
+    s = talk("INCR", "a"); hear(s); p1 = l.point(); hear(talk("BIG", 30_000_000), b"x\r\n"); p2 = l.point(); new = l.dir + "/log.new"
+    with disk_held(l): l.ctl("forget", p1); time.sleep(.5); assert os.path.exists(new); talk("INCR", "a", s=s); time.sleep(.2); assert os.path.exists(new)
+    assert hear(s) == b":2\r\n"; end = time.time() + 5
+    while os.path.exists(new): assert time.time() < end; time.sleep(.01)
+    size = os.path.getsize(l.dir + "/log"); assert size < 1e6, size; l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p2); l.ctl("restored", p2); r = l.settle(); assert r["state"] == "live", r; assert ask("INCR", "a") == b":3\r\n"; return f"{size} bytes instead of 30 MB"
+def full_disk(l):
+    "the disk takes no more: the gate ends, and nobody is told what is not in the log"
+    s = talk("INCR", "a"); hear(s)
+    try:
+        with open("/run/small/rest", "wb", buffering=0) as f:
+            while f.write(bytes(4096)): pass
+    except OSError: pass
+    talk("BIG", 20_000, s=s)
+    try: said = s.recv(100)
+    except ConnectionResetError: said = b""
+    assert said == b"", said; return f"it ended with {l.gate.wait(5)}"
 def held(l):
     "what no copy could say again waits for a point that has it, and a copy may say another as long as nobody heard the first"
     s = talk("INCR", "a"); silent(s); l.point(); hear(s); p = l.point(); talk("RANDOM", s=s); silent(s); assert l.ctl("status")["held"] > 0
@@ -619,9 +688,9 @@ def masked(l):
     try: time.sleep(.3); closed = far(); assert not closed, closed; assert not put_on("box3", "10.77.1.3", "--open"); opened = far(); assert opened and opened[1] == "10.77.1.3", opened; return "closed, then open"
     finally: other.kill(); other.wait()
 
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
-             ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
-             long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+             ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
+             long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
              held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
 failed = 0

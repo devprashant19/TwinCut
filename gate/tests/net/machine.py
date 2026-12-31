@@ -1,7 +1,7 @@
 """Stands in for a machine in tests without Virtax: a small Redis-like server whose memory and
 connections can be saved while it runs, and started again from any save. SIGUSR1 saves to the file
 named in ./save-as. The sockets are saved with TCP repair, unacknowledged bytes included."""
-import os, pickle, select, signal, socket, struct, sys, time
+import os, pickle, random, select, signal, socket, struct, sys, time
 
 T, MINE = socket.IPPROTO_TCP, ("10.77.1.2", 6379)
 SERVICE = ("10.77.1.1", 9001)
@@ -54,6 +54,8 @@ class Conn:
 
 data, conns, payers, later, service, doom = {}, [], [], [], None, None
 odd = "--odd" in sys.argv
+# Like a server with a thread for each client: which of two requests is served first is chance.
+shuffle = "--shuffle" in sys.argv
 def parse(b):
     if not b.startswith(b"*"): return None, b
     parts, i = [], b.find(b"\r\n")
@@ -90,7 +92,7 @@ def handle(c, w):
     if op == "NOTE": data[k] = data.get(k, 0) + 1; return b""
     if op == "NEVER": return b""
     # Like a server with a thread for each request: the slower one gets the later number.
-    if op == "LATER": later.append((time.time() + int(w[2]) / 1000, c, k)); return b""
+    if op == "LATER": later.append((time.time() + int(w[2]) / 1000, c, ["INCR", k])); return b""
     if op == "MUTE":
         if service is None: s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         service.outb += b"mute\n"; return b"+OK\r\n"
@@ -139,8 +141,8 @@ l.setblocking(False)
 while True:
     if want: want.clear(); save()
     if doom and time.time() > doom: os._exit(1)
-    for x in sorted(x for x in later if x[0] <= time.time()): later.remove(x); data[x[2]] = data.get(x[2], 0) + 1; x[1].outb += b":%d\r\n" % data[x[2]]
-    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb and not c.stream], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .005 if later or any(c.stream for c in conns) else .05)
+    for x in sorted((x for x in later if x[0] <= time.time()), key=lambda x: x[0]): later.remove(x); x[1].outb += handle(x[1], x[2])
+    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb and not c.stream], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .0005 if shuffle and later else .005 if later or any(c.stream for c in conns) else .05)
     for c in conns: c.outb = c.outb or b"tick\r\n" * c.stream
     if l in r:
         s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
@@ -155,6 +157,7 @@ while True:
                 while True:
                     q, c.inb = parse(c.inb)
                     if q is None: break
+                    if shuffle: later.append((time.time() + random.random() / 500, c, q)); continue
                     a = handle(c, q)
                     if a is None: c.quit = True; break
                     c.outb += a

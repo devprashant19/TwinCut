@@ -1,0 +1,15 @@
+What a machine did counts only once it was seen to be the same one after that.
+net: crash goodbyes
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -512,7 +512,8 @@
+     }
+ 
+     fn claim(&mut self, id: Id, what: Claim) {
+-        self.claims.push((self.pulse.look(), id, what));
++        let now = self.pulse.look();
++        self.accept(vec![(now, id, what)]).expect("the log");
+     }
+ 
+     /// Looks whether the machine is still the one it was, and lets what it did count if so.

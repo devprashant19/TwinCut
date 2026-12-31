@@ -1,0 +1,13 @@
+What a copy ended once more in a replay counts for what its kernel remembers.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1812,7 +1812,7 @@
+         self.from = Some((name.into(), self.end()));
+         self.counts = Counts::default();
+         // Its kernel remembers what it did when the point was taken, as if no time had gone by.
+-        self.ended = std::iter::repeat_n(self.now, p.ended).collect();
++        self.ended.clear();
+         self.cursor = p.low;
+         self.pace = paced.then(|| self.now - self.log.get((p.low - self.first) as usize).map_or(self.now, |r| r.at));
+         self.state = State::Replaying;

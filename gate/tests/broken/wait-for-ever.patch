@@ -1,0 +1,13 @@
+A copy that says nothing more is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1868,7 +1868,7 @@
+         }
+         let due = self.pace.and_then(|pace| self.at_cursor().map(|r| r.at + pace)).unwrap_or(0);
+         let waits_for_it = self.trial.as_ref().is_some_and(|t| t.whole.is_some());
+-        if self.state == State::Replaying && !waits_for_it && now > self.progress.max(due) + self.stall {
++        if self.state == State::Replaying && !waits_for_it && now > u64::MAX - self.progress.max(due) {
+             let at = self.at_cursor().map_or("the end".into(), |r| format!("connection {}, {:?}", r.id, r.kind));
+             return self.fall(format!("the machine said nothing for {} ms at {at}", self.stall));
+         }

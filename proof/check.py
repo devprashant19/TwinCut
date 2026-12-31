@@ -22,6 +22,7 @@ def judge(lines, clients=None):
     ends, askers, reconnected, totals = [], set(), set(), []
     lists, keys, maybe = collections.defaultdict(list), {}, {}
     since, longest, final, seconds = {}, 0.0, None, None
+    tickets, holds = [], None
     for r in lines:
         who = base(r.get("client", ""))
         if "." in str(r.get("client", "")): reconnected.add(who)
@@ -29,6 +30,7 @@ def judge(lines, clients=None):
             if "end" in r and "client" in r: ends.append((who, r["end"]))
             elif r.get("end") == "stuck": stuck += r["clients"]
             if final is None: final = r.get("final")
+            if holds is None: holds = r.get("tickets")
             seconds = r.get("seconds")
             continue
         op, key, *rest = r["ask"]
@@ -47,6 +49,7 @@ def judge(lines, clients=None):
         if op == "INCR":
             if key == "total" and type(a) is int: totals.append((r["asked"], r["told"], a))
             elif key == "total": bad("error", r)
+        elif (op, key) == ("RPUSH", "tickets"): tickets.append((a, r))
         elif op == "RPUSH":
             lists[key].append(rest[0])
             if a != len(lists[key]): bad("list length", r)
@@ -73,6 +76,11 @@ def judge(lines, clients=None):
     for asked, n in sorted((asked, n) for asked, _, n in totals):
         while i < len(done) and done[i][0] < asked: high = max(high, done[i][1]); i += 1
         if n <= high: bad("back in time", dict(asked=asked, answer=n, told_before=high))
+
+    # A number that somebody was told is theirs. In a machine that went another way, someone else may have it.
+    if holds is not None:
+        for a, r in tickets:
+            if type(a) is not int or holds[a - 1:a] != [r["ask"][2]]: bad("ticket", dict(client=r["client"], n=r["n"], told=a, held_by=holds[a - 1:a] if type(a) is int else None))
 
     broken = sum(end != "whole" and who not in reconnected for who, end in ends) + stuck
     clients = clients or len(askers)

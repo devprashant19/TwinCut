@@ -1,0 +1,13 @@
+A call that is in the log is answered from the log, and not made again.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -915,7 +915,7 @@
+     pub fn near_opened(&mut self, port: u16) -> Id {
+         let missing = |c: &Conn| c.side == Side::Service && c.port == port && c.near == Near::None;
+         let known = self.conns.iter().find(|(_, c)| self.state != State::Live && missing(c));
+-        let id = match known.map(|(id, _)| *id) {
++        let id = match known.map(|(id, _)| *id).filter(|_| false) {
+             Some(id) => id,
+             None => self.open(Side::Service, port),
+         };

@@ -31,14 +31,14 @@ class Book:
     def write(self, **k):
         self.f.write(json.dumps(k) + "\n")
 
-async def client(i, host, port, book, until, mix, rate, again):
+async def client(i, host, port, book, until, mix, rate, again, tickets):
     n = life = 0
     while True:
-        n, whole = await one_life(f"{i}.{life}" if life else i, f"list:{i}" + (f".{life - 1}" if life > 1 else "") if life else None, host, port, book, until, mix, rate, n, again)
+        n, whole = await one_life(f"{i}.{life}" if life else i, f"list:{i}" + (f".{life - 1}" if life > 1 else "") if life else None, host, port, book, until, mix, rate, n, again, tickets)
         if whole or not again: return
         life += 1
 
-async def one_life(i, before, host, port, book, until, mix, rate, n, again):
+async def one_life(i, before, host, port, book, until, mix, rate, n, again, tickets):
     open_question = None
     try:
         while again:
@@ -64,6 +64,7 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
             n += 1
             await ask("INCR", "total")
             await ask("RPUSH", f"list:{i}", n)
+            if tickets: await ask("RPUSH", "tickets", f"{i}-{n}")
             if mix and n % 5 == 0:
                 await ask("SET", f"last:{i}", f"{i}-{n}")
                 await ask("GET", f"last:{i}")
@@ -88,11 +89,12 @@ async def main():
     p.add_argument("at"); p.add_argument("--clients", type=int, default=8); p.add_argument("--seconds", type=float, default=20)
     p.add_argument("--out", default="history.jsonl"); p.add_argument("--plain", action="store_true"); p.add_argument("--rate", type=float, default=0)
     p.add_argument("--grace", type=float, default=60); p.add_argument("--again", action="store_true", help="connect again when a connection breaks")
+    p.add_argument("--tickets", action="store_true", help="draw tickets from one list as well, and see in the end who holds which")
     a = p.parse_args()
     host, port = a.at.rsplit(":", 1)
     book, began = Book(a.out), time.monotonic()
     until = began + a.seconds
-    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate, a.again)) for i in range(a.clients)]
+    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate, a.again, a.tickets)) for i in range(a.clients)]
     done, late = await asyncio.wait(tasks, timeout=a.seconds + a.grace)
     for t in late:
         t.cancel()
@@ -102,9 +104,13 @@ async def main():
     took = time.monotonic() - began
     # What is there in the end, asked by someone who was not part of it.
     try:
-        r, w = await asyncio.wait_for(asyncio.open_connection(host, int(port)), 5)
+        r, w = await asyncio.wait_for(asyncio.open_connection(host, int(port), limit=1 << 26), 5)
         w.write(words(b"GET", b"total")); await w.drain()
-        book.write(final=int(await asyncio.wait_for(answer(r), 5) or 0)); w.close()
+        end = dict(final=int(await asyncio.wait_for(answer(r), 5) or 0))
+        if a.tickets:
+            w.write(words(b"LRANGE", b"tickets", b"0", b"-1")); await w.drain()
+            end["tickets"] = await asyncio.wait_for(answer(r), 5)
+        book.write(**end); w.close()
     except Exception as e: book.write(final=None, why=repr(e))
     book.write(answers=book.count, seconds=round(took, 3))
     book.f.close()

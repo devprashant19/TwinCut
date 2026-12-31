@@ -1,0 +1,13 @@
+Going back breaks every connection, since its client was told of what is gone.
+net: rewound
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1627,7 +1627,6 @@
+             self.conn(id).input.push(&stays);
+             self.log.push_back(Record { id, at, kind: Kind::In { from, to: begins } });
+         }
+-        self.actions.extend(self.conns.keys().map(|id| Action::ResetFar(*id)));
+         self.conns.retain(|_, c| c.opened < lsn);
+         for c in self.conns.values_mut() {
+             for end in [&mut c.in_end, &mut c.out_end, &mut c.reset, &mut c.closed] {

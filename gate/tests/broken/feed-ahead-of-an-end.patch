@@ -1,0 +1,14 @@
+An input is given only after every end before it was seen again.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -2063,9 +2063,6 @@
+                     }
+                 }
+                 Kind::OutEnd => {
+-                    if !c.out_end_seen {
+-                        break;
+-                    }
+                 }
+                 Kind::Reset | Kind::Break => {
+                     self.actions.push(Action::ResetNear(r.id));

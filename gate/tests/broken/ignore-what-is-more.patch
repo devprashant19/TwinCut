@@ -1,0 +1,13 @@
+A copy that says more than the machine did before it ended a connection is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -954,7 +954,7 @@
+             );
+             return self.refuse(why);
+         }
+-        if old < bytes.len() && c.out_end.is_some() {
++        if false {
+             let more = bytes[old..].len().min(24);
+             let why = format!(
+                 "connection {id}: the machine ended it after {} bytes before, and now goes on with \"{}\"",

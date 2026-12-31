@@ -26,6 +26,21 @@ jobs:
           cargo build --release --locked --manifest-path gate/Cargo.toml
           python3 gate/tests/net/run.py
 
+  # Each rule of the gate is broken once, and a test has to notice.
+  broken-gates:
+    name: Broken gates, ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          python3 gate/tests/broken/try.py --part ${{ matrix.part }}
+
   keeper:
     name: Keeper and CLI
     runs-on: ubuntu-latest

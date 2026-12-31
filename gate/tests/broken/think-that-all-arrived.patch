@@ -1,0 +1,13 @@
+What the machine's kernel has not acknowledged when a point is begun may be missing in it.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1091,7 +1091,7 @@
+             match r.kind {
+                 _ if c.near == Near::Gone => true,
+                 Kind::Open => c.near == Near::Up,
+-                Kind::In { to, .. } => sure[&r.id] >= to,
++                Kind::In { .. } => true,
+                 Kind::InEnd => sure[&r.id] > c.input.end(),
+                 Kind::Out { .. } | Kind::OutEnd | Kind::Reset | Kind::Break | Kind::Void | Kind::Unsaid { .. } => true,
+             }

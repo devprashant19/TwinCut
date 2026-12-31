@@ -1,0 +1,15 @@
+One client at a time is let in at each port.
+net: one_by_one at_the_door
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -623,8 +623,7 @@
+     /// Lets the first one in the queue of this port knock, if nobody does.
+     fn knock(&mut self, port: u16) {
+         let waits = |id: &Id| self.core.conns.get(id).is_some_and(|c| c.near == Near::Connecting && c.port == port);
+-        if !self.knocks.contains_key(&port)
+-            && let Some(id) = self.queue.iter().position(waits).and_then(|i| self.queue.remove(i))
++        if let Some(id) = self.queue.iter().position(waits).and_then(|i| self.queue.remove(i))
+         {
+             self.connect_near(id, port);
+         }

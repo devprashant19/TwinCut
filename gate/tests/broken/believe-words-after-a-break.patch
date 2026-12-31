@@ -1,0 +1,13 @@
+What a copy says before it hears of a break counts no more than it did for the machine.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -2071,8 +2071,6 @@
+                     self.actions.push(Action::ResetNear(r.id));
+                     c.near = Near::Gone;
+                     // What it said beyond the log before it knew of the break was for nobody.
+-                    c.early.clear();
+-                    (c.early_end, c.early_reset) = (false, false);
+                 }
+                 // Its answer was the sign for the next request, and it is again, whatever it says now.
+                 Kind::Unsaid { from } => {

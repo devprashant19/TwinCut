@@ -3,43 +3,19 @@
 
     python3 proof/test_check.py
 
-A history is made with clients.py and a small server, and then spoiled in one way after the other. The histories in
+A history is made with clients.py and server.py, and then spoiled in one way after the other. The histories in
 evidence/live are spoiled in the same ways, as long as they are not too long for that.
 """
-import asyncio, contextlib, copy, hashlib, io, json, os, subprocess, sys, tempfile, threading, unittest
+import contextlib, copy, hashlib, io, json, os, subprocess, sys, tempfile, unittest
 import check, history
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIVE = os.path.join(HERE, "../evidence/live")
 
-class Server:
-    """Redis, as far as clients.py asks for it."""
-    def __init__(self): self.data, self.ready = {}, threading.Event()
-    def answer(self, op, key, *rest):
-        if op == "INCR": self.data[key] = self.data.get(key, 0) + 1; return b":%d\r\n" % self.data[key]
-        if op == "RPUSH": self.data.setdefault(key, []).append(rest[0]); return b":%d\r\n" % len(self.data[key])
-        if op == "SET": self.data[key] = rest[0]; return b"+OK\r\n"
-        text = lambda x: b"$%d\r\n%s\r\n" % (len(x), x.encode())
-        if op == "GET": return text(str(self.data[key])) if key in self.data else b"$-1\r\n"
-        items = self.data.get(key, [])[int(rest[0]):]
-        return b"*%d\r\n" % len(items) + b"".join(map(text, items))
-    async def one(self, r, w):
-        with contextlib.suppress(asyncio.IncompleteReadError):
-            while True:
-                words = []
-                for _ in range(int((await r.readuntil(b"\r\n"))[1:])):
-                    n = int((await r.readuntil(b"\r\n"))[1:]); words.append((await r.readexactly(n + 2))[:-2].decode())
-                w.write(self.answer(*words)); await w.drain()
-        w.close()
-    async def serve(self):
-        s = await asyncio.start_server(self.one, "127.0.0.1", 0)
-        self.port = s.sockets[0].getsockname()[1]; self.ready.set()
-        await asyncio.Event().wait()
-    def start(self): threading.Thread(target=lambda: asyncio.run(self.serve()), daemon=True).start(); self.ready.wait(); return self
-
 def record():
-    with tempfile.TemporaryDirectory() as d:
-        subprocess.run([sys.executable, HERE + "/clients.py", f"127.0.0.1:{Server().start().port}", "--clients", "4", "--seconds", "1.5", "--rate", "100", "--out", d + "/h"], check=True, capture_output=True)
+    with tempfile.TemporaryDirectory() as d, subprocess.Popen([sys.executable, HERE + "/server.py", "0"], stdout=subprocess.PIPE, text=True) as server:
+        try: subprocess.run([sys.executable, HERE + "/clients.py", f"127.0.0.1:{int(server.stdout.readline())}", "--clients", "4", "--seconds", "1.5", "--rate", "100", "--tickets", "--out", d + "/h"], check=True, capture_output=True)
+        finally: server.kill()
         return list(history.plain(d + "/h"))
 
 def is_total(r): return r.get("ask") == ["INCR", "total"]
@@ -64,10 +40,12 @@ def list_lost_one(rows):
 def doubled(rows):
     "two clients are told the same number, and so nobody is told the one after it"
     at = middle(rows, is_total); n = rows[at]["answer"]
-    after = next(r for r in rows if is_total(r) and r["answer"] == n + 1); after["answer"] = n; return dict(doubled=1, lost=1)
+    after = next(r for r in rows if is_total(r) and r["answer"] == n + 1); after["answer"] = n
+    # If it was asked for after the other one was told, that shows as well.
+    return dict(doubled=1, lost=1, **(dict(wrong={"back in time": 1}) if after["asked"] > rows[at]["told"] else {}))
 def done_twice(rows):
     "one write is carried out twice"
-    who = rows[0]["client"]; mine = [r for r in rows if r.get("client") == who and r.get("ask", [""])[0] == "RPUSH"]
+    who = rows[0]["client"]; mine = [r for r in rows if r.get("client") == who and r.get("ask", [""])[:2] == ["RPUSH", f"list:{who}"]]
     for r in mine[len(mine) // 2:]: r["answer"] += 1
     return dict(wrong={"list length": len(mine) - len(mine) // 2})
 def from_the_future(rows):
@@ -85,6 +63,9 @@ def broke(rows):
 def silent(rows):
     "one client never got its last answer"
     who = rows[0]["client"]; del rows[end_of(rows, who)]; rows.append(dict(end="stuck", clients=1)); rows.append(rows.pop(-2)); return dict(broken=1)
+def swapped(rows):
+    "two tickets have changed hands since their clients drew them"
+    held = next(r for r in rows if "tickets" in r)["tickets"]; held[3], held[4] = held[4], held[3]; return dict(wrong={"ticket": 2})
 SPOILS = [removed, last_removed, forgotten, list_lost_one, doubled, done_twice, from_the_future, stale, broke, silent]
 # What a verdict only counts, and does not hold against anyone.
 COUNTS = {"ok", "answers", "acknowledged_writes", "counted", "longest_wait_s", "answers_per_second"}
@@ -96,12 +77,13 @@ class Histories(unittest.TestCase):
     def spoil(self, rows):
         good, _ = check.judge(rows)
         self.assertTrue(good["ok"], good)
-        for way in SPOILS:
+        ways = SPOILS + [swapped] * any("tickets" in r for r in rows)
+        for way in ways:
             with self.subTest(way.__doc__):
                 bad = copy.deepcopy(rows); faults = way(bad); found, _ = check.judge(bad)
                 self.assertFalse(found["ok"])
                 self.assertEqual({k: v for k, v in found.items() if v != good[k] and k not in COUNTS}, faults)
-        print(f"{len(rows)} lines, spoiled in {len(SPOILS)} ways: each was found, and nothing else")
+        print(f"{len(rows)} lines, spoiled in {len(ways)} ways: each was found, and nothing else")
 
     def test_each_spoiled_history_is_refused_for_what_is_wrong_with_it(self): self.spoil(self.rows)
 

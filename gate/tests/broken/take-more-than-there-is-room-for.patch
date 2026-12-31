@@ -1,0 +1,14 @@
+Clients for whom there is no room wait at the gate's door.
+net: no_room
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -463,7 +463,7 @@
+     fn accept_client(&mut self, i: usize) {
+         loop {
+             // Each client needs a connection to the machine too, and the gate a few for itself.
+-            if (2 * self.far.len().max(self.near.len()) + SPARE) as u64 > sys::descriptors() {
++            if false {
+                 return self.wait_for_room();
+             }
+             match sys::accept(self.listeners[i].as_raw_fd()) {

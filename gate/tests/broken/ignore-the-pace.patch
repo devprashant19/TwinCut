@@ -1,0 +1,13 @@
+A replay at the original pace gives each input as long after the one before as it came.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -2020,7 +2020,7 @@
+                 self.cursor += 1;
+                 continue;
+             }
+-            if self.pace.is_some_and(|pace| matches!(r.kind, Kind::In { .. }) && r.at + pace > self.now) {
++            if false {
+                 break;
+             }
+             let replaying = self.state == State::Replaying;

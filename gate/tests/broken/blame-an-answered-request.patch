@@ -1,0 +1,22 @@
+A request whose answer was the end of its connection is not taken out.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1421,7 +1421,7 @@
+                 }
+                 Kind::Open | Kind::Out { .. } if service => (last_word, last_answer, last_unasked) = (lsn + 1, lsn + 1, lsn + 1),
+                 // To end a connection is an answer too.
+-                Kind::Out { .. } | Kind::OutEnd => {
++                Kind::Out { .. } => {
+                     let goes_on = answering.get(&r.id).is_some_and(|last| r.at < last + SAME_ANSWER_MS);
+                     let begins = asks.since.take();
+                     if begins.is_some() {
+@@ -1451,7 +1451,7 @@
+         let before = std::mem::take(&mut self.suspects);
+         // A point that may hold the request would bring it back.
+         let oldest = self.points.iter().filter_map(|p| p.end).min().unwrap_or(Lsn::MAX);
+-        let waits = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.out_end.is_none());
++        let waits = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client);
+         for (id, asks) in open.iter().filter(|(id, _)| waits(id)) {
+             for (at, came) in asks.since.into_iter().chain(asks.behind).filter(|(at, _)| *at >= oldest) {
+                 let first = Suspect { times: 0, fresh: self.now < came + FRESH_MS, word: last_word, answer: last_answer };

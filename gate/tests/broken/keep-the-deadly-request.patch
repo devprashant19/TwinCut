@@ -1,0 +1,13 @@
+A request that kills the machine and its copy is taken out.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1484,7 +1484,7 @@
+                 self.suspects.iter().filter(likely).map(|(at, _)| *at).filter(|at| self.tried.get(at) != Some(&true)).collect()
+             }
+         };
+-        if out.len() > 1 || one.is_some_and(|one| out == [one]) {
++        if false {
+             self.leave_out(&out);
+         }
+     }

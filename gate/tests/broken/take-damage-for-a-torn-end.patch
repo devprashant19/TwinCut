@@ -1,0 +1,13 @@
+Only a last entry that was not written to its end is left out.
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -554,7 +554,7 @@
+ /// the file ended before or from the start of a block. Damage of any other kind does not look like that.
+ fn is_torn(at: u64, frame: &[u8]) -> bool {
+     let written = frame.iter().rposition(|b| *b != 0).map_or(0, |last| last as u64 + 1);
+-    written == 0 || (at + written).next_multiple_of(BLOCK) < at + frame.len() as u64
++    written < at + frame.len() as u64
+ }
+ 
+ /// Whether only zeros are left.

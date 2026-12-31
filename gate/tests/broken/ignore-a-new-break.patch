@@ -1,0 +1,13 @@
+A copy that breaks off a connection that the machine did not is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1020,7 +1020,7 @@
+                 return self.refuse(format!("connection {id}: the machine broke it off after {written} bytes, before after {before}"));
+             }
+             if c.reset.is_none() {
+-                if c.fed < c.input.end() {
++                if false {
+                     return self.refuse(format!("connection {id}: the machine broke it off, and had not before"));
+                 }
+                 c.early_reset = true;

@@ -1,0 +1,13 @@
+A machine in which nothing listens any more is taken for lost.
+net: goodbyes
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -520,7 +520,6 @@
+         while let Some((round, verdict)) = self.pulse.hear() {
+             match verdict {
+                 Verdict::Another => self.doubt("the machine started again and knows nothing of its connections".into()),
+-                Verdict::Closed if self.up => self.doubt("nothing listens in the machine any more".into()),
+                 Verdict::Closed => {}
+                 Verdict::Same if self.suspect.as_ref().is_some_and(|why| why != SILENT) => {}
+                 Verdict::Same => {

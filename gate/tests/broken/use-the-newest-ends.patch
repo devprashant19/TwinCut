@@ -1,0 +1,14 @@
+A copy is asked with the addresses and numbers that its connections had at its point.
+net: younger_again
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1081,7 +1081,7 @@
+         let prober = Prober::new().map_err(|e| e.to_string())?;
+         self.poll.watch(prober.fd(), PROBE, libc::EPOLLIN).map_err(|e| e.to_string())?;
+         let (mut open, mut answers) = (HashMap::new(), BTreeMap::new());
+-        let ends = self.ends_at.get(&point).cloned().unwrap_or_default();
++        let ends = self.ends.clone();
+         for id in ask {
+             match ends.get(&id) {
+                 Some(e) => _ = open.insert((e.them, e.us), (id, Vec::new())),

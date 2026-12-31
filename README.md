@@ -170,7 +170,7 @@ The runs with three workers need only one server too. [`live/cluster.sh`](live/c
 pnpm tsx live/workers.ts 4
 ```
 
-Without Virtax, `python3 gate/tests/net/run.py` runs the gate against a small server on the TCP of your own kernel, in namespaces that need no root. It takes about three minutes.
+Without Virtax, `python3 gate/tests/net/run.py` runs the gate against a small server on the TCP of your own kernel, in namespaces that need no root. It takes about four minutes.
 
 ## How it works
 
@@ -277,7 +277,7 @@ In a run of 8 losses it came back from all. In a run planned for 100 losses it c
 | [`docs/`](docs/how-it-works.md) | How it works, in full |
 | [`experiment/`](experiment/README.md) | The first part of the project: what goes wrong when machines that talk to each other are restored from points of different moments. Nothing above needs it, except that the site shows its results. |
 
-The gate's decisions are in [`core.rs`](gate/src/core.rs), which does no input or output. [`model.rs`](gate/tests/model.rs) runs it in some hundreds of random worlds with thousands of deaths, and checks that every client was told the truth. [`run.py`](gate/tests/net/run.py) then does it with real sockets.
+The gate's decisions are in [`core.rs`](gate/src/core.rs), which does no input or output. [`model.rs`](gate/tests/model.rs) runs it in some hundreds of random worlds with thousands of deaths, and checks that every client was told the truth. [`run.py`](gate/tests/net/run.py) then does it with real sockets. Whether these tests would notice a mistake is tested as well: for each rule of the gate, [`broken/`](gate/tests/broken) has a patch that breaks it, and a test has to fail.
 
 ## License
 

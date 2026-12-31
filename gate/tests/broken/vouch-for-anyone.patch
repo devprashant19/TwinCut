@@ -1,0 +1,13 @@
+A copy counts only once its kernel was seen to be the machine's.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1998,7 +1998,7 @@
+         let hush = self.hush();
+         while matches!(self.state, State::Live | State::Replaying) {
+             let Some(r) = self.at_cursor() else {
+-                if self.state == State::Live || !self.vouched || !self.is_proven() {
++                if self.state == State::Live || !self.is_proven() {
+                     break;
+                 }
+                 self.state = State::Live;

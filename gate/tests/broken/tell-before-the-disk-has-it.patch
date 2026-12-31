@@ -1,0 +1,14 @@
+With --sync an answer waits until the disk has it.
+net: slow_disk
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -899,7 +899,7 @@
+                 return Ok(());
+             }
+             // What waits already goes first, also when the disk has just caught up.
+-            let wait_for = self.journal.as_ref().and_then(Journal::wait_for).or(self.held.back().map(|(until, _)| *until)).unwrap_or(0);
++            let wait_for = 0;
+             for a in actions {
+                 match &a {
+                     Action::SendFar(id, _) | Action::EndFar(id) | Action::ResetFar(id) | Action::ConnectFar(id) => {

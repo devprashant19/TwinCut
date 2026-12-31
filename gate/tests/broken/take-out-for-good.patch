@@ -1,0 +1,13 @@
+A request that was left out is put back when the copy cannot do without it.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1375,7 +1375,7 @@
+         self.let_go();
+         let failed = self.trial.as_ref().is_some_and(|t| t.ran);
+         if failed {
+-            self.put_back(died.is_none());
++            self.trial = None;
+         }
+         if self.trial.is_none() && (failed || died.is_some()) {
+             let (reached, lived) = died.unwrap_or((self.cursor, 0));

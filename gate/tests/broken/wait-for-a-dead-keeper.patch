@@ -1,0 +1,14 @@
+A point that nobody says the end of is given up.
+net: orphan
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -132,7 +132,7 @@
+ const KEEPER: Duration = Duration::from_secs(3);
+ 
+ /// A point that nobody has said the end of for so long, with no keeper at work, never gets one.
+-const ORPHAN: Duration = Duration::from_secs(10);
++const ORPHAN: Duration = Duration::from_secs(1 << 30);
+ 
+ /// Descriptors that clients cannot use up.
+ const SPARE: usize = 40;

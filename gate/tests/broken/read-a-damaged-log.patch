@@ -1,0 +1,13 @@
+A log that was changed on disk is refused.
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -542,7 +542,7 @@
+                 return Ok(None);
+             }
+         }
+-        match (sane && crc(&body) == sum).then(|| Entry::decode(&body)).flatten() {
++        match sane.then(|| Entry::decode(&body)).flatten() {
+             Some(e) => each(e),
+             None => return Ok((!(is_torn(at, &[&head[..], &body].concat()) && is_empty(&mut from)?)).then_some(at)),
+         }

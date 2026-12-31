@@ -1,0 +1,14 @@
+Output may differ only right after the text that --excuse names, and only for so many bytes.
+net: dated
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -934,7 +934,7 @@
+         let old = c.output.end().saturating_sub(c.written).min(bytes.len() as u64) as usize;
+         let mut from = 0;
+         while let Some(at) = (from < old).then(|| c.output.first_difference(c.written + from as u64, &bytes[from..old])).flatten() {
+-            let excused = self.excuses.iter().any(|e| {
++            let excused = !self.excuses.is_empty() || self.excuses.iter().any(|e| {
+                 let long = e.after.len() as u64;
+                 let first = (at + 1).saturating_sub(e.length).max(c.output.base() + long);
+                 (first..=at).any(|start| c.output.copy(start - long, start) == e.after)

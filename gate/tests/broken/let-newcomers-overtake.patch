@@ -1,0 +1,13 @@
+Newcomers speak in the order in which the machine let them in.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1976,7 +1976,7 @@
+             // Software that serves one connection at a time begins with the one that it let in first. If
+             // another newcomer spoke before that one, it would wait for an answer that cannot come yet.
+             let new = |id: &Id| self.conns.get(id).is_some_and(|c| c.side == Side::Client && c.input.end() == 0);
+-            if strict && new(&self.waiting[i]) {
++            if false {
+                 let others = self.waiting.iter().enumerate().filter(|(_, id)| new(id) && may_speak(id));
+                 i = others.min_by_key(|(_, id)| **id).map_or(i, |(i, _)| i);
+             }

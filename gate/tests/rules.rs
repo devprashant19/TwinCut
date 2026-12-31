@@ -68,6 +68,31 @@ fn a_copy_that_says_nothing_is_refused_at_the_original_pace_too() {
 }
 
 #[test]
+fn a_copy_at_the_original_pace_gets_each_request_as_late_as_the_machine_did() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    for at in [1_000, 6_000] {
+        c.tick(at);
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+    }
+    c.lost();
+    c.tick(10_000);
+    drain(&mut c);
+    c.restored("p", true, &[(a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
+    c.go_on();
+    let q = Action::SendNear(a, b"q\n".into());
+    assert_eq!(drain(&mut c), std::slice::from_ref(&q));
+    c.near_bytes(a, b"r\n");
+    assert_eq!(c.next_tick(), Some(15_000));
+    c.tick(14_999);
+    assert_eq!(drain(&mut c), [], "five seconds went by between the two");
+    c.tick(15_000);
+    assert_eq!(drain(&mut c), [q]);
+}
+
+#[test]
 fn a_request_that_someone_else_heard_of_stays_after_two_losses() {
     let mut c = core();
     let listener = client(&mut c);
@@ -85,6 +110,110 @@ fn a_request_that_someone_else_heard_of_stays_after_two_losses() {
         c.near_bytes(listener, b"hi\n");
         assert_eq!(c.state, State::Live);
     }
+}
+
+#[test]
+fn a_copy_has_to_be_where_the_machine_was_at_its_point() {
+    let mut c = core();
+    let a = client(&mut c);
+    let round = |c: &mut Core| {
+        ask(c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+    };
+    point(&mut c, "old");
+    round(&mut c);
+    point(&mut c, "p");
+    round(&mut c);
+    c.lost();
+    let holds = |read, written| Some(Answer::Holds { read, written });
+    let mut refused = |answer: Option<Answer>, why: &str| {
+        let said = c.restored("p", false, &answer.map(|answer| (a, answer)).into_iter().collect()).unwrap_err();
+        assert!(said.contains(why), "{answer:?}: {said}");
+    };
+    refused(None, "did not answer");
+    refused(Some(Answer::Silent), "did not answer");
+    refused(Some(Answer::Unknown), "does not know it");
+    refused(holds(0, 2), "older than p");
+    refused(holds(2, 0), "older than p");
+    // Four bytes went in, and one more would be the end.
+    refused(holds(6, 4), "do not fit the log");
+    c.forget("old").unwrap();
+    let why = c.restored("p", false, &[(a, Answer::Holds { read: 2, written: 1 })].into()).unwrap_err();
+    assert!(why.contains("do not fit the log"), "{why}");
+    back(&mut c, "p", false, &[(a, 4, 2)]);
+    c.near_bytes(a, b"r\n");
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_copy_that_ends_or_breaks_a_connection_where_the_machine_did_not_is_refused() {
+    let world = || {
+        let mut c = core();
+        let (a, b) = (client(&mut c), client(&mut c));
+        point(&mut c, "p");
+        for id in [a, b] {
+            ask(&mut c, id, b"q\n");
+            c.near_bytes(id, b"r\n");
+        }
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+        c.lost();
+        back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+        (c, a)
+    };
+    let refused = |c: &Core, why: &str| assert!(matches!(&c.state, State::Refused(is) if is.contains(why)), "{why}: {:?}", c.state);
+    let (mut c, a) = world();
+    c.near_ended(a);
+    refused(&c, "ended it after 0 bytes, before after 4");
+    let (mut c, a) = world();
+    c.near_broke(a);
+    refused(&c, "broke it off after 0 bytes, before after 4");
+    // It said all that it had to by then, and the next request finds nobody.
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, b, b"q\n");
+    c.near_bytes(b, b"r\n");
+    ask(&mut c, a, b"q\n");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_broke(a);
+    refused(&c, "had not before");
+}
+
+#[test]
+fn a_request_that_came_after_an_end_waits_for_that_end() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, a, b"quit\n");
+    c.near_bytes(a, b"bye\n");
+    c.near_ended(a);
+    ask(&mut c, b, b"who is there?\n");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_bytes(a, b"bye\n");
+    assert_eq!(drain(&mut c), [], "the first one may still be there");
+    c.near_ended(a);
+    assert_eq!(drain(&mut c), [Action::SendNear(b, b"who is there?\n".into())]);
+}
+
+#[test]
+fn what_a_lost_machine_still_says_is_for_nobody() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"q\n");
+    let end = c.end();
+    c.lost();
+    assert!(drain(&mut c).contains(&Action::DropNear(a)), "the copy gets its address, and must not hear from it");
+    c.near_bytes(a, b"late\n");
+    c.near_ended(a);
+    c.near_broke(a);
+    assert_eq!((drain(&mut c), c.end()), (vec![], end));
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"r\n");
+    assert!(drain(&mut c).contains(&Action::SendFar(a, b"r\n".into())));
 }
 
 #[test]
@@ -138,6 +267,20 @@ fn points_go_when_the_log_outgrows_its_place() {
     assert!(c.mark_end("p").unwrap_err().contains("went by"));
     point(&mut c, "q");
     assert_eq!(talk(&mut c, "fifth"), ["q"]);
+}
+
+#[test]
+fn the_oldest_point_goes_first() {
+    let mut c = core();
+    c.limit = 100_000;
+    let a = client(&mut c);
+    point(&mut c, "old");
+    ask(&mut c, a, &[7; 60_000]);
+    c.near_bytes(a, b"ok");
+    point(&mut c, "young");
+    ask(&mut c, a, &[7; 60_000]);
+    assert!(c.relieve());
+    assert_eq!(c.points.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["young"]);
 }
 
 #[test]
@@ -222,6 +365,18 @@ fn a_service_that_never_answers_makes_only_its_own_request_wait_longer() {
     c.far_ready(a);
     c.tick(900);
     assert_eq!(drain(&mut c).iter().filter(|x| matches!(x, Action::ReadFar(_))).count(), 0);
+}
+
+#[test]
+fn a_machine_that_is_lost_is_not_worth_a_point() {
+    let mut c = core();
+    point(&mut c, "p");
+    c.lost();
+    assert!(c.mark_begin("late", |_| 0).unwrap_err().contains("not live"));
+    c.restored("p", false, &BTreeMap::new()).unwrap();
+    assert!(c.mark_begin("early", |_| 0).unwrap_err().contains("not live"), "nor is one that has not caught up");
+    c.go_on();
+    c.mark_begin("p2", |_| 0).unwrap();
 }
 
 #[test]
@@ -310,6 +465,16 @@ fn a_point_does_not_have_to_know_a_client_that_was_still_at_the_door() {
     c.near_connected(x);
     c.near_bytes(x, b"r\n");
     assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_client_is_read_once_the_machine_has_let_it_in() {
+    let mut c = core();
+    let a = c.far_opened(1);
+    c.far_ready(a);
+    assert!(!drain(&mut c).contains(&Action::ReadFar(a)), "a machine that serves one at a time may never come to it");
+    c.near_connected(a);
+    assert_eq!(drain(&mut c), [Action::ReadFar(a)]);
 }
 
 #[test]
@@ -439,6 +604,20 @@ fn a_kernel_that_ended_many_connections_may_have_forgotten_one() {
     (0..600).for_each(|_| _ = guest(&mut c));
     c.tick(60_001);
     crossing(&mut c, "later").unwrap();
+}
+
+#[test]
+fn a_kernel_remembers_nothing_of_a_connection_that_broke() {
+    let mut c = core();
+    c.mark_begin("p", |_| 0).unwrap();
+    let a = client(&mut c);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r\n");
+    c.near_broke(a);
+    c.mark_end("p").unwrap();
+    c.lost();
+    let why = knows_nobody(&mut c, "p").unwrap_err();
+    assert!(why.contains("came and went"), "the request may have been done before the point or not: {why}");
 }
 
 #[test]

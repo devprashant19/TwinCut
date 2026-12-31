@@ -1,0 +1,12 @@
+The gate lets go of its connections to the old machine before a copy takes the address.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1658,7 +1658,6 @@
+         let mut void = HashSet::new();
+         for (id, c) in &mut self.conns {
+             if matches!(c.near, Near::Up | Near::Connecting) {
+-                self.actions.push(Action::DropNear(*id));
+             }
+             if c.near != Near::Gone || !c.over() {
+                 c.near = Near::None;
