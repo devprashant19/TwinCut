@@ -19,6 +19,8 @@ describe("Phases 13-15 release security, secret hygiene, and failure gates", () 
       ".env.example",
       "infra/compose/release.yaml",
       "infra/terraform/nebius/main.tf",
+      "docs/how-it-works.md",
+      "docs/experiment/README.md",
       "docs/experiment/deploy.md",
       "docs/experiment/threat-model.md",
     ];

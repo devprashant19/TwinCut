@@ -3,6 +3,7 @@ RUN npm install -g pnpm@10.20.0
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/contracts packages/contracts
+COPY packages/keeper/package.json packages/keeper/package.json
 COPY apps/web apps/web
 RUN pnpm install --frozen-lockfile && pnpm --filter @twincut/web... build && pnpm --config.confirmModulesPurge=false prune --prod
 

@@ -5,6 +5,7 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/contracts packages/contracts
 COPY packages/telemetry packages/telemetry
 COPY packages/db packages/db
+COPY packages/keeper/package.json packages/keeper/package.json
 COPY apps/api apps/api
 RUN pnpm install --frozen-lockfile && pnpm --filter @twincut/api... build && pnpm --config.confirmModulesPurge=false prune --prod
 

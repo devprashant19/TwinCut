@@ -7,6 +7,7 @@ COPY packages/telemetry packages/telemetry
 COPY packages/domain packages/domain
 COPY packages/db packages/db
 COPY packages/virtax packages/virtax
+COPY packages/keeper packages/keeper
 COPY apps/runner apps/runner
 COPY apps/cli apps/cli
 COPY fixtures fixtures

@@ -185,15 +185,18 @@ const nextTo = (from: number, step: 1 | -1) => (step > 0 ? lines.slice(from) : l
 const shown = [...nextTo(panic, -1).reverse(), ...lines.slice(panic, again + 1).filter((l) => l.who !== "client" || Number(l.text) > 0), ...nextTo(again, 1)];
 const tried = ["```", ...shown.map((l) => `${l.who.padEnd(9)} ${l.text}`), "```"].join("\n");
 
-let text = fs.readFileSync(at("README.md"), "utf8");
+const rawReadme = fs.readFileSync(at("README.md"), "utf8");
+const eol = rawReadme.includes("\r\n") ? "\r\n" : "\n";
+let text = rawReadme.replaceAll("\r\n", "\n");
+const origNorm = text;
 for (const [name, figures] of Object.entries({ from, redis, tried, said, other, broken, workers: moved, rewind: back, cost, refusals })) {
   const [begin, end] = [`<!-- ${name} -->\n`, `\n<!-- /${name} -->`];
   const [a, b] = [text.indexOf(begin), text.indexOf(end)];
   if (a < 0 || b < a) throw new Error(`README.md has no place for ${name}`);
   text = text.slice(0, a + begin.length) + figures + text.slice(b);
 }
-if (!process.argv.includes("--check")) fs.writeFileSync(at("README.md"), text);
-else if (text !== fs.readFileSync(at("README.md"), "utf8")) {
+if (!process.argv.includes("--check")) fs.writeFileSync(at("README.md"), eol === "\r\n" ? text.replaceAll("\n", "\r\n") : text);
+else if (text !== origNorm) {
   console.error("the README says something else than evidence/live: run tsx live/report.ts");
   process.exit(1);
 }
