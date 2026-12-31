@@ -14,6 +14,23 @@ interface TourScene {
   lines: { at: number; who: string; text: string }[];
 }
 
+/** Eight clients at a limited pace, and a machine that is lost a few times. */
+interface PacedRun {
+  run: string;
+  commit: string;
+  every_ms: number;
+  rate: number;
+  asked_for: number;
+  recovered: number;
+  rounds: Array<{ how: string; noticed_ms: number; back_ms: number }>;
+  verdict: Record<string, unknown>;
+}
+
+function pacedRun({ run, commit, every_ms, rate, asked_for, recovered, rounds, verdict }: PacedRun) {
+  const back = rounds.map((r) => r.back_ms);
+  return { run, commit, every_ms, rate, asked_for, recovered, min_back_ms: Math.min(...back), max_back_ms: Math.max(...back), verdict };
+}
+
 const fullStrict = readJson<{
   run: string;
   commit: string;
@@ -42,7 +59,8 @@ const longStrict = readJson<{
 }>("long-strict.json");
 
 const plain = readJson<{ rounds: number; verdict: Record<string, unknown> }>("plain.json");
-const roundsStrict = readJson<Record<string, unknown>>("rounds-strict.json");
+const roundsStrict = readJson<PacedRun>("rounds-strict.json");
+const roundsStandby = readJson<PacedRun>("rounds-strict-standby.json");
 const roundsFree = readJson<Record<string, unknown>>("rounds-free.json");
 const longFree = readJson<Record<string, unknown>>("long-free.json");
 const pgStrict = readJson<Record<string, unknown>>("postgres-strict.json");
@@ -93,12 +111,8 @@ const bundle = {
   fullStrict,
   longStrict: longStrictStats,
   plain: { verdict: plain.verdict, roundsCount: plain.rounds },
-  roundsStrict: {
-    asked_for: (roundsStrict as { asked_for: number }).asked_for,
-    recovered: (roundsStrict as { recovered: number }).recovered,
-    verdict: (roundsStrict as { verdict: unknown }).verdict,
-    sample_rounds: ((roundsStrict as { rounds: unknown[] }).rounds ?? []).slice(0, 6),
-  },
+  roundsStrict: pacedRun(roundsStrict),
+  roundsStandby: pacedRun(roundsStandby),
   roundsFree: {
     asked_for: (roundsFree as { asked_for: number }).asked_for,
     recovered: (roundsFree as { recovered: number }).recovered,

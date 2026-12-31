@@ -76,6 +76,19 @@ export interface TourScene {
   lines: TourLine[];
 }
 
+/** Eight clients at a limited pace, and a machine that is lost a few times. */
+export interface PacedRun {
+  run: string;
+  commit: string;
+  every_ms: number;
+  rate: number;
+  asked_for: number;
+  recovered: number;
+  min_back_ms: number;
+  max_back_ms: number;
+  verdict: RedisVerdict;
+}
+
 export const LIVE_EVIDENCE = raw as {
   generatedAt: string;
   fullStrict: {
@@ -102,7 +115,8 @@ export const LIVE_EVIDENCE = raw as {
     sample_rounds: LiveRound[];
   };
   plain: { verdict: RedisVerdict; roundsCount: number };
-  roundsStrict: { asked_for: number; recovered: number; verdict: RedisVerdict; sample_rounds: LiveRound[] };
+  roundsStrict: PacedRun;
+  roundsStandby: PacedRun;
   roundsFree: { asked_for: number; recovered: number; verdict: RedisVerdict };
   longFree: { asked_for: number; recovered: number; verdict: RedisVerdict };
   pgStrict: {

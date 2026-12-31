@@ -198,7 +198,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
                 <thead>
                   <tr>
                     <th>Way</th>
-                    <th>Connections × Requests at a Time</th>
+                    <th>Connections × Pipeline</th>
                     <th>Requests a Second</th>
                     <th>p50 (ms)</th>
                     <th>p99 (ms)</th>
