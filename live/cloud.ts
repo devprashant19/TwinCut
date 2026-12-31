@@ -100,11 +100,15 @@ export class Cloud {
     console.log(`sysrq ${key}: ${said.trim()}`);
   }
 
-  async close(): Promise<void> {
-    for (const m of await this.client.machine.list({ labels: LABEL })) {
+  async drop(name?: string): Promise<void> {
+    for (const m of await this.client.machine.list({ labels: LABEL, ...(name ? { name } : {}) })) {
       if (m.phase !== "stopped") await this.client.machine.stop(m, { force: true, wait: true }).catch(() => undefined);
       await this.client.machine.remove(m, { disks: "all" }).catch(() => undefined);
     }
+  }
+
+  async close(): Promise<void> {
+    await this.drop();
     await this.client.close();
   }
 }
@@ -139,6 +143,14 @@ export class Watched {
     return this.keeper.gate;
   }
 
+  /** The machine that counts. One of the same name may still be on a worker that is gone. */
+  async machine(): Promise<OciMachine> {
+    const { machine: ip } = await this.gate.status();
+    const found = (await this.cloud.client.machine.list({ name: this.name })).find((m) => m.devices.some((d) => d.kind === "net" && d.ip === ip));
+    if (found?.kind !== "oci") throw new Error(`no ${this.name} at ${ip}`);
+    return found;
+  }
+
   rewind(to: Parameters<Keeper["rewind"]>[0]): Promise<boolean> {
     return this.keeper.rewind(to);
   }
@@ -163,7 +175,7 @@ export class Watched {
       if (event) return event;
       if (this.events.at(-1)?.what === "given-up") break;
     }
-    const up = await this.cloud.current(this.name).then((m) => this.cloud.sh(m, "cat /proc/uptime", 3)).then((r) => r.out.trim(), String);
+    const up = await this.machine().then((m) => this.cloud.sh(m, "cat /proc/uptime", 3)).then((r) => r.out.trim(), String);
     throw new Error(`no "${what}" within ${patience} ms, the machine is up for ${up} s: ${JSON.stringify(await this.gate.status().catch(String))}`);
   }
 

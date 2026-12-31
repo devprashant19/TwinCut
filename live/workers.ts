@@ -38,7 +38,7 @@ try {
   for (let i = 0; i < rounds; i++) {
     const how = i % 2 ? "cut" : "kill";
     await sleep(1000 + Math.random() * 3000);
-    const from = (await cloud.current("redis")).on!;
+    const from = (await kept.machine()).on!;
     if (from === gate) throw new Error(`the machine is on ${gate}, and so is its gate`);
     const at = Date.now();
     console.log(`--- ${i + 1} of ${rounds}: ${how} ${from}`);
