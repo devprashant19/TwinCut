@@ -1,0 +1,119 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52941162649",
+  "commit": "54fe63a9a87a9b122724521bfa2ff7e5fbf5ecd6",
+  "worker": "2 x INTEL(R) XEON(R) PLATINUM 8573C",
+  "rows": [
+    {
+      "round": 1,
+      "where": "anywhere",
+      "connections": 1,
+      "requests_per_second": 3512.06,
+      "guest_us_per_request": 217
+    },
+    {
+      "round": 1,
+      "where": "anywhere",
+      "connections": 8,
+      "requests_per_second": 1081.94,
+      "guest_us_per_request": 857
+    },
+    {
+      "round": 1,
+      "where": "on one processor",
+      "connections": 1,
+      "requests_per_second": 3419.97,
+      "guest_us_per_request": 186
+    },
+    {
+      "round": 1,
+      "where": "on one processor",
+      "connections": 8,
+      "requests_per_second": 5370.57,
+      "guest_us_per_request": 136
+    },
+    {
+      "round": 2,
+      "where": "anywhere",
+      "connections": 1,
+      "requests_per_second": 3861,
+      "guest_us_per_request": 212
+    },
+    {
+      "round": 2,
+      "where": "anywhere",
+      "connections": 8,
+      "requests_per_second": 926.67,
+      "guest_us_per_request": 1011
+    },
+    {
+      "round": 2,
+      "where": "on one processor",
+      "connections": 1,
+      "requests_per_second": 3432.49,
+      "guest_us_per_request": 189
+    },
+    {
+      "round": 2,
+      "where": "on one processor",
+      "connections": 8,
+      "requests_per_second": 5336.18,
+      "guest_us_per_request": 139
+    },
+    {
+      "round": 3,
+      "where": "anywhere",
+      "connections": 1,
+      "requests_per_second": 3851.09,
+      "guest_us_per_request": 205
+    },
+    {
+      "round": 3,
+      "where": "anywhere",
+      "connections": 8,
+      "requests_per_second": 910.58,
+      "guest_us_per_request": 1034
+    },
+    {
+      "round": 3,
+      "where": "on one processor",
+      "connections": 1,
+      "requests_per_second": 3482.7,
+      "guest_us_per_request": 192
+    },
+    {
+      "round": 3,
+      "where": "on one processor",
+      "connections": 8,
+      "requests_per_second": 5362.89,
+      "guest_us_per_request": 141
+    },
+    {
+      "round": 4,
+      "where": "anywhere",
+      "connections": 1,
+      "requests_per_second": 3866.98,
+      "guest_us_per_request": 204
+    },
+    {
+      "round": 4,
+      "where": "anywhere",
+      "connections": 8,
+      "requests_per_second": 973.39,
+      "guest_us_per_request": 988
+    },
+    {
+      "round": 4,
+      "where": "on one processor",
+      "connections": 1,
+      "requests_per_second": 3380.66,
+      "guest_us_per_request": 190
+    },
+    {
+      "round": 4,
+      "where": "on one processor",
+      "connections": 8,
+      "requests_per_second": 5395.68,
+      "guest_us_per_request": 136
+    }
+  ]
+}

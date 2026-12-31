@@ -1,25 +1,25 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52902207756",
-  "commit": "66cb97cd3d43dccc5cfa183c93e2fb2099e73d1d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
+  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
   "software": "redis 7.4, nothing on disk",
   "rounds": 12,
   "verdict": {
     "ok": false,
-    "answers": 295222,
-    "acknowledged_writes": 268299,
-    "counted": 121970,
+    "answers": 261617,
+    "acknowledged_writes": 237773,
+    "counted": 108086,
     "lost": 0,
-    "forgotten": 16795,
-    "unanswered": 88,
-    "doubled": 16795,
+    "forgotten": 8185,
+    "unanswered": 72,
+    "doubled": 8185,
     "connections": 8,
     "broken": 0,
-    "breaks": 88,
+    "breaks": 72,
     "wrong": {
-      "back in time": 16795,
-      "list": 88
+      "back in time": 8185,
+      "list": 72
     },
-    "longest_wait_s": 2.024,
-    "answers_per_second": 2047
+    "longest_wait_s": 3.141,
+    "answers_per_second": 1813
   }
 }

@@ -1,6 +1,6 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52902207756",
-  "commit": "66cb97cd3d43dccc5cfa183c93e2fb2099e73d1d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
+  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
   "software": "redis 7.4, nothing on disk",
   "results": [
     {
@@ -8,9 +8,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 18598,
-        "acknowledged_writes": 16904,
-        "counted": 7685,
+        "answers": 31192,
+        "acknowledged_writes": 28353,
+        "counted": 12889,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -19,8 +19,8 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 1.495,
-        "answers_per_second": 743
+        "longest_wait_s": 2.323,
+        "answers_per_second": 1245
       }
     },
     {
@@ -28,9 +28,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 16485,
-        "acknowledged_writes": 14983,
-        "counted": 6812,
+        "answers": 28760,
+        "acknowledged_writes": 26145,
+        "counted": 11885,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -39,8 +39,8 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 3.647,
-        "answers_per_second": 658
+        "longest_wait_s": 4.123,
+        "answers_per_second": 1143
       }
     },
     {
@@ -48,9 +48,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 16694,
-        "acknowledged_writes": 15173,
-        "counted": 6898,
+        "answers": 27342,
+        "acknowledged_writes": 24854,
+        "counted": 11299,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -59,8 +59,8 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 4.654,
-        "answers_per_second": 666
+        "longest_wait_s": 4.859,
+        "answers_per_second": 1091
       }
     },
     {
@@ -68,9 +68,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 17640,
-        "acknowledged_writes": 16034,
-        "counted": 7290,
+        "answers": 29306,
+        "acknowledged_writes": 26640,
+        "counted": 12111,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -79,8 +79,8 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 2.733,
-        "answers_per_second": 704
+        "longest_wait_s": 3.082,
+        "answers_per_second": 1169
       }
     },
     {
@@ -88,9 +88,9 @@
       "clients": "connect again",
       "verdict": {
         "ok": true,
-        "answers": 19197,
-        "acknowledged_writes": 17448,
-        "counted": 7934,
+        "answers": 33290,
+        "acknowledged_writes": 30255,
+        "counted": 13754,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 8,
@@ -99,8 +99,8 @@
         "broken": 0,
         "breaks": 8,
         "wrong": {},
-        "longest_wait_s": 1.155,
-        "answers_per_second": 767
+        "longest_wait_s": 0.861,
+        "answers_per_second": 1329
       }
     },
     {
@@ -108,19 +108,19 @@
       "clients": "connect again",
       "verdict": {
         "ok": true,
-        "answers": 19022,
-        "acknowledged_writes": 17288,
-        "counted": 7860,
+        "answers": 31248,
+        "acknowledged_writes": 28398,
+        "counted": 12911,
         "lost": 0,
         "forgotten": 0,
-        "unanswered": 9,
+        "unanswered": 16,
         "doubled": 0,
         "connections": 8,
         "broken": 0,
-        "breaks": 10,
+        "breaks": 16,
         "wrong": {},
-        "longest_wait_s": 1.966,
-        "answers_per_second": 760
+        "longest_wait_s": 2.709,
+        "answers_per_second": 1247
       }
     },
     {
@@ -128,9 +128,9 @@
       "clients": "connect again",
       "verdict": {
         "ok": true,
-        "answers": 9429,
-        "acknowledged_writes": 8566,
-        "counted": 3896,
+        "answers": 14012,
+        "acknowledged_writes": 12734,
+        "counted": 5791,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 8,
@@ -139,8 +139,8 @@
         "broken": 0,
         "breaks": 8,
         "wrong": {},
-        "longest_wait_s": 4.666,
-        "answers_per_second": 376
+        "longest_wait_s": 7.045,
+        "answers_per_second": 559
       }
     }
   ]
