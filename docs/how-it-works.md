@@ -155,7 +155,7 @@ A gate that starts again reads the file. The clients' connections are gone, but 
 
 When the file has grown to a few times what the points need, it is written anew beside the old one and takes its name. That can keep a disk busy for a while, so a forked copy of the gate does it, from the memory as it was at that moment. The gate goes on meanwhile. What comes in goes to the old file and is copied behind the new one, and the new one takes the name once both hold the same.
 
-When the gate's machine is lost for good and the machine runs on, `unkeep` and `keep` put a new gate in front of it. When both are lost, the points are all that is left. Each of them carries in its labels what it takes to make the machine again, and the gate's address. `start-over` uses that: the machine is what it was at the newest point, at the same two addresses. For the same reason `unkeep` does not remove the points of a machine that does not run, unless it is told to with `--even-if-lost`.
+When the gate's machine is lost for good and the machine runs on, `keep` with the same `--port` puts a new gate in front of it, at the old address. The points behind the old gate are of no use to the new one, which has not seen what came after them. They go once it has a point of its own. When both are lost, the points are all that is left. Each of them carries in its labels what it takes to make the machine again, and the gate's address. `start-over` uses that: the machine is what it was at the newest point, at the same two addresses. The old points stay until the new gate has one of its own, so when a step of this fails it can be done again. For the same reason `unkeep` does not remove the points of a machine that does not run, unless it is told to with `--even-if-lost`.
 
 ## The keeper
 
@@ -164,6 +164,8 @@ The keeper ([`keeper.ts`](../packages/keeper/src/keeper.ts)) takes the points an
 Several keepers may run for one machine. The one at work tells the gate so every second. Another one can take over once the gate has heard nothing for three seconds, and until then the gate refuses it every step of a recovery.
 
 The order in a recovery matters. The gate is told `lost` before anything new can take the machine's address. Otherwise the old connections of the gate would send to a kernel that does not know them.
+
+A copy runs on disks of its own, which are removed when nothing holds them any more. The disk that the machine was first made with is never touched. It is not used again after the first loss, and yours to remove.
 
 It tries the newest point, then the older ones, then the newest one again at the pace of the original, for software in which the order of events depends on time. If all are refused, it gives up. Clients still wait at that point, and nothing wrong has reached them.
 

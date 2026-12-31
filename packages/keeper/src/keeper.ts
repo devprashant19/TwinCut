@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import { FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, netOf, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
-import { passes, removeMachine, Seat } from "./seat.js";
+import { passes, removeMachine, Seat, sweepDisks } from "./seat.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -84,7 +84,7 @@ export class Keeper {
   /** Puts a gate in front of a running machine, or finds the one that is there, and takes a first point. */
   static async protect(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
     const known = await Gate.find(client, name);
-    if (await known?.complete()) return Keeper.resume(client, name, options);
+    if (known && !(await known.gone()) && (await known.complete())) return Keeper.resume(client, name, options);
     if (known) await removeMachine(client, known.machine.id, "all");
     const machine = await theOne(client, { name }, `no machine is called ${name}`);
     if (machine.phase !== "running") throw new Error(`${name} is ${machine.phase}`);
@@ -102,7 +102,14 @@ export class Keeper {
     };
     await client.machine.update(machine, { labels: kept.labels });
     const memory = gate.memory ?? GATE_MEMORY;
-    const made = await Gate.create(client, kept, gate, memory, await place(client, { needs: machine.needs, memory, apart: machine.on }));
+    // Points that are there already were taken behind an earlier gate, and clients know its address.
+    const address = gate.address ?? fromLabels((await newest(client, name))?.labels)?.gate;
+    const made = await place(client, { needs: machine.needs, memory, apart: machine.on })
+      .then((on) => Gate.create(client, kept, { ...gate, ...(address ? { address } : {}) }, memory, on))
+      .catch(async (error: unknown) => {
+        await sweepDisks(client, { [GATE_FOR]: name }).catch(() => undefined);
+        throw error;
+      });
     const keeper = new Keeper(client, made, { ...kept, gate: made.address }, options);
     keeper.tell({ what: "protected", address: made.address, machine: machine.id });
     await keeper.takePoint();
@@ -366,7 +373,10 @@ export class Keeper {
     }
   }
 
-  /** Puts the machine as it was at `point` in its place, and takes the gate away with all it knew. */
+  /**
+   * Puts the machine as it was at `point` in its place, and takes the gate away with all it knew. The points stay
+   * until a new gate has one of its own: they are the way back if that fails.
+   */
   async replace(point: OciPoint): Promise<void> {
     await this.stillAtWork();
     await this.atWork(async () => {
@@ -377,7 +387,6 @@ export class Keeper {
       await this.seat.start(disks, this.placeFor(point, was));
       await this.stillAtWork();
       await removeMachine(this.client, this.gate.machine.id, "all");
-      for (const p of await this.points()) await this.client.point.remove(p);
     }).catch(async (error: unknown) => {
       await this.release();
       throw error;
@@ -508,6 +517,7 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   if (!evenIfLost && points.length > 0 && !(await runs(client, name)))
     throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
   for (const gate of await client.machine.list({ labels: { [GATE_FOR]: name } })) await removeMachine(client, gate.id, "all");
+  await sweepDisks(client, { [GATE_FOR]: name });
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
   await new Seat(client, { name } as Kept).sweep();
   for (const machine of await client.machine.list({ labels })) {
@@ -523,24 +533,31 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
  */
 export async function startOver(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
   const old = await Gate.find(client, name);
-  const [point] = (await client.point.list({ labels: { [FOR]: name } }))
-    .filter((p): p is OciPoint => p.kind === "oci" && p.ready)
-    .sort((a, b) => takenAt(b.name ?? "") - takenAt(a.name ?? ""));
+  const point = await newest(client, name);
   if (!point) throw new Error(`${name} has no point`);
   const kept = fromLabels(point.labels) ?? (await old?.kept());
   if (!kept) throw new Error(`${name} has no gate, and its point does not say how the machine was made`);
   if (old && (await answers(old))) await (await Keeper.resume(client, name, options)).replace(point);
   else {
-    if (await runs(client, name)) throw new Error(`${name} runs, and only its gate is gone: take that away, and put a new one in front of the machine`);
+    if (await runs(client, name)) throw new Error(`${name} runs, and only its gate is gone: ${old && !(await old.gone()) ? "take that away, and " : ""}keep it again, and it gets a new one at the same address`);
     const seat = new Seat(client, kept);
     const copies = await seat.copies(point);
     const rather = await seat.clear();
     if (old) await removeMachine(client, old.machine.id, "all");
     await seat.start(copies, (full) => place(client, { needs: point.needs, memory: point.shape.memory, rather, full }));
-    for (const p of await client.point.list({ labels: { [FOR]: name } })) await client.point.remove(p);
-    await seat.sweep();
   }
-  return Keeper.protect(client, name, { ...(kept.gate ? { address: kept.gate } : {}), ...gate }, options);
+  try {
+    // Its first point takes the place of the old ones.
+    return await Keeper.protect(client, name, { ...(kept.gate ? { address: kept.gate } : {}), ...gate }, options);
+  } catch (error) {
+    throw new Error(`${name} runs again, but without a gate: ${reason(error)}. Keep it once more, and the gate gets its old address`, { cause: error });
+  }
+}
+
+/** The newest point there is of this machine. */
+async function newest(client: Client, name: string): Promise<OciPoint | undefined> {
+  const points = await client.point.list({ labels: { [FOR]: name } });
+  return points.filter((p): p is OciPoint => p.kind === "oci" && p.ready).sort((a, b) => takenAt(b.name ?? "") - takenAt(a.name ?? ""))[0];
 }
 
 /** Whether the gate can still be asked. On a worker that is gone, a question may stay without any answer. */

@@ -102,10 +102,11 @@ describe("keeper", () => {
   const program = { program: new Uint8Array([1]), ports: [6379] };
   const named = (what: KeeperEvent["what"]) => events.filter((e) => e.what === what);
   const kept = async () => (await client.machine.list({ labels: { [FOR]: "redis" } }))[0];
+  const emptyGate = () => new FakeGate(async () => (await kept()) !== undefined);
 
   beforeEach(async () => {
     events = [];
-    gate = new FakeGate(async () => (await kept()) !== undefined);
+    gate = emptyGate();
     cloud = await control({ exec: (exec) => gate.exec(exec) });
     client = await connect({ endpoint: "127.0.0.1", apiKey: "test" });
     net = (await client.network.create({ name: "n" })).id;
@@ -415,6 +416,7 @@ describe("keeper", () => {
       await client.machine.stop(id, { force: true, wait: true });
       await client.machine.remove(id, { disks: "all" });
     }
+    gate = emptyGate();
     await startOver(client, "redis", program, options);
     const [after, again] = [(await kept())!, (await theGate())!];
     expect([ip(after), after.labels, after.phase]).toEqual([ip(machine), { team: "a", [FOR]: "redis" }, "running"]);
@@ -431,6 +433,50 @@ describe("keeper", () => {
     expect((await kept())?.id).toBe(machine.id);
     await unprotect(client, "redis");
     expect((await client.machine.list()).map((m) => m.id)).toEqual([machine.id]);
+  });
+
+  it("puts a new gate in front of a machine that runs on, at the old address, when the gate's worker is gone", async () => {
+    await protect();
+    const [machine, door] = [(await kept())!, (await theGate())!];
+    const ip = (m: typeof machine) => m.devices.find((d) => d.kind === "net")?.ip;
+    const lost = cloud.state["machines"].get(door.id);
+    Object.defineProperty(lost, "phase", { get: () => "PHASE_STOPPED", set: () => undefined });
+    cloud.state["members"][1].health = "HEALTH_DEAD";
+    gate = emptyGate();
+    await protect();
+    const again = (await theGate())!;
+    expect([(await kept())?.id, ip(again), again.id === door.id, again.on]).toEqual([machine.id, ip(door), false, "worker-1"]);
+    expect((await client.point.list()).map((p) => p.name)).toEqual(gate.points);
+  });
+
+  it("keeps the points and the address when a new gate cannot be made after starting over", async () => {
+    await protect();
+    const door = async () => (await client.machine.list({ labels: { [GATE_FOR]: "redis" } }))[0]?.devices.find((d) => d.kind === "net")?.ip;
+    const address = await door();
+    gate.state = "refused";
+    const create = client.machine.create.bind(client.machine) as (...a: unknown[]) => unknown;
+    const spy = vi.spyOn(client.machine, "create").mockImplementation(((...a: [{ name: string }]) => (a[0].name === "redis-gate" ? Promise.reject(new VirtaxError({ class: "exhausted", code: "no-room" })) : create(...a))) as never);
+    await expect(startOver(client, "redis", program, options)).rejects.toThrow(/runs again, but without a gate.*Keep it once more/);
+    expect(await kept()).toBeDefined();
+    expect(await door()).toBeUndefined();
+    expect(await client.point.list({ labels: { [FOR]: "redis" } })).toHaveLength(1);
+    spy.mockRestore();
+    gate = emptyGate();
+    await protect();
+    expect(await door()).toBe(address);
+    expect((await client.point.list({ labels: { [FOR]: "redis" } })).map((p) => p.name)).toEqual(gate.points);
+  });
+
+  it("leaves no gate disk behind when the gate's machine cannot be made", async () => {
+    const disks = () => client.disk.list({ labels: { [GATE_FOR]: "redis" } });
+    const spy = vi.spyOn(client.machine, "create").mockRejectedValue(new VirtaxError({ class: "exhausted", code: "no-room" }));
+    await expect(protect()).rejects.toThrow();
+    expect(await disks()).toEqual([]);
+    spy.mockRestore();
+    await protect();
+    expect(await disks()).toHaveLength(1);
+    await unprotect(client, "redis");
+    expect(await disks()).toEqual([]);
   });
 
   it("goes to a worker with room, and no further than the numbers say", async () => {

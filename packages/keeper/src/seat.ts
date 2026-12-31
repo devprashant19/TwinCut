@@ -76,18 +76,22 @@ export class Seat {
    * Removes the disks of copies that are gone, once no point holds them any more. The disk the machine was first made
    * with is not one of them.
    */
-  async sweep(first: () => Promise<void> = async () => undefined): Promise<void> {
-    const used = new Set<DiskId>();
-    // The disks are listed first: one that is made after that is not looked at.
-    const disks = await this.client.disk.list({ labels: this.labels });
-    for (const machine of await this.client.machine.list({ labels: this.labels }))
-      for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
-    for (const point of await this.client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
-    for (const disk of disks) {
-      if (used.has(disk.id)) continue;
-      await first();
-      await this.client.disk.remove(disk).catch(() => undefined);
-    }
+  sweep(first?: () => Promise<void>): Promise<void> {
+    return sweepDisks(this.client, this.labels, first);
+  }
+}
+
+/** Removes the disks with these labels that no machine with them and no point holds. */
+export async function sweepDisks(client: Client, labels: Record<string, string>, first: () => Promise<void> = async () => undefined): Promise<void> {
+  const used = new Set<DiskId>();
+  // The disks are listed first: one that is made after that is not looked at.
+  const disks = await client.disk.list({ labels });
+  for (const machine of await client.machine.list({ labels })) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
+  for (const point of await client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
+  for (const disk of disks) {
+    if (used.has(disk.id)) continue;
+    await first();
+    await client.disk.remove(disk).catch(() => undefined);
   }
 }
 

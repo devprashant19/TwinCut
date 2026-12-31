@@ -21,6 +21,7 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
+                                    (with --port, also when the gate is gone for good: it gets a new one)
   twincut status NAME               what the gate sees now
   twincut rewind NAME --before TEXT go back to right before the last request that holds TEXT: connections break
   twincut start-over NAME --port PORT ...   an ordinary restore of the newest point: connections break
@@ -71,7 +72,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
   const options = {
     every: number("--every", values.every) * 1000,
     keep: number("--points", values.points),
-    tell: values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(inWords(e)),
+    tell: values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(`${new Date(e.at).toISOString().slice(11, 23)} ${inWords(e)}`),
   };
   const client = await connect();
   try {
@@ -89,7 +90,7 @@ export async function keep(command: string, args: string[]): Promise<number> {
         return 0;
       default: {
         const known = await Gate.find(client, name);
-        const keeper = known ? await Keeper.resume(client, name, options) : await Keeper.protect(client, name, gate(), options);
+        const keeper = known && !(await known.gone()) ? await Keeper.resume(client, name, options) : await Keeper.protect(client, name, gate(), options);
         for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => keeper.stop());
         return (await keeper.run()) === "stopped" ? 0 : 1;
       }
@@ -119,29 +120,29 @@ function service(text: string): Service {
   return { port: number("--service", port, 65_535), to };
 }
 
-function inWords(e: KeeperEvent): string {
-  const at = new Date(e.at).toISOString().slice(11, 23);
+/** What `keep` prints of an event, after the time. */
+export function inWords(e: KeeperEvent): string {
   switch (e.what) {
     case "protected":
-      return `${at} kept: clients connect to ${e.address}`;
+      return `kept: clients connect to ${e.address}`;
     case "point":
-      return `${at} point ${e.point}, ready after ${e.ready} ms`;
+      return `point ${e.point}, ready after ${e.ready} ms`;
     case "no-point":
-      return `${at} no point this time: ${e.why}`;
+      return `no point this time: ${e.why}`;
     case "lost":
-      return `${at} LOST: ${e.why}`;
+      return `LOST: ${e.why}`;
     case "cut":
-      return `${at} TAKEN OUT: ${e.why}`;
+      return `TAKEN OUT: ${e.why}`;
     case "waiting":
-      return `${at} waiting for the cluster, and trying again: ${e.why}`;
+      return `waiting for the cluster, and trying again: ${e.why}`;
     case "refused":
-      return `${at} REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
+      return `REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
     case "recovered": {
       const { point, age, gate, from, to } = e.recovery;
       const moved = from && to && from !== to ? ` on ${to}, not ${from}` : "";
-      return `${at} BACK${moved} from ${point}, ${(age / 1000).toFixed(1)} s old: ${gate.fed_again} bytes fed again, ${gate.compared} compared, away for ${gate.down_ms} ms`;
+      return `BACK${moved} from ${point}, ${(age / 1000).toFixed(1)} s old, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes fed again, ${gate.compared} compared`;
     }
     case "given-up":
-      return `${at} GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;
+      return `GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;
   }
 }

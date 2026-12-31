@@ -87,7 +87,7 @@ Every figure on this page is from [run 52902207756](https://github.com/devprasha
 
 ## Try it
 
-On a fresh Linux server with `/dev/kvm`, Node 22, pnpm and Rust. The first script installs Virtax, so do not use a server you care about. It ends with a line that says where the cluster is. Run that line too.
+On a fresh Linux server with `/dev/kvm`, Node 22, pnpm and Rust, and with `sudo`, `curl`, `jq`, `iptables` and an SSH server, which Ubuntu calls `openssh-server`. The first script installs Virtax, so do not use a server you care about. It ends with a line that says where the cluster is. Run that line too.
 
 ```sh
 ./live/install.sh
@@ -114,13 +114,22 @@ client    116
 
 It goes on to kill the machine in two more ways, and then with a request that crashes Redis.
 
-On a cluster of your own, `VIRTAX_API` and `VIRTAX_API_KEY` say which one. For a machine called `redis`:
+On a cluster of your own, `VIRTAX_API` and `VIRTAX_API_KEY` say which one. If you have no machine to try it on, make one:
+
+```sh
+vx network create --name try
+vx disk from-image docker.io/library/redis:7.4-alpine --name redis
+vx disk wait DISK
+vx machine create DISK --name redis --memory 256M --net eth0=NETWORK -- redis-server --save '' --protected-mode no
+```
+
+`DISK` and `NETWORK` are the ids that the first two print. Then keep it:
 
 ```sh
 pnpm twincut keep redis --port 6379
 ```
 
-It prints an address, and clients connect there. Then kill the machine in any way you like. This is what `keep` says of a loss:
+It prints an address, and clients connect there. Now kill the machine in any way you like. This is what `keep` says of a loss:
 
 <!-- said -->
 ```
@@ -235,9 +244,9 @@ In a run of 8 losses it came back from all. In a run planned for 100 losses it c
 - **Only a machine that is lost, or in which nothing listens any more, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
 - **Clients connect to the gate**, so an ingress or a name that pointed at the machine has to point there. New connections are let in one after the other at each port.
 - **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP is not covered.
-- **One machine with one network, made from a container image.**
+- **One machine with one network, made from a container image.** After the first loss it runs on a disk of the keeper's. The disk it was first made with stays, and you can remove it.
 - **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
-- If the gate itself is lost, connections break, and the answers that were given are still true. With `--sync` this holds even when its whole machine dies, as long as its disk is there. When the gate's worker is gone for good, its log is gone too. The machine runs on, and `unkeep` and `keep` put a new gate in front of it (`--address` gives it the old address). When both are gone for good, `start-over` goes back to the newest point.
+- If the gate itself is lost, connections break, and the answers that were given are still true. With `--sync` this holds even when its whole machine dies, as long as its disk is there. When the gate's worker is gone for good, its log is gone too. The machine runs on, and `keep` with the same `--port` puts a new gate in front of it, at the old address. When both are gone for good, `start-over` goes back to the newest point.
 - **When a worker is lost, clients wait until Virtax calls it dead**, 30 seconds unless `dead_after` in the cluster's configuration says otherwise.
 
 ## What is in here

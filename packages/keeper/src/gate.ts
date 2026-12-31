@@ -124,6 +124,11 @@ export class Gate {
     return machine?.kind === "oci" ? new Gate(client, machine, netOf(machine).ip) : undefined;
   }
 
+  /** Whether its worker is gone for good, and its log with it. */
+  async gone(): Promise<boolean> {
+    return (await this.client.node.list({ kind: "worker" })).some((w) => w.name === this.machine.on && w.health === "dead");
+  }
+
   /** Whether it was set up to the end. Whoever began that may have died on the way. */
   complete(): Promise<boolean> {
     return this.client.machine.fs.exists(this.machine, `${HOME}/run`).catch(() => true);
