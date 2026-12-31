@@ -11,10 +11,10 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <div>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
           <span className="s-label">GATE + KEEPER LIVE BENCHMARKS</span>
-          <h2 className="s-display" style={{ fontSize: compact ? 24 : 34, marginTop: 4 }}>
+          <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.5vw, 24px)" : "clamp(22px, 4.2vw, 34px)", marginTop: 4 }}>
             TCP Failover &amp; Workload Verification
           </h2>
         </div>

@@ -18,7 +18,7 @@ import { getRecordedRun } from "../lib/evidence";
 gsap.registerPlugin(ScrollTrigger);
 
 const REST_STOPS = [
-  0, 0.065, 0.1, 0.138, 0.195, 0.235, 0.27, 0.302, 0.334, 0.39, 0.47, 0.57, 0.67, 0.76, 0.85, 0.925, 1.0,
+  0, 0.072, 0.1, 0.138, 0.2, 0.235, 0.278, 0.305, 0.335, 0.39, 0.47, 0.57, 0.67, 0.76, 0.85, 0.925, 1.0,
 ];
 const SCROLL_STEP_COOLDOWN_MS = 780;
 
@@ -246,29 +246,29 @@ export function StoryShowcase() {
         .to(".words-orbit .orb", { opacity: 0, duration: 1.5 }, 15.2)
         .to("[data-scene='s02-words']", { autoAlpha: 0, duration: 2.0 }, 15.8);
 
-      // 17 -> 25: Four Ways Failover & Restores Break (cornerFlyIn + horizontal drift)
-      tl.fromTo("[data-scene='s03-lies']", { autoAlpha: 0, y: 26 }, { autoAlpha: 1, y: 0, duration: 2.5 }, 17.5)
+      // 17.5 -> 25.6: Four Ways Failover & Restores Break (cornerFlyIn + horizontal drift)
+      tl.fromTo("[data-scene='s03-lies']", { autoAlpha: 0, y: 26 }, { autoAlpha: 1, y: 0, duration: 2.0 }, 17.5)
         .fromTo(
           ".lies-card",
           { x: "32vw", y: "18vh", rotationZ: -8, rotationY: -22, scale: 0.72, opacity: 0 },
-          { x: 0, y: 0, rotationZ: 0, rotationY: 0, scale: 1, opacity: 1, stagger: 0.6, duration: 2.8, ease: "power2.out" },
+          { x: 0, y: 0, rotationZ: 0, rotationY: 0, scale: 1, opacity: 1, stagger: 0.5, duration: 2.3, ease: "power2.out" },
           18,
         )
-        .to(".lies-row", { x: -420, duration: 5.5 }, 20.5)
-        .to("[data-scene='s03-lies']", { autoAlpha: 0, y: -24, duration: 2.5 }, 25.5);
+        .to(".lies-row", { x: -420, duration: 4.0 }, 20.0)
+        .to("[data-scene='s03-lies']", { autoAlpha: 0, y: -24, duration: 1.3 }, 24.3);
 
-      // 26 -> 34: Three Steps Beam Deck
+      // 26.1 -> 34.8: Three Steps Beam Deck
       if (gl) {
-        tl.to(gl.state, { scatter: 0.25, uSplines: 0.85, beamIn: 1.0, beamOut: 0.9, spin: 1.2, duration: 4 }, 26);
+        tl.to(gl.state, { scatter: 0.25, uSplines: 0.85, beamIn: 1.0, beamOut: 0.9, spin: 1.2, duration: 4 }, 26.0);
       }
-      tl.fromTo("[data-scene='s04-steps']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 2.0 }, 26.2)
-        .set(".steps-card-1", { opacity: 0 }, 26.2)
-        .set(".steps-card-2", { opacity: 0 }, 26.2)
-        .fromTo(".steps-card-0", { opacity: 1, y: 0, scale: 1 }, { opacity: 0, y: -26, scale: 0.95, duration: 1.1 }, 28.0)
-        .fromTo(".steps-card-1", { opacity: 0, y: 30, rotationX: -10 }, { opacity: 1, y: 0, rotationX: 0, duration: 1.1 }, 29.2)
-        .to(".steps-card-1", { opacity: 0, y: -26, scale: 0.95, duration: 1.1 }, 31.3)
-        .fromTo(".steps-card-2", { opacity: 0, y: 30, rotationX: -10 }, { opacity: 1, y: 0, rotationX: 0, duration: 1.1 }, 32.5)
-        .to("[data-scene='s04-steps']", { autoAlpha: 0, duration: 2.0 }, 34.5);
+      tl.fromTo("[data-scene='s04-steps']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 1.2 }, 26.1)
+        .set(".steps-card-1", { opacity: 0 }, 26.1)
+        .set(".steps-card-2", { opacity: 0 }, 26.1)
+        .fromTo(".steps-card-0", { opacity: 1, y: 0, scale: 1 }, { opacity: 0, y: -26, scale: 0.95, duration: 1.1 }, 28.2)
+        .fromTo(".steps-card-1", { opacity: 0, y: 30, rotationX: -10 }, { opacity: 1, y: 0, rotationX: 0, duration: 1.1 }, 29.4)
+        .to(".steps-card-1", { opacity: 0, y: -26, scale: 0.95, duration: 1.1 }, 31.4)
+        .fromTo(".steps-card-2", { opacity: 0, y: 30, rotationX: -10 }, { opacity: 1, y: 0, rotationX: 0, duration: 1.1 }, 32.6)
+        .to("[data-scene='s04-steps']", { autoAlpha: 0, duration: 1.6 }, 34.2);
 
       // 35 -> 43: Architecture 4-Chapter Spine
       if (gl) {
@@ -679,7 +679,7 @@ Rule 3 stopped divergence`}</pre>
 
                 <div className="tc-card" style={{ display: "grid", gap: 12 }}>
                   <div className="s-label">Live Hardware Measurements (GitHub Run 52934326880 &amp; 52941162649)</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, fontFamily: "var(--font-mono)", fontSize: 13 }}>
+                  <div className="tc-split-2" style={{ fontFamily: "var(--font-mono)", fontSize: 13 }}>
                     <div>Redis Full-Load:<br /><strong style={{ color: "var(--tc-neon)" }}>1,374,718 writes · 0 lost</strong></div>
                     <div>Postgres 17:<br /><strong style={{ color: "var(--tc-cyan)" }}>7,510/7,510 txns · 0 abort</strong></div>
                     <div>Node Orders:<br /><strong style={{ color: "var(--tc-teal)" }}>1,884/1,884 charged 1×</strong></div>
@@ -740,13 +740,13 @@ Rule 3 stopped divergence`}</pre>
                 <div className="pg-inner">
                   <div style={{ display: "grid", gap: 12 }}>
                     <div className="s-label">Recorded Summary · {recordedMatrix.scenario} · {recordedMatrix.lineAlias}</div>
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+                    <div className="tc-kpis-4">
                       <div className="tc-card"><strong>PASS</strong><div className="mono" style={{ fontSize: 22, color: "var(--tc-neon)" }}>{matrixCounts.pass}</div></div>
                       <div className="tc-card"><strong>BLOCK</strong><div className="mono" style={{ fontSize: 22, color: "var(--tc-cyan)" }}>{matrixCounts.block}</div></div>
                       <div className="tc-card"><strong>DUP</strong><div className="mono" style={{ fontSize: 22, color: "var(--crit)" }}>{matrixCounts.dup}</div></div>
                       <div className="tc-card"><strong>MISSING</strong><div className="mono" style={{ fontSize: 22, color: "var(--warn)" }}>{matrixCounts.missing}</div></div>
                     </div>
-                    <div className="tc-card" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <div className="tc-card tc-split-2">
                       <div>
                         <span className="tc-badge tc-badge-DUP">P2 · stable → DUP</span>
                         <p className="s-body" style={{ fontSize: 13, marginTop: 6 }}>Pre-act sender + post-act receiver re-runs action without proof → 2 rows (<code>receipt=1, 2</code>).</p>

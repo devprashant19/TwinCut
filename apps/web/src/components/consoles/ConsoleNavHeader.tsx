@@ -63,6 +63,8 @@ export function ConsoleNavHeader() {
               style={{
                 display: "inline-flex",
                 alignItems: "center",
+                flexShrink: 0,
+                whiteSpace: "nowrap",
                 height: 34,
                 padding: "0 14px",
                 borderRadius: 999,

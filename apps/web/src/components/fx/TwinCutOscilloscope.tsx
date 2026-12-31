@@ -317,12 +317,8 @@ export function TwinCutOscilloscope({ compact = false }: { compact?: boolean }) 
 
       {/* Main Split: Terminal + Dual-Channel Canvas Oscilloscope */}
       <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: compact ? "1fr" : "minmax(250px, 0.92fr) minmax(280px, 1.08fr)",
-          gap: 14,
-          padding: 14,
-        }}
+        className={compact ? undefined : "tc-demo-grid"}
+        style={compact ? { display: "grid", gridTemplateColumns: "1fr", gap: 14, padding: 14 } : undefined}
       >
         {/* Left: Live Client & Keeper State Terminal */}
         <div

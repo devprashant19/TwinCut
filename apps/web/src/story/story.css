@@ -1039,11 +1039,57 @@
 
 /* Mobile / Reduced Motion Fallback */
 @media (max-width: 920px) {
+  .s-header {
+    padding: 12px 16px;
+    background: rgba(2, 10, 14, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(98, 255, 216, 0.14);
+  }
+  .s-cta-head { padding: 8px 14px; font-size: 13px; }
   .story-track { height: auto; }
   .story-stage { position: static; height: auto; overflow: visible; }
-  .scene { position: relative; opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; padding: 64px 18px; }
+  .scene {
+    position: relative;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    padding: 84px 16px 44px;
+  }
+  .scene-hero { padding-top: 96px; }
   .hero-top, .lies, .steps, .arch-grid, .pg, .demo-wrap, .start-grid, .faq-cols { grid-template-columns: 1fr; }
   .hero-cards { grid-template-columns: 1fr; }
+  .words { display: grid; gap: 18px; align-content: start; }
+  .words-kicker { position: static; transform: none; white-space: normal; }
+  .words-stage {
+    position: static;
+    transform: none;
+    width: 100%;
+    height: auto;
+    display: grid;
+    gap: 6px;
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .words-stage .w {
+    position: static;
+    font-size: clamp(22px, 6.4vw, 32px);
+    transform: none;
+  }
+  .words-orbit {
+    position: static;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .orb { position: static; transform: none; left: auto; right: auto; top: auto; bottom: auto; }
+  .lies-track { -webkit-mask-image: none; mask-image: none; }
+  .lies-row { display: grid; width: 100%; gap: 12px; }
+  .lies-card { width: 100%; }
+  .steps-stack { height: auto; display: grid; gap: 14px; }
+  .steps-card { position: relative; opacity: 1 !important; transform: none !important; }
+  .pg-window { height: auto; }
+  .pg-inner { max-height: none; overflow: visible; }
   .s-nav { display: none; }
   .arch-spine, .steps-beam, .s-cursor { display: none; }
 }

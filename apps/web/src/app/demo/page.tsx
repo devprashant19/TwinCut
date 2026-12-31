@@ -9,7 +9,7 @@ export default function DemoPage() {
       <main className="tc-shell">
         <div>
           <span className="s-label">INTERACTIVE LIVE SIMULATOR</span>
-          <h1 className="s-display" style={{ fontSize: 38, marginTop: 6 }}>
+          <h1 className="s-display" style={{ fontSize: "clamp(24px, 4.5vw, 38px)", marginTop: 6 }}>
             Crash the MicroVM Mid-Stream &amp; Watch TwinCut Splice It Back
           </h1>
           <p className="s-body" style={{ marginTop: 8, maxWidth: "70ch" }}>

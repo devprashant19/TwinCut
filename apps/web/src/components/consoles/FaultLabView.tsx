@@ -10,9 +10,9 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <div>
+      <div style={{ minWidth: 0 }}>
         <span className="s-label">FAULT INJECTION · REWIND · CLUSTER MIGRATION</span>
-        <h2 className="s-display" style={{ fontSize: compact ? 22 : 32, marginTop: 4 }}>
+        <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.2vw, 22px)" : "clamp(22px, 4.2vw, 32px)", marginTop: 4 }}>
           Every Failure Mode Tested Live (0 Lost, 0 Doubled)
         </h2>
       </div>

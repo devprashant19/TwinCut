@@ -25,10 +25,10 @@ export function LiveReplayView({ compact = false }: { compact?: boolean }) {
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <div>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
           <span className="s-label">RECORDED CLUSTER TOUR REPLAY · evidence/live/tour.json</span>
-          <h2 className="s-display" style={{ fontSize: compact ? 22 : 32, marginTop: 4 }}>
+          <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.2vw, 22px)" : "clamp(22px, 4.2vw, 32px)", marginTop: 4 }}>
             Watch Live Recoveries Stream Line-by-Line
           </h2>
         </div>
