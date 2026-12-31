@@ -559,6 +559,13 @@ def beside_streams(l):
     talk("INCR", "a", s=b); assert hear(b) == b":2\r\n" and hear(talk("INCR", "c")) == b":21\r\n"; w.settimeout(.2)
     try: assert False, w.recv(10)
     except TimeoutError: return f"{got} bytes, {r['recovery']}"
+def beside_ahead(l):
+    "the second machine runs far ahead in an answer that a client takes slowly, and goes on once the first one is there too"
+    b = talk("INCR", "a"); hear(b); l.beside(l.point()); l.in_step(); talk("BIG", 60_000_000, s=b); time.sleep(1); got = 0
+    while got < 30_000_000: got += len(b.recv(1 << 16))
+    time.sleep(.5); r = l.ctl("status"); assert r["second"], r; r = l.change(); assert r["state"] == "live", r
+    while got < 60_000_000 + 13: got += len(b.recv(1 << 20))
+    talk("INCR", "a", s=b); assert hear(b) == b":2\r\n"; return f"{got} bytes, {r['recovery']}"
 def masked(l):
     "a copy speaks to the gate as the machine and is known by its own address; others it reaches only once it is the machine"
     l.place(3)
@@ -571,7 +578,7 @@ def masked(l):
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], older_first=["--log", "{dir}/log"],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
-             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], masked=[],
+             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[],
              held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"])
 failed = 0
 for name in sys.argv[1:] or TESTS:
