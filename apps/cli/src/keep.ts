@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { connect, type Client } from "virtax";
-import { Gate, Keeper, startOver, unprotect, type GateOptions, type KeeperEvent, type Service } from "@twincut/keeper";
+import { Gate, Keeper, startOver, unprotect, type Cover, type GateOptions, type KeeperEvent, type Service } from "@twincut/keeper";
 
 const PROGRAM = fileURLToPath(new URL("../../../gate/target/release/twincut-gate", import.meta.url));
 
@@ -12,10 +12,14 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
   twincut keep NAME --port PORT [--port PORT ...]   put a gate in front of the machine and keep it
       --service PORT=ADDRESS:PORT   the machine reaches this service through the gate, at PORT
       --every SECONDS               between two points (30)
+      --pause SECONDS               how long a copy may take to catch up (3): under load, points are taken sooner
       --points N                    how many to keep (3)
       --turns strict|free           one client request at a time (default), or all at once
       --patience MS                 how long a request may keep its turn without an answer (1000)
       --excuse WHAT                 output that may differ in a replay: http-date, postgres-key or TEXT*LENGTH
+      --cover PORT                  answers at this port, of the machine or of a service, that no copy could give
+                                    again (random numbers, the time): each waits until a point holds it
+      --cover-opening PORT[=N]      only the first N answers of each connection (4), as for TLS and passwords
       --sync                        wait for the disk before passing anything on
       --address IP                  the gate's own address, to have the one of an earlier gate
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
@@ -40,6 +44,9 @@ export async function keep(command: string, args: string[]): Promise<number> {
       port: { type: "string", multiple: true, default: [] },
       service: { type: "string", multiple: true, default: [] },
       every: { type: "string", default: "30" },
+      pause: { type: "string", default: "3" },
+      cover: { type: "string", multiple: true, default: [] },
+      "cover-opening": { type: "string", multiple: true, default: [] },
       points: { type: "string", default: "3" },
       turns: { type: "string", default: "strict" },
       excuse: { type: "string", multiple: true, default: [] },
@@ -65,12 +72,14 @@ export async function keep(command: string, args: string[]): Promise<number> {
       turns: values.turns,
       patience: number("--patience", values.patience),
       excuse: values.excuse,
+      cover: [...values.cover.map((p) => ({ port: number("--cover", p, 65_535) })), ...values["cover-opening"].map(opening)],
       sync: values.sync,
       ...(values.address ? { address: values.address } : {}),
     };
   };
   const options = {
     every: number("--every", values.every) * 1000,
+    pause: number("--pause", values.pause) * 1000,
     keep: number("--points", values.points),
     tell: values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(`${new Date(e.at).toISOString().slice(11, 23)} ${inWords(e)}`),
   };
@@ -118,6 +127,11 @@ function service(text: string): Service {
   const [port = "", to = ""] = text.split("=");
   if (!/^\d+(\.\d+){3}:\d+$/.test(to)) throw new Error(`--service ${text}: PORT=ADDRESS:PORT`);
   return { port: number("--service", port, 65_535), to };
+}
+
+function opening(text: string): Cover {
+  const [port = "", answers = "4"] = text.split("=");
+  return { port: number("--cover-opening", port, 65_535), opening: number("--cover-opening", answers) };
 }
 
 /** What `keep` prints of an event, after the time. */

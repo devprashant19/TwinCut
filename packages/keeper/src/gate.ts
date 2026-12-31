@@ -14,6 +14,10 @@ export interface GateStatus {
   readonly why: string | null;
   readonly connections: number;
   readonly clients: number;
+  /** How many connections wait with something to say that a point has to hold first. */
+  readonly held: number;
+  /** For how many milliseconds the machine has worked since the newest point that is ready. A copy does that again. */
+  readonly behind: number | null;
   readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
   /** The keeper that is at work. No other one brings the machine back meanwhile. */
@@ -69,6 +73,12 @@ export interface Service {
   readonly to: string;
 }
 
+export interface Cover {
+  readonly port: number;
+  /** Only the first few answers of each connection. All of them if it does not say. */
+  readonly opening?: number;
+}
+
 export interface GateOptions {
   /** The gate's program, built for Linux without any shared library. */
   readonly program: Uint8Array;
@@ -77,6 +87,11 @@ export interface GateOptions {
   readonly services?: readonly Service[];
   readonly turns?: "strict" | "free";
   readonly patience?: number;
+  /**
+   * Ports, of the machine or of a service, whose answers no copy could give again, such as those with random numbers or
+   * the time in them. Each waits until a point holds it. Or only the first few on each connection, as for a handshake.
+   */
+  readonly cover?: readonly Cover[];
   /** Wait for the disk before anything is passed on, so that the log outlives the gate's own machine. */
   readonly sync?: boolean;
   /** Output that may differ in a replay, as `twincut-gate --excuse` takes it, such as `http-date`. */
@@ -168,6 +183,7 @@ export class Gate {
       `--log ${HOME}/log`,
       // The rest is for what is on its way, and for the kernel.
       `--hold ${Math.max(1, memory >> 22)}`,
+      ...(options.cover ?? []).map((c) => (c.opening ? `--cover-opening ${c.port}=${c.opening}` : `--cover ${c.port}`)),
       ...(options.sync ? ["--sync"] : []),
     ];
     if (words.some((word) => !/^[\w./:= -]+$/.test(word))) throw new Error("a port, address or number is not one");

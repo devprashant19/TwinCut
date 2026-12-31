@@ -975,6 +975,29 @@ fn a_service_is_not_called_before_the_call_is_in_a_point() {
 
 /// Otherwise the answer is out, and the only point that has it kills every copy.
 #[test]
+fn only_the_time_in_which_the_machine_works_has_to_be_made_up_for() {
+    let mut c = core();
+    let a = client(&mut c);
+    assert_eq!(c.behind(), None);
+    point(&mut c, "p");
+    c.tick(10_000);
+    assert_eq!(c.behind(), Some(0));
+    ask(&mut c, a, b"q\n");
+    c.tick(10_040);
+    c.near_bytes(a, b"r\n");
+    c.tick(20_000);
+    assert_eq!(c.behind(), Some(40));
+    // One that waits for something that may never come is no work.
+    ask(&mut c, a, b"wait\n");
+    for now in (20_000..60_000).step_by(100) {
+        c.tick(now);
+    }
+    assert_eq!(c.behind(), Some(1_040));
+    point(&mut c, "p2");
+    assert_eq!(c.behind(), Some(0));
+}
+
+#[test]
 fn a_point_counts_once_the_machine_has_outlived_what_is_in_it() {
     let (mut c, a) = covered(None);
     let (b, r1) = (client(&mut c), Action::SendFar(a, b"r1\n".into()));

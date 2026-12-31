@@ -311,6 +311,9 @@ const MOST_TRIALS: usize = 4;
 /// One that did not even live this long died of it, also when it said something new before that.
 const AT_ONCE_MS: u64 = 2_000;
 
+/// A request that takes longer than this is most likely one that waits for something, and no work.
+const WORKS_MS: u64 = 1_000;
+
 /// The longest that a silent service can keep everyone else waiting.
 const SERVICE_PATIENCE_MS: u64 = 10_000;
 
@@ -482,6 +485,10 @@ pub struct Core {
     /// machine has yet to outlive. And those requests, each with the time when the machine was given it.
     proving: VecDeque<(Lsn, Lsn)>,
     asking: BTreeMap<Lsn, u64>,
+    /// For how long the machine had a request to work on. A copy has to do all that again since its point, and
+    /// nothing else: what each point needs is counted from its beginning.
+    worked: u64,
+    worked_at: BTreeMap<String, u64>,
     /// Those that said something since, and it has to be in a point before it leaves.
     owing: BTreeSet<Id>,
     /// What was taken from the log for the copy that catches up now. It is put back if that one fails.
@@ -534,6 +541,8 @@ impl Core {
             covered: 0,
             proving: VecDeque::new(),
             asking: BTreeMap::new(),
+            worked: 0,
+            worked_at: BTreeMap::new(),
             owing: BTreeSet::new(),
             unsaid: Vec::new(),
             from: None,
@@ -586,6 +595,12 @@ impl Core {
     /// How many clients and services wait for what leaves only once it is in a point.
     pub fn waits_for_point(&self) -> usize {
         self.owed().filter(|(id, _)| !self.conns[id].far_gone).count()
+    }
+
+    /// How long the machine has worked since its newest point that is ready.
+    pub fn behind(&self) -> Option<u64> {
+        let newest = self.points.iter().rfind(|p| p.end.is_some())?;
+        Some(self.worked - self.worked_at.get(&newest.name).copied().unwrap_or(0))
     }
 
     /// Those that said something which no point that is ready holds, and where that begins.
@@ -1102,6 +1117,8 @@ impl Core {
         let p = Point { name: name.into(), low, begin: self.end(), end: None, outside, ended: 0 };
         self.entries.push(Entry::Point(p.clone()));
         self.points.push(p);
+        self.worked_at.retain(|known, _| self.points.iter().any(|p| p.name == *known));
+        self.worked_at.insert(name.into(), self.worked);
         // Without a point before this one, the log may still hold what this one does not need.
         self.trim();
         Ok(low)
@@ -1851,6 +1868,9 @@ impl Core {
     // --- Time ---
 
     pub fn tick(&mut self, now: u64) {
+        if self.state == State::Live && self.asking.last_key_value().is_some_and(|(_, at)| self.now < at + WORKS_MS) {
+            self.worked += now.saturating_sub(self.now);
+        }
         self.now = now;
         if let (State::Live, Some(t), Turns::Strict { patience }) = (&self.state, &mut self.turn, self.turns)
             && t.until <= now

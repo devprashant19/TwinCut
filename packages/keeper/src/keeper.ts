@@ -7,6 +7,11 @@ import { passes, removeMachine, Seat, sweepDisks } from "./seat.js";
 export interface KeeperOptions {
   /** Milliseconds between two points. */
   readonly every?: number;
+  /**
+   * How long a copy may take to catch up, in milliseconds. Under load a point is taken sooner than `every` says, before
+   * there is more to catch up with than that.
+   */
+  readonly pause?: number;
   /** How many points are kept. An older one is only needed when a newer one cannot be used. */
   readonly keep?: number;
   readonly tell?: (event: KeeperEvent) => void;
@@ -40,8 +45,17 @@ export type KeeperEvent = { readonly at: number } & (
 
 type Said<E> = E extends unknown ? Omit<E, "at"> : never;
 
+/**
+ * A copy does the same work in less time, since no client is slow then. This much of it is a careful guess for the first
+ * recovery, and each one tells better.
+ */
+const CAREFUL = 0.6;
+
 /** A machine that lived this long after it came back is not dying of what it was fed. */
 const PROVEN_MS = 30_000;
+
+/** Old points are looked for no more often than this. While clients wait for points, there are several each second. */
+const PRUNE_MS = 1_000;
 
 /** The longest pause before something is tried again that the cluster could not do. */
 const PASSES_MS = 5_000;
@@ -52,6 +66,13 @@ const GATE_ANSWERS_MS = 10_000;
 /** Keeps one machine: takes points of it, sees when it is lost, and brings it back behind its connections. */
 export class Keeper {
   private readonly every: number;
+  private readonly pauses: number;
+  /** How much of the time that the machine worked a copy takes for the same. */
+  private pace = CAREFUL;
+  /** How long the last point took until it was ready. */
+  private tookReady = 0;
+  private pruned = 0;
+  private pruning: Promise<void> | undefined;
   private readonly keep: number;
   private readonly stopping = new AbortController();
   /** Why a look at the machine is due before the next timer. */
@@ -77,6 +98,7 @@ export class Keeper {
     private readonly options: KeeperOptions,
   ) {
     this.every = options.every ?? 30_000;
+    this.pauses = options.pause ?? 3_000;
     this.keep = Math.max(1, options.keep ?? 3);
     this.seat = new Seat(client, kept);
   }
@@ -187,8 +209,14 @@ export class Keeper {
     await this.gate.command("release", this.id).catch(() => undefined);
   }
 
-  /** When the next point is due: sooner when the log fills up, as the gate gives points up once it is full. */
-  private due({ log, points }: GateStatus): number {
+  /**
+   * When the next point is due: at once while clients wait for one, and sooner when a copy would have much to catch up
+   * with or when the log fills up, as the gate gives points up once it is full.
+   */
+  private due({ log, points, held, behind }: GateStatus): number {
+    if (held > 0) return 0;
+    // A machine that is busy with its points has no time for its clients.
+    if ((behind ?? 0) * this.pace > this.pauses) return Math.min(this.nextPoint, this.lastPoint + 4 * this.tookReady);
     const soon = !points.some((p) => p.ready) || log.bytes > log.limit / 2;
     return soon ? Math.min(this.nextPoint, this.lastPoint + 1000) : this.nextPoint;
   }
@@ -215,7 +243,7 @@ export class Keeper {
     while (!this.stopping.signal.aborted) {
       try {
         for await (const status of this.gate.changes(this.stopping.signal)) {
-          if (status.state !== "live") this.raise();
+          if (status.state !== "live" || status.held > 0) this.raise();
         }
       } catch {
         // The gate or the way to it is gone for now. The loop below looks once a second by itself.
@@ -287,8 +315,13 @@ export class Keeper {
   async takePoint(): Promise<string | undefined> {
     const name = await this.atWork(() => this.capture());
     if (!this.running) await this.release();
-    // What is left over now goes the next time. The new point is good either way.
-    if (name) await this.prune().catch(() => undefined);
+    // What is left over now goes the next time. The new point is good either way, and somebody may wait for the one
+    // after it.
+    if (name && (!this.running || Date.now() - this.pruned >= PRUNE_MS)) {
+      this.pruned = Date.now();
+      this.pruning ??= this.prune().catch(() => undefined).finally(() => (this.pruning = undefined));
+      if (!this.running) await this.pruning;
+    }
     return name;
   }
 
@@ -306,12 +339,18 @@ export class Keeper {
       const answered = performance.now() - began;
       await this.ready(point);
       await this.gate.command("mark-end", name);
-      this.tell({ what: "point", point: name, answered: Math.round(answered), ready: Math.round(performance.now() - began) });
+      this.tookReady = Math.round(performance.now() - began);
+      this.tell({ what: "point", point: name, answered: Math.round(answered), ready: this.tookReady });
       return name;
     } catch (error) {
-      // Most likely the machine was lost meanwhile. The next look will say so.
-      await this.gate.command("forget", name).catch(() => undefined);
-      if (point) await this.client.point.remove(point).catch(() => undefined);
+      // Most likely the machine was lost meanwhile. The next look will say so. Somebody may have been told what only this
+      // point holds, if the gate counts it already. If it cannot be asked, the point goes when it can and does not know it.
+      const known = await this.gate.status().then(({ points }) => points.find((p) => p.name === name)?.ready ?? false, () => undefined);
+      if (known) return name;
+      if (known === false) {
+        await this.gate.command("forget", name).catch(() => undefined);
+        if (point) await this.client.point.remove(point).catch(() => undefined);
+      }
       this.tell({ what: "no-point", why: reason(error) });
       this.nextPoint = Date.now() + Math.min(this.every, 1000);
       return undefined;
@@ -337,20 +376,33 @@ export class Keeper {
     }
   }
 
-  /** Lets go of points beyond the newest few, and of those that the gate does not know. */
+  /**
+   * Lets go of points beyond the newest few, and of those that the gate does not know. The next point may be under way
+   * meanwhile, and a recovery may begin.
+   */
   private async prune(): Promise<void> {
+    const alone = async () => {
+      if (this.recovering) throw new Error("a recovery needs what is there");
+      await this.alone();
+    };
     const { points } = await this.gate.status();
     const names = points.filter((p) => p.ready).map((p) => p.name);
+    const newest = takenAt(names.at(-1) ?? "");
     const wanted = new Set(names.slice(-this.keep));
     // The machine may be dying again, and then the points taken since are of a dying machine.
     if (Date.now() < this.proven.until) wanted.add(this.proven.point);
-    for (const name of names) if (!wanted.has(name)) await this.gate.command("forget", name);
+    for (const name of names) {
+      if (wanted.has(name)) continue;
+      await alone();
+      await this.gate.command("forget", name);
+    }
     for (const point of await this.points()) {
-      if (wanted.has(point.name ?? "")) continue;
-      await this.alone();
+      if (wanted.has(point.name ?? "") || takenAt(point.name ?? "") > newest) continue;
+      await alone();
       await this.client.point.remove(point).catch(() => undefined);
     }
-    await this.sweep();
+    await alone();
+    await this.seat.sweep(alone);
   }
 
   // --- Recovery ---
@@ -410,7 +462,8 @@ export class Keeper {
     const lostAt = Date.now();
     const clock = stopwatch();
     // The gate lets go of the old machine before anything else can answer at its address.
-    const { points, cut } = await this.gate.command("lost", this.id);
+    const { points, cut, behind } = await this.gate.command("lost", this.id);
+    const newest = points.findLast((p) => p.ready)?.name;
     if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
     let attempts = await this.attempts(points);
@@ -442,6 +495,8 @@ export class Keeper {
           const age = lostAt - takenAt(name);
           this.tell({ what: "recovered", recovery: { why, point: name, paced, ...(from ? { from } : {}), ...(to ? { to } : {}), age, took: clock.laps, gate: status.recovery } });
           this.patience = 0;
+          // A short one says more about how the copy began than about its pace.
+          if (name === newest && !paced && (behind ?? 0) > 1000) this.pace = Math.min(1.5, Math.max(0.1, status.recovery.replay_ms / behind!));
           this.nextPoint = Date.now();
           this.proven = { point: name, until: this.nextPoint + PROVEN_MS };
           await this.sweep().catch(() => undefined);

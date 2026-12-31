@@ -29,6 +29,14 @@ class FakeGate {
     this.since = Date.now();
   }
   bytes = 0;
+  /** Those that wait for a point. */
+  held = 0;
+  behind = 0;
+  replayed = 0;
+  /** What a point waits for before the gate counts it. */
+  counts: Promise<void> = Promise.resolve();
+  /** What happens to the answer once a command has done its work. */
+  afterwards: (command: string) => void = () => undefined;
   constructor(private readonly addressTaken: () => Promise<boolean>) {}
 
   async exec({ command }: FakeExec): Promise<FakeRan> {
@@ -36,6 +44,7 @@ class FakeGate {
     if (words[0] === "watch") return { output: `${this.status()}\n` };
     if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" ").replace(/ by \w{8}$/, ""));
     const error = await this.obey(words);
+    this.afterwards(words.join(" "));
     return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
   }
 
@@ -44,7 +53,10 @@ class FakeGate {
       case "mark-begin":
         return this.state === "live" ? undefined : "the machine is not live";
       case "mark-end":
+        await this.counts;
         this.points.push(point);
+        this.held = 0;
+        this.behind = 0;
         return undefined;
       case "forget":
         this.points = this.points.filter((p) => p !== point);
@@ -85,9 +97,11 @@ class FakeGate {
       why: this.state === "refused" ? "output byte 7 differs" : null,
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
       log: { bytes: this.bytes, limit: 100 },
+      held: this.held,
+      behind: this.behind,
       keeper: this.keeper,
       cut: this.cut,
-      recovery: {},
+      recovery: { replay_ms: this.replayed },
     });
   }
 }
@@ -299,6 +313,65 @@ describe("keeper", () => {
       await new Promise((r) => setTimeout(r, 1500));
     });
     expect(named("point")).toHaveLength(3);
+  });
+
+  it.each([
+    ["clients wait for one", () => void (gate.held = 1)],
+    ["a copy would have too much to catch up with", () => void (gate.behind = 6_000)],
+  ])("takes the next point early when %s", async (_, load) => {
+    await during(await protect(), async () => {
+      load();
+      await until(() => named("point").length === 2);
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    expect(named("point")).toHaveLength(2);
+  });
+
+  it("learns from a recovery how fast a copy catches up", async () => {
+    const keeper = await protect();
+    gate.behind = 4_000;
+    gate.replayed = 400;
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("recovered").length === 1 && named("point").length === 2);
+      // Ten times faster than the machine was: so much more may come together before the next point.
+      gate.behind = 20_000;
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(named("point")).toHaveLength(2);
+      gate.behind = 40_000;
+      await until(() => named("point").length === 3);
+    });
+  });
+
+  it("keeps a point that the gate counts, when it only did not hear so", async () => {
+    const keeper = await protect();
+    gate.afterwards = (command) => {
+      if (command.startsWith("mark-end")) throw new Error("the way to the gate broke");
+    };
+    const name = await keeper.takePoint();
+    expect(gate.points).toHaveLength(2);
+    expect(gate.points[1]).toBe(name);
+    expect((await client.point.list({ labels: { [FOR]: "redis" } })).map((p) => p.name)).toContain(name);
+  });
+
+  it("does not take the point that is under way for an old one", async () => {
+    const keeper = await protect();
+    let count = () => {};
+    gate.counts = new Promise((r) => (count = r));
+    const taking = keeper.takePoint();
+    const points = () => client.point.list({ labels: { [FOR]: "redis" } });
+    await until(async () => (await points()).length === 2);
+    await keeper["prune"]();
+    expect(await points()).toHaveLength(2);
+    count();
+    await taking;
+    expect(gate.points).toHaveLength(2);
+  });
+
+  it("tells the gate which answers have to wait for a point", async () => {
+    await Keeper.protect(client, "redis", { ...program, cover: [{ port: 6379, opening: 3 }, { port: 9001 }] }, options);
+    const run = await client.machine.fs.readText((await theGate())!, "/twincut/run");
+    expect(run).toContain("--cover-opening 6379=3 --cover 9001");
   });
 
   it("puts a new gate in place of one that was never finished", async () => {
