@@ -570,10 +570,15 @@ async function theOne(client: Client, where: { name: string }, otherwise: string
  */
 async function removeMachine(client: Client, machine: OciMachine["id"], disks?: "all"): Promise<void> {
   const began = Date.now();
+  let asked = 0;
   for (let tries = 0; ; ) {
     try {
       const { phase, wanted } = await client.machine.get(machine);
-      if (phase !== "stopped" && wanted !== "stopped") await client.machine.stop(machine, { force: true });
+      // Asked again every second, in case a machine that was just crashing did not take notice.
+      if (phase !== "stopped" && (wanted !== "stopped" || Date.now() - asked > 1000)) {
+        asked = Date.now();
+        await client.machine.stop(machine, { force: true });
+      }
       await (disks ? client.machine.remove(machine, { disks }) : client.machine.remove(machine));
       return;
     } catch (error) {
