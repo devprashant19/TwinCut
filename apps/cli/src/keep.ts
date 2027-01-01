@@ -37,7 +37,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --api ADDRESS                 the cluster's API as its machines reach it, if that is not VIRTAX_API
       --address IP                  the gate's own address, to have the one of an earlier gate
       --in-place                    step in front of a machine that is in use: the gate gets the machine's own address,
-                                    and every connection that clients have open stays so
+                                    and every connection that clients have open stays so. Name every port at which some
+                                    are connected, or it does not begin
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
@@ -66,7 +67,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
   twincut start-over NAME --port PORT ...   an ordinary restore of the newest point: connections break
                                     (also when the gate is lost together with the machine)
   twincut unkeep NAME               take the gate and the points away; the machine stays
-      --even-if-lost                also when no machine is there: nothing brings it back after that
+      --even-if-lost                also when no machine is there, or the gate cannot say that it has all that clients
+                                    were told: nothing brings that back
 `;
 
 export const KEEP_COMMANDS = new Set(["keep", "status", "events", "scene", "bisect", "audit", "heal", "rewind", "start-over", "unkeep"]);
@@ -177,11 +179,15 @@ export async function keep(what: string, args: string[]): Promise<number> {
         return 0;
       }
       case "unkeep":
+        onceAsked("the machine would be left without an address", () => undefined);
         await unprotect(client, name, { evenIfLost: values["even-if-lost"] });
         return 0;
-      case "start-over":
-        (await startOver(client, name, gate(), options)).stop();
-        return 0;
+      case "start-over": {
+        onceAsked("the machine would be left without a gate", () => undefined);
+        const keeper = await startOver(client, name, gate(), options);
+        keeper.stop();
+        return await unlessBare(keeper, name, 0);
+      }
       default: {
         const staff = values["in-cluster"] ? { staff: staffFor(client, name, args, values.gate, values.api) } : {};
         // Those that are there go by other words, or by another key.
@@ -189,17 +195,37 @@ export async function keep(what: string, args: string[]): Promise<number> {
         // From outside it is kept only until those in the cluster are there.
         const tell = (e: KeeperEvent) => {
           say(e);
-          if (e.what === "staffed" && !INSIDE) keeper.stop();
+          if (e.what === "staffed" && !INSIDE) keeper?.stop();
         };
         const all = { ...options, ...staff, tell };
-        const keeper: Keeper = (await isKept(client, name)) ? await Keeper.resume(client, name, all) : await Keeper.protect(client, name, gate(), all);
-        for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => keeper.stop());
-        return (await keeper.run()) === "stopped" ? 0 : 1;
+        let keeper = undefined as Keeper | undefined;
+        let enough = false;
+        // To put a gate in front of it takes several steps, and it must not end between two of them.
+        onceAsked("the gate is not in front of the machine yet", () => {
+          enough = true;
+          keeper?.stop();
+          return keeper !== undefined;
+        });
+        keeper = (await isKept(client, name)) ? await Keeper.resume(client, name, all) : await Keeper.protect(client, name, gate(), all);
+        if (enough) keeper.stop();
+        return await unlessBare(keeper, name, (await keeper.run()) === "stopped" ? 0 : 1);
       }
     }
   } finally {
     await client.close();
   }
+}
+
+/** Whoever wants it to end is heard once: `stop` says whether it ends soon. If not, they hear why, and the next time it ends at once. */
+function onceAsked(why: string, stop: () => boolean | undefined): void {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void (stop() || console.error(`${why}: this ends once that is done, or at once if you ask again`)));
+}
+
+/** Without any point the machine is not kept, whatever else went well. */
+async function unlessBare(keeper: Keeper, name: string, code: number): Promise<number> {
+  if (await keeper.hasPoint().catch(() => true)) return code;
+  console.error(`there is no point of ${name}, so nothing brings it back if it is lost: twincut keep ${name} tries again`);
+  return 1;
 }
 
 /** The same words as here, so that one of them can also make a new gate if it has to. */
@@ -339,7 +365,8 @@ export function inWords(e: KeeperEvent): string {
       return `kept: clients connect to ${e.address}`;
     case "stepped-in": {
       const begin = e.called.length > 0 ? `. ${e.called.length} that the machine itself had open begin anew: ${e.called.join(", ")}` : "";
-      return `kept, at the machine's own address ${e.address}: ${e.met} connections were open and stay so, after a pause of ${e.pause} ms${begin}`;
+      const broke = e.passing > 0 ? `. ${e.passing} that were just beginning or ending broke` : "";
+      return `kept, at the machine's own address ${e.address}: ${e.met} connections were open and stay so, after a pause of ${e.pause} ms${broke}${begin}`;
     }
     case "point":
       return `point ${e.point}, ready after ${e.ready} ms`;
