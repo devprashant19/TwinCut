@@ -58,13 +58,23 @@ export class Second {
     if (!name || Date.now() < this.next) return;
     this.from = name;
     this.making = this.make(name, seat, point)
-      .catch(async (error: unknown) => {
-        this.gone(reason(error), seat);
-      })
+      .then(() => undefined, (error: unknown) => this.gone(reason(error), seat))
       .finally(() => {
         this.making = undefined;
         this.from = undefined;
       });
+  }
+
+  /** Makes one from this very point, whatever is there now, and says at which address it is. */
+  async instead(name: string, seat: Seat, find: (name: string) => Promise<OciPoint | undefined>): Promise<string> {
+    await this.making;
+    this.from = name;
+    const making = this.make(name, seat, find);
+    this.making = making.then(() => undefined, () => undefined).finally(() => {
+      this.making = undefined;
+      this.from = undefined;
+    });
+    return making;
   }
 
   /** It has the first one's place, or went with it. The next one is made as soon as there is a point. */
@@ -83,7 +93,7 @@ export class Second {
     void seat.clearSecond().catch(() => undefined);
   }
 
-  private async make(name: string, seat: Seat, find: (name: string) => Promise<OciPoint | undefined>): Promise<void> {
+  private async make(name: string, seat: Seat, find: (name: string) => Promise<OciPoint | undefined>): Promise<string> {
     const began = performance.now();
     const took: Record<string, number> = {};
     const lap = (step: string) => void (took[step] = Math.round(performance.now() - began));
@@ -110,6 +120,7 @@ export class Second {
     lap("in_step");
     this.since = Date.now();
     this.tell({ what: "second", point: name, address: at, on: made.on, took });
+    return at;
   }
 
   /**

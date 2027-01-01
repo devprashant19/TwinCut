@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NetworkId, OciMachine, OciPoint } from "virtax";
-import { FOR, Gate, HOME, metBy, SCENE_FOR, type Kept } from "./gate.js";
+import { FOR, Gate, HOME, metBy, SCENE_FOR, takenAt, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import { removeMachine, Seat, sweepDisks } from "./seat.js";
 
@@ -74,6 +74,32 @@ export interface BisectOptions {
   /** How many machines look at once. */
   readonly beside?: number;
   readonly tell?: (looked: Looked) => void;
+}
+
+/** What a copy of one point is like once it has heard everything that came in until now. */
+export interface Lived {
+  readonly point: string;
+  readonly taken: Date;
+  /** What was seen in it. If there is none, it was refused: it says something else than clients were told. */
+  readonly print?: string;
+  readonly refused?: string;
+  readonly took: number;
+}
+
+export interface Audit {
+  readonly points: number;
+  readonly looks: number;
+  /**
+   * The machine was changed by something that did not come in through the gate, between these two points. The first is
+   * the newest one without it. If that one was refused, clients were told of the change already.
+   */
+  readonly changed?: { readonly clean: Lived; readonly since: Lived };
+}
+
+export interface AuditOptions {
+  /** How many machines look at once. */
+  readonly beside?: number;
+  readonly tell?: (lived: Lived) => void;
 }
 
 /**
@@ -202,14 +228,14 @@ export class Past {
   }
 
   /** What a copy has to hear to live up to that moment, and the point that it starts from. */
-  private async slice(moment: Moment): Promise<Slice> {
+  private async slice(moment: Moment, start?: string): Promise<Slice> {
     const to = `${HOME}/slice-${randomUUID().slice(0, 8)}`;
     const which =
       moment === "now" ? []
       : "before" in moment ? ["--before", Buffer.from(moment.before).toString("hex")]
       : "at" in moment ? ["--at", String(moment.at)]
       : ["--since", String(Math.max(0, Math.round(Date.now() + this.ahead - moment.ago)))];
-    const { point, next } = await this.gate.ask<{ point: string; next: Told | null }>(["slice", "--log", this.log, "--to", to, ...which], READ_S);
+    const { point, next } = await this.gate.ask<{ point: string; next: Told | null }>(["slice", "--log", this.log, "--to", to, ...which, ...(start ? ["--from", start] : [])], READ_S);
     if (!this.frozen) await this.pin([point]);
     return { point, next: this.input(next), log: await this.fetch(to) };
   }
@@ -228,6 +254,50 @@ export class Past {
     const { count, first, inputs, points } = await this.gate.ask<{ count: number; first: Told | null; inputs: readonly Told[]; points: readonly string[] }>(words, READ_S);
     const slices = inputs.map(async (told, i) => ({ point: points[i]!, next: this.input(told), log: await this.fetch(`${to}${i}`) }));
     return { count, first: this.input(first), slices: await Promise.all(slices) };
+  }
+
+  /**
+   * Looks for what nobody asked for. All that came in went through the gate, so copies of an old point and of a new one
+   * are alike once both have heard all of it. Where they are not, somebody changed the machine from inside after the old
+   * point was taken and before the new one was, and looking at those between says when. `print` says what matters in a
+   * copy. Without a difference in that, one that is refused tells of a change as well.
+   */
+  async audit(print: (scene: Scene) => Promise<string>, { beside = 3, tell = () => undefined }: AuditOptions = {}): Promise<Audit> {
+    // Only those that are ready by now are in the log that is looked at.
+    const { points } = await this.gate.status();
+    await this.freeze();
+    const names = points.filter((p) => p.ready && this.held.has(p.name)).map((p) => p.name);
+    if (names.length < 2) throw new Error("there is nothing to compare: it takes two points");
+    let looks = 0;
+    const live = async (i: number): Promise<Lived & { i: number }> => {
+      const point = names[i]!;
+      const began = performance.now();
+      const said = await this.live(await this.slice("now", point)).then(
+        async (scene) => ({ print: await print(scene).finally(() => scene.close()) }),
+        (error: unknown) => {
+          if (!(error instanceof Refused)) throw error;
+          return { refused: error.message };
+        },
+      );
+      looks++;
+      const lived = { point, taken: new Date(takenAt(point)), ...said, took: Math.round(performance.now() - began) };
+      tell(lived);
+      return { ...lived, i };
+    };
+    const [oldest, newest] = await Promise.all([live(0), live(names.length - 1)]);
+    if (newest.refused) throw new Error(`not even a copy of the newest point does what the machine did: ${newest.refused}`);
+    const alike = (one: Lived) => one.print === oldest.print;
+    if (alike(newest)) return { points: names.length, looks };
+    let [clean, since] = [oldest, newest];
+    while (since.i - clean.i > 1) {
+      const [from, far] = [clean.i, since.i - clean.i];
+      const some = Math.min(beside, far - 1);
+      const seen = await Promise.all(Array.from({ length: some }, (_, k) => live(from + Math.floor(((k + 1) * far) / (some + 1)))));
+      const first = seen.findIndex((one) => !alike(one));
+      if (first >= 0) since = seen[first]!;
+      clean = (first < 0 ? seen.at(-1) : seen[first - 1]) ?? clean;
+    }
+    return { points: names.length, looks, changed: { clean, since } };
   }
 
   /**

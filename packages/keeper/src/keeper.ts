@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
 import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
@@ -62,6 +62,11 @@ export type KeeperEvent = { readonly at: number } & (
   | SecondEvent
   /** The gate has the machine's own address now, and the connections that were open. Nobody got an answer for `pause` milliseconds. */
   | ({ readonly what: "stepped-in"; readonly address: string } & Pick<SteppedIn, "point" | "met" | "passing" | "called" | "took" | "pause">)
+  /**
+   * What was done to the machine from inside since this point is undone, and everybody is still connected. Nothing new was let
+   * in for `pause` milliseconds.
+   */
+  | { readonly what: "healed"; readonly point: string; readonly pause: number; readonly took: number }
   | { readonly what: "given-up"; readonly why: string }
   /** The gate's own machine is lost, and then there is another one, `took` milliseconds later. */
   | { readonly what: "gate-lost"; readonly why: string }
@@ -96,8 +101,27 @@ const PASSES_MS = 5_000;
 /** So many points, about, are kept of the time that is asked for. A copy may have to catch up with all between two. */
 const STEPS = 10;
 
+/** How long a machine from an older point may take to catch up with the one that lives, in milliseconds. */
+const UNDO_MS = 600_000;
+
+/** One that is no further behind than this is even with the machine at once when nothing new comes in. */
+const NEARLY_MS = 150;
+
+/** How long clients may wait for that. */
+const WAY_MS = 1_000;
+
 /** A gate that takes no commands for this long is not there any more. */
 const GATE_ANSWERS_MS = 10_000;
+
+/** What was done to the machine since a point is being undone: a second machine from there is about to take its place. */
+interface Undoing {
+  readonly number: number;
+  readonly point: string;
+  readonly began: number;
+  at?: string;
+  failed?: unknown;
+  done?: GateStatus;
+}
 
 /** Keeps one machine: takes points of it, sees when it is lost, and brings it back behind its connections. */
 export class Keeper {
@@ -130,6 +154,7 @@ export class Keeper {
   private readonly leaving = new Map<string, Promise<void>>();
   /** The machine that was let reach others than the gate, or is about to be. */
   private opened: string | undefined;
+  private undoing: Undoing | undefined;
   private readonly mirror: Mirror;
   private tending: Promise<void> | undefined;
   private staffing: Promise<void> | undefined;
@@ -293,9 +318,10 @@ export class Keeper {
       }
     }
     this.patience = 0;
-    this.second?.tend(status, this.seat, (name) => this.points().then((points) => points.find((p) => p.name === name)));
+    if (status.asked) await this.serve(status.asked);
+    if (!this.undoing) this.second?.tend(status, this.seat, this.find);
     if (Date.now() >= this.due(status)) await this.takePoint();
-    else if (!this.alarmed) await this.quiet(Math.min(1000, this.nextPoint - Date.now()));
+    else if (!this.alarmed) await this.quiet(Math.min(this.undoing ? 50 : 1000, this.nextPoint - Date.now()));
     return true;
   }
 
@@ -343,6 +369,7 @@ export class Keeper {
         this.isNew = true;
         // It knows nothing of the second machine, whose connections went with the last gate as well.
         this.second?.over();
+        this.undoing = undefined;
         this.watching.abort();
         this.watching = new AbortController();
         this.patience = 0;
@@ -466,7 +493,122 @@ export class Keeper {
     return false;
   }
 
+  /** Takes a point now. The keeper that is at work, here or elsewhere, does it. If none is, this one does. */
+  point(): Promise<void> {
+    return this.ask("point");
+  }
+
+  /**
+   * Undoes what was done to the machine from inside since this point, such as by a shell in it, and leaves all that clients
+   * did. A second machine from that point catches up beside the one that lives, and takes its place once it has said every byte that
+   * clients were told. So nobody loses a connection or a write. It does not if clients were told of the change: then the
+   * machine goes on as it is, and only `rewind` is left.
+   */
+  async heal(point: string): Promise<void> {
+    await this.ask(`heal ${point}`);
+  }
+
+  private async ask(what: string): Promise<void> {
+    const number = (await this.gate.command("ask", ...what.split(" "))).asked?.number;
+    try {
+      for (;;) {
+        const status = await (this.running ? this.gate.status() : this.hold());
+        if (status.did?.number === number) {
+          if (status.did?.why) throw new Error(status.did.why);
+          break;
+        }
+        if (status.asked?.number !== number) throw new Error("the gate was lost meanwhile, and nobody knows whether it was done");
+        if (this.running || status.keeper !== this.id) await this.pause(100);
+        else if (!(await this.look())) throw new Error("the machine cannot be brought back");
+      }
+      // Nobody comes after this one to finish it.
+      const machine = this.running || !isMasked(this.kept) ? undefined : await this.seat.taken();
+      if (machine && this.opened !== machine.id) await this.open(machine);
+    } finally {
+      if (!this.running) await this.release();
+    }
+  }
+
+  // --- What others ask for ---
+
+  /** Who cannot do it beside this keeper asks for it through the gate, and hears there how it ended. */
+  private async serve({ number, what }: Asked): Promise<void> {
+    const [word, point = ""] = what.split(" ");
+    let why = "";
+    try {
+      if (word === "point") why = (await this.takePoint()) ? "" : "no point can be taken just now";
+      else if (word !== "heal") why = `no keeper knows how to do that: ${what}`;
+      else if (!(await this.undo(number, point))) return;
+    } catch (error) {
+      if (error instanceof GateLost) throw error;
+      why = reason(error);
+    }
+    await this.hold();
+    await this.gate.command("did", String(number), ...(why ? [Buffer.from(why).toString("hex")] : []), "by", this.id);
+  }
+
+  /** Says whether it is done. Until then everything else goes on: points are taken, and the machine may be lost. */
+  private async undo(number: number, point: string): Promise<boolean> {
+    if (this.undoing?.number !== number) {
+      await this.gate.command("pin", point, String(UNDO_MS / 1000));
+      const undoing: Undoing = (this.undoing = { number, point, began: Date.now() });
+      void this.wearer.instead(point, this.seat, this.find).then((at) => (undoing.at = at), (error: unknown) => (undoing.failed = error));
+      return false;
+    }
+    const undoing = this.undoing;
+    try {
+      const done = undoing.done ?? (await this.makeWay(undoing));
+      if (!done) return false;
+      this.tell({ what: "healed", point, pause: done.recovery.down_ms, took: Date.now() - undoing.began });
+      // No point holds what the machine is now.
+      this.nextPoint = Date.now();
+    } catch (error) {
+      await this.seat.clearSecond().catch(() => undefined);
+      throw error;
+    } finally {
+      if (undoing.done || undoing.failed) {
+        this.undoing = undefined;
+        this.second?.over();
+        await this.gate.command("pin", point, "0").catch(() => undefined);
+      }
+    }
+    return true;
+  }
+
+  /** Lets the machine make way for the one from the older point, once that is nearly even with it. */
+  private async makeWay(undoing: Undoing): Promise<GateStatus | undefined> {
+    const { at, began } = undoing;
+    try {
+      if (undoing.failed) throw undoing.failed;
+      if (!at) return undefined;
+      const { second, second_why } = await this.gate.status();
+      if (second?.at !== at) throw new Error(second_why ?? "the machine was lost meanwhile");
+      if (second.state !== "following" || second.late > NEARLY_MS) {
+        if (Date.now() - began > UNDO_MS) throw new Error("the machine from that point does not catch up with this one");
+        return undefined;
+      }
+      return await this.atWork(async () => {
+        await this.gate.command("change-over", String(WAY_MS), "by", this.id);
+        for (;;) {
+          const status = await this.gate.status();
+          if (status.machine === at && (status.state === "live" || status.state === "suspect")) {
+            await this.settle(at);
+            return (undoing.done = status);
+          }
+          if (status.machine !== at && !status.second) throw new Error(status.second_why ?? "the machine was lost meanwhile");
+          if (status.state === "lost" || status.state === "refused") throw new Error(status.why ?? "the machine was lost meanwhile");
+          await this.pause(10);
+        }
+      });
+    } catch (error) {
+      undoing.failed = error;
+      throw error;
+    }
+  }
+
   // --- Points ---
+
+  private readonly find = async (name: string): Promise<OciPoint | undefined> => (await this.points()).find((p) => p.name === name);
 
   private points(): Promise<OciPoint[]> {
     return this.client.point.list({ labels: { [FOR]: this.kept.name } }) as Promise<OciPoint[]>;
@@ -551,7 +693,7 @@ export class Keeper {
     const wanted = new Set([...names.slice(-this.keep), ...pinned, ...this.past(names)]);
     // The machine may be dying again, and then the points taken since are of a dying machine.
     if (Date.now() < this.proven.until) wanted.add(this.proven.point);
-    if (this.second?.from) wanted.add(this.second.from);
+    if (this.wearer.from) wanted.add(this.wearer.from);
     for (const name of names) {
       if (wanted.has(name)) continue;
       await alone();
@@ -651,6 +793,14 @@ export class Keeper {
       clock.lap("caught_up");
       const from = (await this.seat.taken().catch(() => undefined))?.on;
       const to = (await this.settle(second.at))?.on;
+      if (this.undoing?.at === second.at) {
+        // It was about to take this place anyway. What is to be undone is in the newer points.
+        for (const { name } of end.points.slice(end.points.findIndex((p) => p.name === second.point) + 1)) {
+          await this.gate.command("pin", name, "0");
+          await this.gate.command("forget", name);
+        }
+        this.undoing.done = end;
+      }
       const recovery = { why, point: second.point, paced: false, second: true, ...(from ? { from } : {}), ...(to ? { to } : {}), age: second.late, took: clock.laps, gate: end.recovery } as const;
       this.tell({ what: "recovered", recovery });
       this.nextPoint = Date.now();

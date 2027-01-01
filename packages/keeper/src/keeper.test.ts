@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, VirtaxError, type Arrival, type Client, type CreateMachine, type Machine, type NetworkId, type OciMachine, type Waiting } from "virtax";
 import { control, type Control, type FakeEntry, type FakeExec, type FakeRan } from "virtax/testing";
-import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, type KeeperEvent, type KeeperOptions, type Looked, type Moment } from "./testing.js";
+import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, type Audit, type KeeperEvent, type KeeperOptions, type Lived, type Looked, type Moment } from "./testing.js";
 
 /** How far the gate's clock is from the one here. */
 const AHEAD = -1_000_000;
@@ -47,6 +47,10 @@ class FakeGate {
   counts: Promise<void> = Promise.resolve();
   /** What happens to the answer once a command has done its work. */
   afterwards: (command: string) => void = () => undefined;
+  asked: { number: number; what: string } | null = null;
+  did: { number: number; why: string | null } | null = null;
+  /** What a second machine says that the first one did not, when it is to get even. */
+  odd: string | null = null;
   mirror: string | null = null;
   /** The mirror that has all that this gate ever passed on. */
   mirrorAt = "none";
@@ -100,7 +104,7 @@ class FakeGate {
         const i = text ? this.inputs.findLastIndex((input) => input.includes(hears)) : at ? Number(at) - 1 : since ? this.inputs.findIndex((_, n) => (n + 1) * 1000 >= Number(since)) : this.inputs.length;
         if (i < 0) return { errors: "no request in the log holds that", code: 1 };
         await this.files.write(machine, value("--to")!, String(i));
-        return say({ point: this.points.at(-1), next: this.input(i) });
+        return say({ point: value("--from") ?? this.points.at(-1), next: this.input(i) });
       }
       case "inputs": {
         const [after, below, pick] = [Number(value("--after")), Number(value("--below") ?? Infinity), Number(value("--pick"))];
@@ -111,6 +115,7 @@ class FakeGate {
       }
       case "run":
         this.runs.push(words.join(" "));
+        if (this.refuses.has(value("--inside")!)) return { errors: "output byte 7 differs", code: 1 };
         if (this.hurried && !words.includes("--paced")) return { errors: "output byte 7 differs", code: 1 };
         this.told.set(machine, Number(await this.files.read(machine, value("--log")!)));
         return say({ connections: 2, fed_again: 9 });
@@ -162,6 +167,27 @@ class FakeGate {
         if (!this.second) return "there is no second machine that keeps up";
         [this.machine, this.second, this.state] = [this.second.at, null, "live"];
         return undefined;
+      case "ask":
+        if (this.asked) return `the keeper was asked for something else, and is not done: ${this.asked.what}`;
+        this.asked = { number: (this.did?.number ?? 0) + 1, what: [point, ...more].join(" ") };
+        return undefined;
+      case "did":
+        if (more.at(-2) !== "by" || more.at(-1) !== this.keeper) return `keeper ${this.keeper} is at work`;
+        if (this.asked?.number !== Number(point)) return `nobody asked for ${point}`;
+        [this.asked, this.did] = [null, { number: Number(point), why: more.length > 2 ? Buffer.from(more[0]!, "hex").toString() : null }];
+        return undefined;
+      case "change-over": {
+        if (more[0] !== "by" || more[1] !== this.keeper) return `keeper ${this.keeper} is at work`;
+        if (this.state !== "live" || !this.second) return "there is no second machine that keeps up";
+        const { at, point: from } = this.second;
+        // It is there for a moment more.
+        setTimeout(() => {
+          this.second = null;
+          if (this.odd) this.secondWhy = this.odd;
+          else [this.machine, this.points] = [at, this.points.slice(0, this.points.indexOf(from) + 1)];
+        }, 30);
+        return undefined;
+      }
       case "rewind":
         this.state = "lost";
         return undefined;
@@ -207,7 +233,9 @@ class FakeGate {
       keeper: this.keeper,
       cut: this.cut,
       mirror: this.mirror,
-      recovery: { replay_ms: this.replayed },
+      asked: this.asked,
+      did: this.did,
+      recovery: { replay_ms: this.replayed, down_ms: 12 },
     });
   }
 }
@@ -1039,6 +1067,131 @@ describe("keeper", () => {
     });
   });
 
+  describe("when somebody changed the machine from inside", () => {
+    const many = { ...options, keep: 20 };
+    const points = async (n: number, more: KeeperOptions = {}) => {
+      const keeper = await Keeper.protect(client, "redis", program, { ...many, ...more });
+      while (gate.points.length < n) await keeper.takePoint();
+      await client.machine.fs.write((await theGate())!, "/twincut/log", "all of it");
+      return { keeper, all: [...gate.points] };
+    };
+    const audit = async (print: (point: string) => string): Promise<{ audit: Audit; lived: Lived[] }> => {
+      const past = await Past.of(client, "redis");
+      const lived: Lived[] = [];
+      try {
+        return { audit: await past.audit(async (scene) => print(scene.point), { tell: (one) => lived.push(one) }), lived };
+      } finally {
+        await past.close();
+      }
+    };
+    const nothingLeft = async () => expect([await count(SCENE_FOR), await count(SECOND_FOR), (await client.network.list()).length, gate.pinned.size, gate.asked]).toEqual([0, 0, 1, 0, null]);
+
+    it("finds between which two points that was, however many there are", async () => {
+      const { all } = await points(12);
+      for (const from of [1, 6, 11]) {
+        const { audit: found, lived } = await audit((point) => (all.indexOf(point) < from ? "100" : "1000000"));
+        expect(found).toMatchObject({ points: 12, looks: lived.length, changed: { clean: { point: all[from - 1], print: "100" }, since: { point: all[from], print: "1000000" } } });
+        expect(lived.length).toBeLessThanOrEqual(2 + 3 + 3);
+      }
+      await nothingLeft();
+    });
+
+    it("finds it as well when older copies are refused, since a client was told", async () => {
+      const { all } = await points(6);
+      gate.refuses = new Set(all.slice(0, 4).flatMap((point) => [point, `${point} paced`]));
+      const { audit: found } = await audit(() => "");
+      expect(found.changed).toMatchObject({ clean: { point: all[3], refused: "output byte 7 differs" }, since: { point: all[4], print: "" } });
+      await nothingLeft();
+    });
+
+    it("says so when all copies are alike, when there is one point only, and when no copy is like the machine", async () => {
+      const { keeper, all } = await points(1);
+      await expect(audit(() => "")).rejects.toThrow(/it takes two points/);
+      const newest = (await keeper.takePoint())!;
+      expect((await audit(() => "same")).audit).toEqual({ points: 2, looks: 2 });
+      gate.refuses = new Set([...all, newest]);
+      await expect(audit(() => "")).rejects.toThrow(/not even a copy of the newest point/);
+      await nothingLeft();
+    });
+
+    const healed = async (point: string, first: Machine) => {
+      const machine = (await client.machine.list({ labels: { [FOR]: "redis" } })).find((m) => ipOf(m) === gate.machine)!;
+      expect(named("healed")).toMatchObject([{ point, pause: 12 }]);
+      expect([named("lost"), named("refused")]).toEqual([[], []]);
+      expect([gate.machine, machine.id === first.id, machine.labels]).toEqual([ipOf(machine), false, { team: "a", [FOR]: "redis", [FACE]: ipOf(first) }]);
+      // Nothing is left of the one that was changed, and this one may speak to all.
+      await until(async () => !(await client.machine.list()).some((m) => m.id === first.id));
+      await until(() => gate.masks.includes(`${ipOf(first)} as ${ipOf(machine)} open`));
+      await nothingLeft();
+    };
+
+    it("has the keeper at work put the machine as it was before that in its place", async () => {
+      const { keeper, all } = await points(5);
+      const first = (await kept())!;
+      await during(keeper, async () => {
+        await (await resume()).heal(all[2]!);
+        await until(() => gate.points.length > 3);
+        await healed(all[2]!, first);
+        // The newer points hold what was undone, and are gone. The first new one is of the machine that is there now.
+        expect(gate.points.slice(0, 3)).toEqual(all.slice(0, 3));
+        expect(all).not.toContain(gate.points[3]);
+      });
+    });
+
+    it("does it itself when no keeper is at work", async () => {
+      const { all } = await points(3);
+      const first = (await kept())!;
+      await (await resume()).heal(all[1]!);
+      await healed(all[1]!, first);
+      expect(gate.keeper).toBeNull();
+    });
+
+    it("leaves the machine alone when a client was told of the change, or there is no such point", async () => {
+      const { keeper, all } = await points(3);
+      const first = (await kept())!;
+      gate.odd = 'connection 3: the machine said "1000000" before and now says "100"';
+      await during(keeper, async () => {
+        const other = await resume();
+        await expect(other.heal(all[0]!)).rejects.toThrow(gate.odd!);
+        await expect(other.heal("redis-0-0")).rejects.toThrow("there is no point redis-0-0");
+        await nothingLeft();
+        gate.odd = null;
+        await other.point();
+      });
+      expect([(await kept())?.id, gate.machine, gate.points.slice(0, 3), named("healed"), named("lost")]).toEqual([first.id, ipOf(first), all, [], []]);
+      expect(gate.points.length).toBeGreaterThan(3);
+    });
+
+    it("is done all the same when the machine is lost while the other one catches up", async () => {
+      const { keeper, all } = await points(4);
+      await during(keeper, async () => {
+        const healing = (await resume()).heal(all[1]!);
+        await until(() => gate.second !== null);
+        gate.second = { ...gate.second!, late: 9_000 };
+        await new Promise((r) => setTimeout(r, 200));
+        expect(gate.machine).toBe(ipOf(await kept()));
+        gate.state = "suspect";
+        await healing;
+        await until(() => gate.points.length > 2);
+        expect(named("recovered")).toMatchObject([{ recovery: { second: true, point: all[1] } }]);
+        expect(named("healed")).toHaveLength(1);
+        expect(gate.points.filter((p) => all.includes(p))).toEqual(all.slice(0, 2));
+      });
+    });
+
+    it("makes the next second machine from what it is then", async () => {
+      const { keeper, all } = await points(3, { standby: true });
+      await during(keeper, async () => {
+        await until(() => gate.second?.point === all[2]);
+        await (await resume()).heal(all[0]!);
+        await until(() => gate.second !== null);
+        expect(gate.points).toContain(gate.second!.point);
+        expect(all.slice(1)).not.toContain(gate.second!.point);
+      });
+      expect(named("healed")).toHaveLength(1);
+    });
+  });
+
   describe("stepping in front of a machine in use", () => {
     const inPlace = { ...program, inPlace: true };
     const met = ["40001 10.0.0.2:6379 10.0.0.9:40001 7 7 1448 7", "40002 10.0.0.2:6379 10.0.0.9:40002 7 7 1448 7"];
@@ -1219,7 +1372,7 @@ describe("keeper", () => {
     });
 
     it("brings each point back at the address that its machine had", async () => {
-      const keeper = await Keeper.protect(client, "redis", program, standby);
+      const keeper = await Keeper.protect(client, "redis", program, { ...standby, keep: 9 });
       const [first, old] = [(await kept())!, gate.points[0]!];
       let at = "";
       await during(keeper, async () => {
@@ -1232,10 +1385,12 @@ describe("keeper", () => {
         [gate.second, gate.state] = [null, "suspect"];
         await until(() => named("recovered").length === n);
       };
-      await during(await resume(), async () => {
+      await during(await Keeper.resume(client, "redis", { ...options, keep: 9 }), async () => {
         await lose(2);
         expect([gate.machine, ipOf(await kept())]).toEqual([at, at]);
         await until(() => gate.masks.filter((m) => m.endsWith("open")).length === 2);
+        // The machine that is back has a point of its own soon, and that one is not wanted here.
+        await until(() => named("point").some((e) => e.at >= named("recovered").at(-1)!.at));
         gate.points = [old];
         // Another address is taken if this one is not free soon, and that is not what this is about.
         await until(async () => !(await client.machine.list()).some((m) => ipOf(m) === ipOf(first)));

@@ -23,6 +23,11 @@ export const IMAGE = "docker.io/library/alpine:3.20";
 
 export type GateState = "live" | "suspect" | "lost" | "probing" | "replaying" | "refused";
 
+export interface Asked {
+  readonly number: number;
+  readonly what: string;
+}
+
 export interface GateStatus {
   readonly state: GateState;
   readonly why: string | null;
@@ -53,6 +58,9 @@ export interface GateStatus {
    * clients wait. Or there is none for now. Null for a gate that was made without one.
    */
   readonly mirror?: "whole" | "behind" | "away" | "alone" | "fenced" | null;
+  /** What somebody wants of the keeper at work, and how the last such thing ended: `why` says why it was not done. */
+  readonly asked?: Asked | null;
+  readonly did?: { readonly number: number; readonly why: string | null } | null;
   /** How many clients and services of the last gate this one still looks for. */
   readonly sought?: number;
   readonly recovery: {

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { connect, type Client } from "virtax";
-import { closeScenes, dismiss, Gate, inCluster, isKept, Keeper, Past, Staff, staffOf, startOver, unprotect, type Cover, type GateOptions, type Input, type KeeperEvent, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
+import { closeScenes, dismiss, Gate, inCluster, isKept, Keeper, Past, Staff, staffOf, startOver, unprotect, type Audit, type Cover, type GateOptions, type Input, type KeeperEvent, type Lived, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
 
 const PROGRAM = fileURLToPath(new URL("../../../gate/target/release/twincut-gate", import.meta.url));
 
@@ -54,6 +54,13 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
   twincut bisect NAME -- CHECK ...  find the one request that broke something: CHECK runs in machines that lived up to
                                     one request or another, and ends with 0 where all is well
       --beside N                    how many of them at once (3)
+  twincut audit NAME -- COMMAND ... find out whether somebody changed the machine from inside, where no request shows it, and
+                                    between which two points: copies of an old and of a new one that have heard the same
+                                    have to be alike. COMMAND prints what is compared (without one, only what clients were told)
+      --beside N                    how many of them at once (3)
+  twincut heal NAME -- COMMAND ...  the same, and then undo it: the machine is replaced by one from before that, which has
+                                    heard all that clients said since. Nobody is disconnected
+      --from POINT                  from this point, without looking for it
   twincut rewind NAME WHEN          go back to right before the last request that holds TEXT (--before TEXT), or to right
                                     before a PLACE in the log (--at PLACE): connections break
   twincut start-over NAME --port PORT ...   an ordinary restore of the newest point: connections break
@@ -62,7 +69,7 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --even-if-lost                also when no machine is there: nothing brings it back after that
 `;
 
-export const KEEP_COMMANDS = new Set(["keep", "status", "events", "scene", "bisect", "rewind", "start-over", "unkeep"]);
+export const KEEP_COMMANDS = new Set(["keep", "status", "events", "scene", "bisect", "audit", "heal", "rewind", "start-over", "unkeep"]);
 
 export async function keep(what: string, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -87,6 +94,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       before: { type: "string" },
       at: { type: "string" },
       ago: { type: "string" },
+      from: { type: "string" },
       close: { type: "boolean", default: false },
       beside: { type: "string", default: "3" },
       history: { type: "string" },
@@ -152,6 +160,22 @@ export async function keep(what: string, args: string[]): Promise<number> {
       case "bisect":
         if (command.length === 0) throw new Error("after -- comes a command that ends with 0 where all is well");
         return await looking(client, name, (past) => bisect(client, past, name, command, number("--beside", values.beside, 32)));
+      case "audit":
+      case "heal": {
+        const keeper = await Keeper.resume(client, name, options);
+        let from = values.from;
+        if (!from) {
+          // What was done just now is in no point yet.
+          await keeper.point();
+          const found = await looking(client, name, (past) => audit(client, past, name, command, number("--beside", values.beside, 32)));
+          if (!found.changed) return 0;
+          if (what === "audit") return 1;
+          if (found.changed.clean.refused) throw new Error("clients were told of it already, so it cannot be undone without them: rewind goes back further, and disconnects them");
+          from = found.changed.clean.point;
+        }
+        await heal(keeper, name, from);
+        return 0;
+      }
       case "unkeep":
         await unprotect(client, name, { evenIfLost: values["even-if-lost"] });
         return 0;
@@ -199,7 +223,7 @@ async function events(client: Client, name: string): Promise<number> {
   return 0;
 }
 
-async function looking(client: Client, name: string, look: (past: Past) => Promise<number>): Promise<number> {
+async function looking<T>(client: Client, name: string, look: (past: Past) => Promise<T>): Promise<T> {
   const past = await Past.of(client, name);
   try {
     return await look(past);
@@ -244,6 +268,39 @@ async function bisect(client: Client, past: Past, name: string, command: readonl
   console.log(`\nlook at the machine right before it   twincut scene ${name} --at ${culprit.place}\ngo back to there                      twincut rewind ${name} --at ${culprit.place}`);
   return 0;
 }
+
+async function audit(client: Client, past: Past, name: string, command: readonly string[], beside: number): Promise<Audit> {
+  const began = Date.now();
+  const print = async (scene: Scene): Promise<string> => {
+    if (command.length === 0) return "";
+    const { code, output, errors } = await within(client, scene, command);
+    if (code !== 0) throw new Error(`${command.join(" ")} ended with ${code}: ${Buffer.from(errors).toString().trim()}`);
+    return Buffer.from(output).toString().trim();
+  };
+  const tell = ({ point, taken, print, refused, took }: Lived) => console.log(`${clock(taken)}  ${point}  ${refused ? `REFUSED: ${refused}` : short(print!) || "as clients were told"}  (${took} ms)`);
+  const found = await past.audit(print, { beside, tell });
+  const spent = `${found.looks} machines in ${((Date.now() - began) / 1000).toFixed(1)} s`;
+  if (!found.changed) {
+    console.log(`\nNobody changed ${name} from inside since the oldest of ${found.points} points, seen with ${spent}: what came in through the gate explains all of it.`);
+    return found;
+  }
+  const { clean, since } = found.changed;
+  console.log(`\n${name} was changed from inside between ${clock(clean.taken)} and ${clock(since.taken)}, seen with ${spent}. No request did that.`);
+  if (clean.refused) console.log(`Clients were told of it: ${clean.refused}`);
+  else console.log(`  before  ${short(clean.print!)}\n  now     ${short(since.print!)}\n\nundo it, with everybody connected   twincut heal ${name} --from ${clean.point}`);
+  return found;
+}
+
+async function heal(keeper: Keeper, name: string, from: string): Promise<void> {
+  const began = Date.now();
+  await keeper.heal(from).catch((error: unknown) => {
+    throw new Error(`${name} goes on as it is: ${error instanceof Error ? error.message : String(error)}`);
+  });
+  const { recovery } = await keeper.gate.status();
+  console.log(`${name} is as if that had never been done, and has all that clients wrote since. That took ${((Date.now() - began) / 1000).toFixed(1)} s, and nothing was let in for ${recovery.down_ms} ms of it.`);
+}
+
+const short = (text: string) => (text.length > 100 ? `${text.slice(0, 100)}...` : text).replaceAll("\n", " ");
 
 const clock = (when: Date) => when.toISOString().slice(11, 23);
 
@@ -306,6 +363,8 @@ export function inWords(e: KeeperEvent): string {
       if (second) return `BACK${moved}: the second machine took over, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes it did not have yet`;
       return `BACK${moved} from ${point}, ${(age / 1000).toFixed(1)} s old, ${gate.down_ms} ms after the loss was noticed: ${gate.fed_again} bytes fed again, ${gate.compared} compared`;
     }
+    case "healed":
+      return `HEALED from ${e.point}: what was done to the machine from inside since then is undone, and what clients did is not. Nothing was let in for ${e.pause} ms`;
     case "gate-lost":
       return `THE GATE IS LOST: ${e.why}`;
     case "gate-back":
