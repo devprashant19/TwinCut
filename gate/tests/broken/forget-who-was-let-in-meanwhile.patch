@@ -1,0 +1,14 @@
+What the kernel says to a client waits for the mirror, also if the gate's process died right when it was let in.
+net: let_in_twice
+
+--- a/src/io/seek.rs
++++ b/src/io/seek.rs
+@@ -160,7 +160,7 @@
+         // One who called may have been let in meanwhile, and another one may have begun between the same two ends. What
+         // the kernel says to these goes on, and still waits for the mirror.
+         let other = called_anew(&self.acks, &sought.ends);
+-        if let Some(a) = self.acks.as_mut().filter(|_| !other) {
++        if let Some(a) = self.acks.as_mut() {
+             a.forget(&sought.ends);
+         }
+         if let Some(id) = sought.id {

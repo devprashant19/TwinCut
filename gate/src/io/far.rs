@@ -66,6 +66,7 @@ impl Gate {
         let Some(s) = self.far.get(&id) else { return Ok(()) };
         let Ok(ends) = sys::ends(s.fd.as_raw_fd()) else { return Ok(()) };
         let cookie = s.cookie;
+        self.known.calls.remove(&(ends.us, ends.them));
         self.known.ends.insert(id, (cookie, ends));
         self.core.far_known(id);
         let mut entries = vec![Entry::Far { id, cookie, ends }];

@@ -1,7 +1,7 @@
 """The gate's machine is lost, or the one that has a copy of its log: tests for run.py."""
-import os, random, select, signal, socket, struct, subprocess, sys, time
+import fcntl, os, random, select, signal, socket, struct, subprocess, sys, termios, time
 from __main__ import GATE, HERE, ask, hear, sh, talk, worker
-from gate_lost import MUCH, Traffic, dies, lines
+from gate_lost import MUCH, Traffic, again, dies, lines, next_one
 
 AT = "10.77.0.1:7000"; PORTS = "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001"
 def until(l, seconds=10, **want):
@@ -135,4 +135,14 @@ def told_too_much(l):
     except ConnectionResetError: pass
     assert hear(b) == b":2\r\n" and ask("INCR", "a") == b":2\r\n"; return "one of two"
 
-MIRRORED = dict(gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH)
+def let_in_twice(l):
+    "a client was told that it is connected, and the gate's process dies right before or after it has it let in. The next one does, and then the mirror hangs: the client is told of nothing that arrives until the mirror has it, and then it gets its answer at once"
+    m = mirrored(l); hear(talk("INCR", "a")); p = l.point(); n = 1
+    for when in ("before", "after"):
+        for call in ("ask", "hear"):
+            was = next_one(l); k = subprocess.Popen([sys.executable, HERE + "/strike.py", str(was), call, when]); time.sleep(.3); s = socket.create_connection(("10.77.0.2", 6379), timeout=5); k.wait(5); again(l, was); time.sleep(.5)
+            m.stop(); talk("INCR", "a", s=s); time.sleep(.5); left = struct.unpack("i", fcntl.ioctl(s, termios.TIOCOUTQ, b"\0" * 4))[0]; m.go_on(); n += 1; assert left > 0, (call, when, "it was told that all arrived")
+            l.die(); r = l.recover(p); assert r["state"] == "live", r; at = time.time(); assert hear(s) == b":%d\r\n" % n; assert time.time() - at < 2, (call, when, time.time() - at); q = l.point(); l.ctl("forget", p); p = q
+    return "four times"
+
+MIRRORED = dict(gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH, let_in_twice=MUCH)

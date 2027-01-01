@@ -157,10 +157,16 @@ impl Gate {
     }
 
     fn is_gone(&mut self, sought: &Sought) {
-        if let Some(a) = &mut self.acks {
+        // One who called may have been let in meanwhile, and another one may have begun between the same two ends. What
+        // the kernel says to these goes on, and still waits for the mirror.
+        let other = called_anew(&self.acks, &sought.ends);
+        if let Some(a) = self.acks.as_mut().filter(|_| !other) {
             a.forget(&sought.ends);
         }
         if let Some(id) = sought.id {
+            if other {
+                self.known.ends.remove(&id);
+            }
             self.forget_far(id);
             self.core.far_broke(id);
         }
