@@ -447,7 +447,7 @@ export function inWords(e: KeeperEvent): string {
     case "cut":
       return `TAKEN OUT: ${e.why}`;
     case "waiting":
-      return `waiting for the cluster, and trying again: ${e.why}`;
+      return `waiting, and trying again: ${e.why}`;
     case "cluster-away":
       return `the cluster does not answer, and is asked again and again. Until it does, nothing that is lost comes back: ${e.why}`;
     case "cluster-back":

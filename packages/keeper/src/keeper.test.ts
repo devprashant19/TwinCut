@@ -491,6 +491,40 @@ describe("keeper", () => {
       expect(named("lost")).toHaveLength(1);
     });
 
+    it.each([
+      ["is refused", () => gate.refuses.add(gate.points.at(-1)!), () => undefined],
+      ["is too far from the gate", () => void Object.assign(gate, { slow: 60_000, far: { us: 31_000, perSecond: 3 } }), () => void (gate.slow = 0)],
+    ])("does not go back to that worker when its first copy %s", async (_, before, then) => {
+      third();
+      await during(await protect(), async () => {
+        before();
+        await silence();
+        await until(() => named("refused").length + named("too-far").length === 1);
+        then();
+        await until(() => named("recovered").length === 1);
+      });
+      expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to: expect.not.stringMatching("worker-1") } }]);
+    });
+
+    it("does not wait for a copy whose worker is lost before it runs", async () => {
+      third();
+      await during(await protect(), async () => {
+        const create = client.machine.create.bind(client.machine);
+        const made = vi.spyOn(client.machine, "create").mockImplementationOnce(async (spec, options) => {
+          const arrival = await create(spec, options as never);
+          cloud.state["members"].at(-1).health = "HEALTH_DEAD";
+          // Its worker would have to say that it runs.
+          await new Promise((_, no) => options?.signal?.addEventListener("abort", () => no(new Error("called off"))));
+          return arrival as never;
+        });
+        await silence();
+        await until(() => named("recovered").length === 1);
+        made.mockRestore();
+      });
+      expect(named("refused")).toEqual([]);
+      expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to: "worker-2" } }]);
+    });
+
     it("comes back once more while the first machine is still there", async () => {
       third();
       await during(await protect(), async () => {

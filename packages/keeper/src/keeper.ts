@@ -112,6 +112,8 @@ const WATCHED_MS = 1_000;
 
 /** The copy is well, but too far from the gate. That says nothing against its point. */
 class TooFar extends Error {}
+/** Nobody knows whether its worker is there still. */
+class CopyLost extends Error {}
 
 /** The longest pause before something is tried again that the cluster could not do. */
 const PASSES_MS = 5_000;
@@ -1042,9 +1044,12 @@ export class Keeper {
     let attempts = await this.insist(() => this.attempts(points));
     let last = "there is no point to go back to";
     let from: NodeName | undefined;
+    /** Workers that went silent with what they had. The cluster may take half a minute to say so. */
+    const silent = new Set<NodeName>();
     for (let next = attempts.shift(); next; next = attempts.shift()) {
       const { point, paced } = next;
       const name = point.name ?? "";
+      let to: NodeName | undefined;
       try {
         const disks = this.seat.copies(point);
         disks.catch(() => undefined);
@@ -1052,13 +1057,12 @@ export class Keeper {
         // One that was a second machine once has its own address, and each of its points as well.
         const home = point.labels?.[AT] ?? this.kept.ip;
         const { was, free } = await this.seat.vacate(home, this.leaving);
-        from ??= was;
-        const away = await this.elsewhere(point, was ?? from, free);
+        if (!from && was) silent.add((from = was));
+        const away = await this.elsewhere(point, was ?? from, free, silent);
         clock.lap("cleared");
         const image = await disks;
         clock.lap("copied");
         await this.stillAtWork();
-        let to: NodeName | undefined;
         if (away) to = await this.startAway(image, away);
         else {
           await this.gate.command("expect", home, "by", this.id);
@@ -1073,7 +1077,7 @@ export class Keeper {
         const tooFar = paced ? () => undefined : this.watchPace();
         const look = async (status: GateStatus) => {
           const copy = await this.seat.taken();
-          if (copy?.phase === undefined || copy.phase === "stopped") throw new Error("the copy was lost before it caught up");
+          if (copy?.phase === undefined || copy.phase === "stopped") throw new CopyLost("the copy was lost before it caught up");
           const left = tooFar(status);
           if (left !== undefined && copy.on) await this.goNearer(point, copy.on, status, left);
         };
@@ -1095,6 +1099,7 @@ export class Keeper {
       } catch (error) {
         if (error instanceof GateLost) throw error;
         last = reason(error);
+        if (error instanceof CopyLost && to) silent.add(to);
         if (error instanceof TooFar) attempts.unshift(next);
         else if (passes(error)) {
           attempts.unshift(next);
@@ -1137,14 +1142,15 @@ export class Keeper {
    * Where a copy can go that does not wait for the address of the lost machine. Nowhere if that is free in a moment, or
    * if there is no room, and then this waits until it is free.
    */
-  private async elsewhere(point: OciPoint, was: NodeName | undefined, free: Promise<void>): Promise<Choose | undefined> {
+  private async elsewhere(point: OciPoint, was: NodeName | undefined, free: Promise<void>, silent: ReadonlySet<NodeName>): Promise<Choose | undefined> {
     const within = (ms: number) => Promise.race([free.then(() => true), this.pause(ms).then(() => false)]);
     if (await within(FREE_SOON_MS)) return undefined;
     const gate = await this.client.machine.get(this.gate.machine);
-    const wish = this.wish(point, gate.on);
     // The gate is there as well, so that worker is alive. Of any other one nobody can say so before the cluster does.
-    if (was === gate.on) return this.placeFor(point, was);
-    const others: Choose = (full) => place(this.client, { ...wish, full: new Set(was ? [...full, was] : full) });
+    const not = [...silent].filter((worker) => worker !== gate.on);
+    const wish = this.wish(point, gate.on);
+    const others: Choose = (full) => place(this.client, { ...wish, ...(was === gate.on ? { rather: was } : {}), full: new Set([...full, ...not]) });
+    if (was === gate.on) return others;
     const next = await others(new Set());
     if (next && (next !== gate.on || wish.far.size > 0)) return others;
     if (await within(FREE_LATER_MS)) return undefined;

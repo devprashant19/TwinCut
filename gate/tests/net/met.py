@@ -106,7 +106,9 @@ def half_in(l):
     "a client has asked and the machine has not let it in yet when a gate steps in, and another one has said its last word and waits for the answer. Neither can go on, and both hear that at once, as the machine does. The one between them goes on"
     in_use(l); stay, last = talk("INCR", "n"), talk("LATER", "later", 3000); hear(stay); last.shutdown(socket.SHUT_WR); time.sleep(.2); l.machine.send_signal(signal.SIGSTOP); new = talk("INCR", "n"); time.sleep(.2); halted = move_in(l); l.machine.send_signal(signal.SIGCONT)
     assert (len(halted["met"]), len(halted["passing"])) == (1, 2), halted; took = [breaks(s) for s in (new, last)]; assert all(isinstance(t, float) and t < 2 for t in took), took
-    assert hear(talk("INCR", "n", s=stay)) in (b":2\r\n", b":3\r\n"); said = open(l.dir + "/machine.err").read(); assert "reset by peer" in said, said; return "both broke"
+    assert hear(talk("INCR", "n", s=stay)) in (b":2\r\n", b":3\r\n"); said, till = "", time.time() + 5
+    while "reset by peer" not in said and time.time() < till: time.sleep(.02); said = open(l.dir + "/machine.err").read()
+    assert "reset by peer" in said, said; return "both broke"
 def left_and_lost(l):
     "a client leaves while a gate steps in, and then the machine is lost before there is a point but the first: a copy from that one hears as well that the client left, and says what the machine said of it"
     in_use(l); stay, gone = talk("INCR", "n"), talk("INCR", "n"); hear(stay), hear(gone); gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); step_in(l, gone.close); time.sleep(.3); left = hear(talk("CONNS", s=stay))

@@ -150,8 +150,8 @@ export class Seat {
 }
 
 /**
- * Makes a machine from a point, on another worker if the one that `choose` names has no room after all, or a processor
- * that lacks something. Those go into `unfit`.
+ * Makes a machine from a point, on another worker if the one that `choose` names has no room after all, is lost meanwhile, or
+ * has a processor that lacks something. Those last ones go into `unfit`.
  */
 export async function makeCopy(client: Client, labels: Readonly<Record<string, string>>, choose: Choose, create: Create, unfit = new Set<NodeName>()): Promise<OciMachine> {
   const full = new Set(unfit);
@@ -159,7 +159,7 @@ export async function makeCopy(client: Client, labels: Readonly<Record<string, s
     const on = await choose(full);
     if (!on && unfit.size > 0) throw new NoneFits(`${[...unfit].join(" and ")} cannot run it, since its processor lacks features that the machine has seen, and no other worker has room`);
     try {
-      const made = await unlessUnfit(client, labels, unfit, (signal) => create(on ? { on } : {}, signal));
+      const made = await unlessNever(client, labels, { unfit, full }, (signal) => create(on ? { on } : {}, signal));
       if (made && !("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
       if (made) return made.arrived as OciMachine;
       for (const worker of unfit) full.add(worker);
@@ -170,21 +170,32 @@ export async function makeCopy(client: Client, labels: Readonly<Record<string, s
   }
 }
 
-/** Waits for the copy to run. Its worker would try again for minutes, so this takes it away when the worker says that it never can. */
-async function unlessUnfit(client: Client, labels: Readonly<Record<string, string>>, unfit: Set<NodeName>, make: (signal: AbortSignal) => Promise<Arrival>): Promise<Arrival | undefined> {
+/**
+ * Waits for the copy to run. Its worker would try again for minutes, so this takes it away when the worker says that it never
+ * can. And on a worker that the cluster has called dead it would wait for ever.
+ */
+async function unlessNever(client: Client, labels: Readonly<Record<string, string>>, { unfit, full }: Record<"unfit" | "full", Set<NodeName>>, make: (signal: AbortSignal) => Promise<Arrival>): Promise<Arrival | undefined> {
   const never = new AbortController();
+  // Another machine with these labels may still be on a worker that was lost earlier.
+  const before = new Set((await client.machine.list({ labels })).map((m) => m.id));
   let copy: Machine | undefined;
-  const look = setInterval(() => {
-    void client.machine.list({ labels }).then((machines) => {
-      copy ??= machines.find((m) => m.waiting?.includes(UNFIT));
-      if (copy) never.abort();
-    }, () => undefined);
-  }, 200);
+  let lost = false;
+  const find = async () => {
+    const machines = (await client.machine.list({ labels })).filter((m) => !before.has(m.id));
+    copy ??= machines.find((m) => m.waiting?.includes(UNFIT));
+    if (!copy && machines.length > 0) {
+      const dead = new Set((await client.node.list({ kind: "worker" })).filter((w) => w.health === "dead").map((w) => w.name));
+      copy ??= machines.find((m) => dead.has(m.on));
+      lost = copy !== undefined;
+    }
+    if (copy) never.abort();
+  };
+  const look = setInterval(() => void find().catch(() => undefined), 200);
   try {
     return await make(never.signal);
   } catch (error) {
     if (!copy) throw error;
-    unfit.add(copy.on);
+    (lost ? full : unfit).add(copy.on);
     await removeMachine(client, copy.id);
     return undefined;
   } finally {
