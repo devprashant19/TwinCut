@@ -683,7 +683,10 @@ def sealed(l):
     run = lambda box, what: subprocess.Popen(["ip", "netns", "exec", box, sys.executable, "-c", what], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True); there = [run(box, say) for box in ("gate", "box3")]
     try:
         time.sleep(.3); out, inn = run("box3", who.format("10.77.3.1")).communicate()[0], run("gate", who.format("10.77.3.2")).communicate()[0]; assert (out, inn) == ("", "10.77.3.1\n"), (out, inn)
-        ask = "import socket; s=socket.socket(2,2); s.sendto(b'x',('10.77.3.1',53))"; before = int(sh("ip netns exec gate cat /sys/class/net/g3/statistics/rx_packets")); run("box3", ask).wait(); time.sleep(.1); assert int(sh("ip netns exec gate cat /sys/class/net/g3/statistics/rx_packets")) == before; return "no call and no datagram got out"
+        ask = "import socket; s=socket.socket(2,2); s.sendto(b'x',('10.77.3.1',53))"; seen = lambda: int(sh("ip netns exec gate cat /sys/class/net/g3/statistics/rx_packets"))
+        # The kernel now and then sends a word of its own, to neighbours.
+        def quiet(): before = seen(); run("box3", ask).wait(); time.sleep(.1); return seen() == before
+        assert any(quiet() for _ in range(5)); return "no call and no datagram got out"
     finally: [t.kill() or t.wait() for t in there]
 def found(l):
     "among all that was asked since a point, the one request that spoiled something is found by looking at half of what is left each time; then the machine goes back to right before it"

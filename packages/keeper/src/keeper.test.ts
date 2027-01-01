@@ -1378,8 +1378,9 @@ describe("keeper", () => {
         // One that cannot be moved is made again.
         const [one] = (await staff()).filter((m) => m.on === "worker-2");
         await client.machine.move(one!, { to: "worker-1" });
-        moved.mockRejectedValueOnce(new Error("it cannot be moved"));
+        moved.mockResolvedValueOnce({ calledOff: one!, doing: "move", why: "no room" });
         await until(async () => (await places()).join() === "worker-1,worker-2" && !(await staff()).every((m) => before.includes(m.id)));
+        expect(named("short-staffed")).toMatchObject([{ why: "a keeper did not move to worker-2: no room" }]);
       });
     }, 20_000);
 

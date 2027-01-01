@@ -111,7 +111,9 @@ export class Staff {
         if (!on || well.some((m) => m.on === on)) return false;
         const began = Date.now();
         try {
-          await this.within("to move a keeper", (signal) => this.client.machine.move(one, { to: on, wait: true, signal }));
+          const end = await this.within("to move a keeper", (signal) => this.client.machine.move(one, { to: on, wait: true, signal }));
+          // The cluster may call a move off. The call does not fail then, and the machine goes on where it was.
+          if (!("arrived" in end)) throw new Error(`a keeper did not move to ${on}: ${"why" in end ? end.why : "something else was asked of it"}`);
           say({ what: "keeper-moved", from: one.on, to: on, took: Date.now() - began });
         } catch (error) {
           // One that cannot move is made again elsewhere.
