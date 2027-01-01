@@ -1,6 +1,6 @@
 /**
- * What happens when parts of TwinCut itself die, under load. Where the gate dies its connections break,
- * so here the clients connect again: what they were told before has to be there still.
+ * What happens when parts of TwinCut itself die, under load. Most of the time the clients never connect again. Where
+ * their connections break with the gate they do, and what they were told before has to be there still.
  *
  *   tsx live/faults.ts
  */
@@ -43,6 +43,9 @@ const lateCopies = async (cloud: Cloud, name: string, since: number) => {
   }
   throw new Error("no copy came up");
 };
+
+/** One process holds the connections, and its child is the gate. */
+const GATE_DIES = `pkill -9 -P "$(pgrep -o -f '^/twincut/gate run')"`;
 
 const FAULTS: readonly Fault[] = [
   {
@@ -112,20 +115,30 @@ const FAULTS: readonly Fault[] = [
   },
   {
     name: "the gate's process dies",
-    held: false,
+    held: true,
     strike: async (cloud, _, kept) => {
       const at = Date.now();
-      await cloud.sh(kept.gate.machine, "pkill -9 -f '^/twincut/gate run'");
+      await cloud.sh(kept.gate.machine, GATE_DIES);
       await kept.next("recovered", at);
       return kept;
     },
   },
   {
     name: "the gate's process and the machine die together",
-    held: false,
+    held: true,
     strike: async (cloud, name, kept) => {
       const at = Date.now();
-      await Promise.all([cloud.lose(name, "kernel panic"), cloud.sh(kept.gate.machine, "pkill -9 -f '^/twincut/gate run'")]);
+      await Promise.all([cloud.lose(name, "kernel panic"), cloud.sh(kept.gate.machine, GATE_DIES)]);
+      await kept.next("recovered", at);
+      return kept;
+    },
+  },
+  {
+    name: "the gate's process dies, and the one that holds its connections",
+    held: false,
+    strike: async (cloud, _, kept) => {
+      const at = Date.now();
+      await cloud.sh(kept.gate.machine, "pkill -9 -f '^/twincut/gate run'");
       await kept.next("recovered", at);
       return kept;
     },
