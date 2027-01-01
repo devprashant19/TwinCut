@@ -19,7 +19,7 @@ This is one client that counts in a Redis with nothing on disk, on one connectio
 ```
 <!-- /tried -->
 
-[The film](docs/twincut-film.mp4) (3 minutes) · [The site](https://twin-cut.vercel.app) · [All results](docs/results.md) · [How it works](docs/how-it-works.md) · [What we saw of Virtax](docs/virtax-notes.md)
+[The film](docs/twincut-film.mp4) (3 minutes) · [Live demo](https://twin-cut.vercel.app) · [X post](https://x.com/devprashant19/status/2139000433477865940) · [All results](docs/results.md) · [How it works](docs/how-it-works.md) · [What we saw of Virtax](docs/virtax-notes.md)
 
 ## What we did to it
 
