@@ -421,9 +421,13 @@ def queued_beside(l):
     l.clients("--rate", "0", n=16, seconds=8); time.sleep(.5); l.beside(l.point()); l.in_step(); time.sleep(3); s = l.ctl("status"); assert s["second"], s; s = l.change(); assert s["state"] == "live", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
 def unqueued(l):
     "the same server and clients without a queue: a copy goes another way and is refused, and nobody hears it"
-    l.clients("--rate", "0", "--grace", "4", n=16, seconds=6)
+    l.clients("--rate", "0", "--grace", "4", n=16, seconds=14)
     while int(ask("GET", "total").split(b"\r\n")[1] or 0) < 1000: time.sleep(.05)
-    p = l.point(); time.sleep(2); l.die(); r = l.recover(p); v = l.verdict(); assert not (v["lost"] or v["doubled"] or v["breaks"] or v["wrong"]), (v, l.why, r); assert r["state"] == "refused", r; return r["why"]
+    for _ in range(4):
+        # By chance a copy goes the same way, and then there is nothing to refuse.
+        p = l.point(); time.sleep(2); l.die(); r = l.recover(p)
+        if r["state"] == "refused": break
+    v = l.verdict(); assert not (v["lost"] or v["doubled"] or v["breaks"] or v["wrong"]), (v, l.why, r); assert r["state"] == "refused", r; return r["why"]
 def older_first(l):
     "back from an older point, then a new point, and then the gate is lost as well"
     hear(talk("INCR", "z")); p0 = l.point(); s = talk("INCR", "a"); hear(s); p1 = l.point(); l.die(); assert (r := l.recover(p0))["state"] == "live", r
