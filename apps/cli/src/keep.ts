@@ -308,6 +308,8 @@ export function inWords(e: KeeperEvent): string {
       return `the log is kept at the gate only: ${e.why}`;
     case "staffed":
       return `kept from inside the cluster, by keepers on ${e.on.join(" and ")}`;
+    case "keeper-moved":
+      return `a keeper moved from ${e.from} to ${e.to} while it ran, in ${e.took} ms`;
     case "short-staffed":
       return `another keeper is needed, and cannot be made yet: ${e.why}`;
     case "given-up":

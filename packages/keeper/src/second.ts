@@ -1,6 +1,6 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import type { Gate } from "./gate.js";
-import { netOf, type GateStatus, type Kept } from "./gate.js";
+import { netOf, reason, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import type { Seat } from "./seat.js";
 
@@ -59,7 +59,7 @@ export class Second {
     this.from = name;
     this.making = this.make(name, seat, point)
       .catch(async (error: unknown) => {
-        this.gone(error instanceof Error ? error.message : String(error), seat);
+        this.gone(reason(error), seat);
       })
       .finally(() => {
         this.making = undefined;

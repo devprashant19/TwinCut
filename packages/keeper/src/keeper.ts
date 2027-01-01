@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { AT, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, isMasked, netOf, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { AT, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, isMasked, netOf, reason, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
 import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
@@ -899,8 +899,4 @@ function stopwatch(): { laps: Record<string, number>; lap(name: string): void } 
   const began = performance.now();
   const laps: Record<string, number> = {};
   return { laps, lap: (name) => void (laps[name] = Math.round(performance.now() - began)) };
-}
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

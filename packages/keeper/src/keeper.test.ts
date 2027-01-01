@@ -1374,6 +1374,7 @@ describe("keeper", () => {
         second.health = "HEALTH_ALIVE";
         await until(isStaffed(2));
         expect([await places(), (await staff()).map((m) => m.id).sort()]).toEqual([["worker-1", "worker-2"], before]);
+        expect(named("keeper-moved")).toMatchObject([{ from: "worker-1", to: "worker-2" }]);
         // One that cannot be moved is made again.
         const [one] = (await staff()).filter((m) => m.on === "worker-2");
         await client.machine.move(one!, { to: "worker-1" });
@@ -1396,6 +1397,7 @@ describe("keeper", () => {
         vi.spyOn(client.machine, "move").mockImplementationOnce(never);
         second.health = "HEALTH_ALIVE";
         await until(async () => (await places()).join() === "worker-1,worker-2" && !(await staff()).every((m) => before.includes(m.id)));
+        expect(named("short-staffed").at(-1)).toMatchObject({ why: "it took longer than 0.3 s to move a keeper" });
       });
     }, 20_000);
 

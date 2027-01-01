@@ -79,10 +79,10 @@ try {
     for (const { id, on, phase, labels, env } of (await machine.list()).filter((m) => m.kind === "oci").filter((m) => m.name?.includes("keeper"))) {
       const said: string[] = [];
       const reads = (async () => {
-        for await (const { line } of machine.logs(id, { tail: 12 })) said.push(line);
+        for await (const { line } of machine.logs(id)) if (!line.includes('"what":"point"')) said.push(line);
       })();
       const how = await Promise.race([reads.then(() => "all", String), sleep(5000).then(() => "no end")]);
-      about.push(`${id} ${String(env.TWINCUT_KEEPER)} on ${on}: ${phase} ${JSON.stringify(labels)}; its log (${how}):\n  ${said.join("\n  ")}`);
+      about.push(`${id} ${String(env.TWINCUT_KEEPER)} on ${on}: ${phase} ${JSON.stringify(labels)}; its log (${how}):\n  ${said.slice(-20).join("\n  ")}`);
     }
     return [...about, JSON.stringify((await node.list({ kind: "worker" })).map((w) => [w.name, w.health]))].join("\n");
   };

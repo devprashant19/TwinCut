@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, Environment, NodeName, OciMachine, Rule, SecretRef } from "virtax";
-import { hasEnded, HOME, netOf } from "./gate.js";
+import { hasEnded, HOME, netOf, reason } from "./gate.js";
 import { place } from "./place.js";
 import { removeMachine, sweepDisks } from "./seat.js";
 
@@ -45,6 +45,7 @@ export interface StaffOptions {
 
 export type StaffEvent =
   | { readonly what: "staffed"; readonly on: readonly NodeName[] }
+  | { readonly what: "keeper-moved"; readonly from: NodeName; readonly to: NodeName; readonly took: number }
   | { readonly what: "short-staffed"; readonly why: string };
 
 /**
@@ -80,18 +81,18 @@ export class Staff {
     };
     try {
       for (;;) {
-        const { well, lost } = await this.look();
+        const { well, lost } = await this.within("to look after the keepers", () => this.look());
         for (const { id } of lost) this.remove(id);
         const others = [...(machine ? [machine] : []), gate];
         if (well.length < this.count) await this.within("to make a keeper", (signal) => this.hire(gate, [...well, ...others].map((m) => m.on), signal));
         else if (!well.every(isWhole)) return;
-        else if (!(await this.spread(gate, well, others))) return say({ what: "staffed", on: well.map((m) => m.on).sort() });
+        else if (!(await this.spread(gate, well, others, say))) return say({ what: "staffed", on: well.map((m) => m.on).sort() });
       }
     } catch (error) {
       if (this.half) this.remove(this.half);
       this.half = undefined;
       this.next = Date.now() + AGAIN_MS;
-      say({ what: "short-staffed", why: error instanceof Error ? error.message : String(error) });
+      say({ what: "short-staffed", why: reason(error) });
     }
   }
 
@@ -99,16 +100,24 @@ export class Staff {
    * After the loss of a worker there may be two on one, which would be lost together. Once there is another worker, one of
    * them moves there while it runs. Says whether one did.
    */
-  private async spread(gate: OciMachine, well: readonly OciMachine[], others: readonly OciMachine[]): Promise<boolean> {
+  private async spread(gate: OciMachine, well: readonly OciMachine[], others: readonly OciMachine[], say: (event: StaffEvent) => void): Promise<boolean> {
     // This one stays where it is.
     const [first, ...rest] = [...well].sort((a, b) => Number(b.env[AS] === inCluster()) - Number(a.env[AS] === inCluster()));
     const settled = [first!];
     for (const one of rest) {
       if (settled.some((m) => m.on === one.on)) {
-        const on = await place(this.client, { needs: gate.needs, memory: MEMORY, apart: [...well.filter((m) => m !== one), ...others].map((m) => m.on) });
+        const wish = { needs: gate.needs, memory: MEMORY, apart: [...well.filter((m) => m !== one), ...others].map((m) => m.on) };
+        const on = await this.within("to find a worker for a keeper", () => place(this.client, wish));
         if (!on || well.some((m) => m.on === on)) return false;
-        // One that cannot move is made again elsewhere.
-        await this.within("to move a keeper", (signal) => this.client.machine.move(one, { to: on, wait: true, signal })).catch(() => this.remove(one.id));
+        const began = Date.now();
+        try {
+          await this.within("to move a keeper", (signal) => this.client.machine.move(one, { to: on, wait: true, signal }));
+          say({ what: "keeper-moved", from: one.on, to: on, took: Date.now() - began });
+        } catch (error) {
+          // One that cannot move is made again elsewhere.
+          say({ what: "short-staffed", why: reason(error) });
+          this.remove(one.id);
+        }
         return true;
       }
       settled.push(one);
