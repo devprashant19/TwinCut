@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-01T19:37:16.947Z",
+  "generatedAt": "2027-01-01T20:23:21.608Z",
   "fullStrict": {
     "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
     "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
@@ -663,8 +663,8 @@
     }
   },
   "gates": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
-    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+    "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
     "dead_after_s": 30,
     "rounds": [
       {
@@ -672,115 +672,115 @@
         "both": false,
         "from": "one",
         "to": "two",
-        "noticed_ms": 29761,
-        "gate_ms": 434,
-        "back_ms": 30814,
-        "point_age_ms": 30527,
-        "fed_again": 14567,
-        "compared": 57385,
+        "noticed_ms": 22310,
+        "gate_ms": 439,
+        "back_ms": 23473,
+        "point_age_ms": 25260,
+        "fed_again": 149536,
+        "compared": 298588,
         "excused": 0,
-        "probe_ms": 4,
-        "replay_ms": 61,
-        "down_ms": 536,
+        "probe_ms": 3,
+        "replay_ms": 349,
+        "down_ms": 671,
         "round_trip_us": null,
-        "worker_dead_ms": 29504
+        "worker_dead_ms": 22135
       },
       {
         "how": "cut off from the network",
         "both": true,
         "from": "two",
         "to": "one",
-        "noticed_ms": 22734,
-        "gate_ms": 511,
-        "back_ms": 23646,
-        "point_age_ms": 24115,
-        "fed_again": 51476,
-        "compared": 92693,
+        "noticed_ms": 24839,
+        "gate_ms": 542,
+        "back_ms": 25698,
+        "point_age_ms": 25865,
+        "fed_again": 26019,
+        "compared": 86390,
+        "excused": 0,
+        "probe_ms": 2,
+        "replay_ms": 84,
+        "down_ms": 253,
+        "round_trip_us": null,
+        "worker_dead_ms": 24063
+      },
+      {
+        "how": "killed",
+        "both": true,
+        "from": "one",
+        "to": "two",
+        "noticed_ms": 29611,
+        "gate_ms": 627,
+        "back_ms": 30541,
+        "point_age_ms": 30630,
+        "fed_again": 18430,
+        "compared": 84516,
         "excused": 0,
         "probe_ms": 1,
-        "replay_ms": 154,
-        "down_ms": 345,
+        "replay_ms": 59,
+        "down_ms": 227,
         "round_trip_us": null,
-        "worker_dead_ms": 22681
-      },
-      {
-        "how": "killed",
-        "both": true,
-        "from": "one",
-        "to": "two",
-        "noticed_ms": 24448,
-        "gate_ms": 540,
-        "back_ms": 25589,
-        "point_age_ms": 26818,
-        "fed_again": 112980,
-        "compared": 347794,
-        "excused": 0,
-        "probe_ms": 5,
-        "replay_ms": 333,
-        "down_ms": 527,
-        "round_trip_us": null,
-        "worker_dead_ms": 24163
+        "worker_dead_ms": 28922
       },
       {
         "how": "cut off from the network",
         "both": true,
         "from": "two",
         "to": "one",
-        "noticed_ms": 26934,
-        "gate_ms": 552,
-        "back_ms": 27964,
-        "point_age_ms": 28679,
-        "fed_again": 69941,
-        "compared": 187204,
+        "noticed_ms": 29048,
+        "gate_ms": 607,
+        "back_ms": 30457,
+        "point_age_ms": 33600,
+        "fed_again": 239466,
+        "compared": 688923,
         "excused": 0,
-        "probe_ms": 2,
-        "replay_ms": 212,
-        "down_ms": 395,
+        "probe_ms": 1,
+        "replay_ms": 577,
+        "down_ms": 747,
         "round_trip_us": null,
-        "worker_dead_ms": 26284
+        "worker_dead_ms": 28349
       },
       {
         "how": "killed",
         "both": true,
         "from": "one",
         "to": "two",
-        "noticed_ms": 28677,
-        "gate_ms": 605,
-        "back_ms": 30221,
-        "point_age_ms": 32810,
-        "fed_again": 223684,
-        "compared": 625054,
+        "noticed_ms": 24201,
+        "gate_ms": 652,
+        "back_ms": 25282,
+        "point_age_ms": 25953,
+        "fed_again": 64240,
+        "compared": 175812,
         "excused": 0,
         "probe_ms": 2,
-        "replay_ms": 624,
-        "down_ms": 867,
+        "replay_ms": 166,
+        "down_ms": 368,
         "round_trip_us": null,
-        "worker_dead_ms": 27742
+        "worker_dead_ms": 23730
       },
       {
         "how": "cut off from the network",
         "both": true,
         "from": "two",
         "to": "one",
-        "noticed_ms": 29042,
-        "gate_ms": 582,
-        "back_ms": 29936,
-        "point_age_ms": 30074,
-        "fed_again": 23973,
-        "compared": 85882,
+        "noticed_ms": 24837,
+        "gate_ms": 644,
+        "back_ms": 26166,
+        "point_age_ms": 28519,
+        "fed_again": 184102,
+        "compared": 525304,
         "excused": 0,
         "probe_ms": 4,
-        "replay_ms": 75,
-        "down_ms": 261,
+        "replay_ms": 460,
+        "down_ms": 636,
         "round_trip_us": null,
-        "worker_dead_ms": 28921
+        "worker_dead_ms": 24307
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 178022,
-      "acknowledged_writes": 161838,
-      "counted": 73564,
+      "answers": 172171,
+      "acknowledged_writes": 156519,
+      "counted": 71146,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -789,13 +789,13 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 30.741,
-      "answers_per_second": 682
+      "longest_wait_s": 30.474,
+      "answers_per_second": 679
     }
   },
   "inside": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
-    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+    "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
     "dead_after_s": 30,
     "rounds": [
       {
@@ -806,7 +806,7 @@
           "the gate's mirror",
           "the other keeper"
         ],
-        "back_ms": 4445,
+        "back_ms": 3555,
         "another_keeper": false
       },
       {
@@ -817,7 +817,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 31374,
+        "back_ms": 29726,
         "another_keeper": true
       },
       {
@@ -828,7 +828,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 28397,
+        "back_ms": 24901,
         "another_keeper": true
       },
       {
@@ -839,7 +839,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 31518,
+        "back_ms": 32304,
         "another_keeper": true
       },
       {
@@ -850,7 +850,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 27315,
+        "back_ms": 26296,
         "another_keeper": true
       },
       {
@@ -861,15 +861,15 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 32290,
+        "back_ms": 26740,
         "another_keeper": true
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 99470,
-      "acknowledged_writes": 90430,
-      "counted": 41107,
+      "answers": 75848,
+      "acknowledged_writes": 68951,
+      "counted": 31343,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -878,8 +878,8 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 32.193,
-      "answers_per_second": 392
+      "longest_wait_s": 32.104,
+      "answers_per_second": 341
     }
   },
   "stepIn": [
@@ -974,38 +974,38 @@
       }
     },
     {
-      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
-      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+      "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
       "turns": "strict",
       "mirror": true,
       "stepped_in": {
         "met": 9,
         "passing": 0,
         "called": 0,
-        "pause_ms": 976,
+        "pause_ms": 1485,
         "took": {
-          "prepared": 3917,
-          "halted": 120,
-          "taken": 318,
-          "copied": 370,
-          "cleared": 481,
-          "started": 609,
-          "masked": 693,
-          "gate": 833,
-          "asked": 976
+          "prepared": 4856,
+          "halted": 115,
+          "taken": 879,
+          "copied": 925,
+          "cleared": 1042,
+          "started": 1150,
+          "masked": 1235,
+          "gate": 1349,
+          "asked": 1485
         },
         "watched": {
-          "answers": 3607,
-          "longest_wait_ms": 916,
-          "half_within_ms": 0.25
+          "answers": 4277,
+          "longest_wait_ms": 1428,
+          "half_within_ms": 0.21
         }
       },
       "recovered": 4,
       "verdict": {
         "ok": true,
-        "answers": 37384,
-        "acknowledged_writes": 33986,
-        "counted": 15450,
+        "answers": 46870,
+        "acknowledged_writes": 42608,
+        "counted": 19369,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -1014,8 +1014,8 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 2.346,
-        "answers_per_second": 1279
+        "longest_wait_s": 2.285,
+        "answers_per_second": 1437
       }
     }
   ],

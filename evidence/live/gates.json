@@ -1,21 +1,21 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
-  "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+  "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
   "about": {
-    "date": "2027-01-01T19:14:46.386Z",
-    "run": "53184993698.1",
+    "date": "2027-01-01T20:16:49.508Z",
+    "run": "53192475825.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+      "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
       "changed": false,
       "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
     },
-    "kernel": "7.0.0-1024-azure",
+    "kernel": "7.0.0-1021-aws",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "AMD EPYC 9V45 96-Core Processor",
+    "processor": "Intel(R) Xeon(R) 6975P-C",
     "processors": 4,
-    "memory_mib": 15983
+    "memory_mib": 15701
   },
   "software": "redis 7.4, nothing on disk",
   "workers": 3,
@@ -27,122 +27,122 @@
       "both": false,
       "from": "one",
       "to": "two",
-      "noticed_ms": 29761,
-      "gate_ms": 434,
-      "back_ms": 30814,
-      "point_age_ms": 30527,
-      "fed_again": 14567,
-      "compared": 57385,
+      "noticed_ms": 22310,
+      "gate_ms": 439,
+      "back_ms": 23473,
+      "point_age_ms": 25260,
+      "fed_again": 149536,
+      "compared": 298588,
       "excused": 0,
-      "probe_ms": 4,
-      "replay_ms": 61,
-      "down_ms": 536,
+      "probe_ms": 3,
+      "replay_ms": 349,
+      "down_ms": 671,
       "round_trip_us": null,
-      "worker_dead_ms": 29504
+      "worker_dead_ms": 22135
     },
     {
       "how": "cut off from the network",
       "both": true,
       "from": "two",
       "to": "one",
-      "noticed_ms": 22734,
-      "gate_ms": 511,
-      "back_ms": 23646,
-      "point_age_ms": 24115,
-      "fed_again": 51476,
-      "compared": 92693,
+      "noticed_ms": 24839,
+      "gate_ms": 542,
+      "back_ms": 25698,
+      "point_age_ms": 25865,
+      "fed_again": 26019,
+      "compared": 86390,
+      "excused": 0,
+      "probe_ms": 2,
+      "replay_ms": 84,
+      "down_ms": 253,
+      "round_trip_us": null,
+      "worker_dead_ms": 24063
+    },
+    {
+      "how": "killed",
+      "both": true,
+      "from": "one",
+      "to": "two",
+      "noticed_ms": 29611,
+      "gate_ms": 627,
+      "back_ms": 30541,
+      "point_age_ms": 30630,
+      "fed_again": 18430,
+      "compared": 84516,
       "excused": 0,
       "probe_ms": 1,
-      "replay_ms": 154,
-      "down_ms": 345,
+      "replay_ms": 59,
+      "down_ms": 227,
       "round_trip_us": null,
-      "worker_dead_ms": 22681
-    },
-    {
-      "how": "killed",
-      "both": true,
-      "from": "one",
-      "to": "two",
-      "noticed_ms": 24448,
-      "gate_ms": 540,
-      "back_ms": 25589,
-      "point_age_ms": 26818,
-      "fed_again": 112980,
-      "compared": 347794,
-      "excused": 0,
-      "probe_ms": 5,
-      "replay_ms": 333,
-      "down_ms": 527,
-      "round_trip_us": null,
-      "worker_dead_ms": 24163
+      "worker_dead_ms": 28922
     },
     {
       "how": "cut off from the network",
       "both": true,
       "from": "two",
       "to": "one",
-      "noticed_ms": 26934,
-      "gate_ms": 552,
-      "back_ms": 27964,
-      "point_age_ms": 28679,
-      "fed_again": 69941,
-      "compared": 187204,
+      "noticed_ms": 29048,
+      "gate_ms": 607,
+      "back_ms": 30457,
+      "point_age_ms": 33600,
+      "fed_again": 239466,
+      "compared": 688923,
       "excused": 0,
-      "probe_ms": 2,
-      "replay_ms": 212,
-      "down_ms": 395,
+      "probe_ms": 1,
+      "replay_ms": 577,
+      "down_ms": 747,
       "round_trip_us": null,
-      "worker_dead_ms": 26284
+      "worker_dead_ms": 28349
     },
     {
       "how": "killed",
       "both": true,
       "from": "one",
       "to": "two",
-      "noticed_ms": 28677,
-      "gate_ms": 605,
-      "back_ms": 30221,
-      "point_age_ms": 32810,
-      "fed_again": 223684,
-      "compared": 625054,
+      "noticed_ms": 24201,
+      "gate_ms": 652,
+      "back_ms": 25282,
+      "point_age_ms": 25953,
+      "fed_again": 64240,
+      "compared": 175812,
       "excused": 0,
       "probe_ms": 2,
-      "replay_ms": 624,
-      "down_ms": 867,
+      "replay_ms": 166,
+      "down_ms": 368,
       "round_trip_us": null,
-      "worker_dead_ms": 27742
+      "worker_dead_ms": 23730
     },
     {
       "how": "cut off from the network",
       "both": true,
       "from": "two",
       "to": "one",
-      "noticed_ms": 29042,
-      "gate_ms": 582,
-      "back_ms": 29936,
-      "point_age_ms": 30074,
-      "fed_again": 23973,
-      "compared": 85882,
+      "noticed_ms": 24837,
+      "gate_ms": 644,
+      "back_ms": 26166,
+      "point_age_ms": 28519,
+      "fed_again": 184102,
+      "compared": 525304,
       "excused": 0,
       "probe_ms": 4,
-      "replay_ms": 75,
-      "down_ms": 261,
+      "replay_ms": 460,
+      "down_ms": 636,
       "round_trip_us": null,
-      "worker_dead_ms": 28921
+      "worker_dead_ms": 24307
     }
   ],
   "refused": {
-    "old_greeting": 1145,
-    "wrong_key": 1133,
+    "old_greeting": 1152,
+    "wrong_key": 1135,
     "said_nothing": 24,
     "told": 0,
     "not_there": 0
   },
   "verdict": {
     "ok": true,
-    "answers": 178022,
-    "acknowledged_writes": 161838,
-    "counted": 73564,
+    "answers": 172171,
+    "acknowledged_writes": 156519,
+    "counted": 71146,
     "lost": 0,
     "forgotten": 0,
     "unanswered": 0,
@@ -151,203 +151,203 @@
     "broken": 0,
     "breaks": 0,
     "wrong": {},
-    "longest_wait_s": 30.741,
-    "answers_per_second": 682
+    "longest_wait_s": 30.474,
+    "answers_per_second": 679
   },
   "history": {
     "file": "gates.history.json.gz",
-    "sha256": "867ce302e74742b21ccf3c0d8a25ec0789c342667dfdb52653b9ecc4d729721c"
+    "sha256": "f651763555fe391561fdedf84005d68ae113de3ab919b0faff31e78ab067fc49"
   },
   "setbacks": [
     {
       "machine": "redis",
-      "at": 1798830618844,
+      "at": 1798834348622,
       "what": "mirrored",
       "on": "two"
     },
     {
       "machine": "redis",
-      "at": 1798830659191,
+      "at": 1798834380188,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830659625,
+      "at": 1798834380627,
       "what": "gate-back",
       "on": "two",
-      "took": 434
+      "took": 439
     },
     {
       "machine": "redis",
-      "at": 1798830659683,
+      "at": 1798834380663,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830664982,
+      "at": 1798834385042,
       "what": "no-mirror",
       "why": "the mirror is on the gate's worker, and there is another one now"
     },
     {
       "machine": "redis",
-      "at": 1798830667990,
+      "at": 1798834386688,
       "what": "mirrored",
       "on": "one"
     },
     {
       "machine": "redis",
-      "at": 1798830696040,
+      "at": 1798834418829,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830696551,
+      "at": 1798834419371,
       "what": "gate-back",
       "on": "one",
-      "took": 511
+      "took": 542
     },
     {
       "machine": "redis",
-      "at": 1798830696595,
+      "at": 1798834419409,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830702019,
+      "at": 1798834427095,
       "what": "no-mirror",
       "why": "the mirror is on the gate's worker, and there is another one now"
     },
     {
       "machine": "redis",
-      "at": 1798830704093,
+      "at": 1798834428999,
       "what": "mirrored",
       "on": "two"
     },
     {
       "machine": "redis",
-      "at": 1798830735314,
+      "at": 1798834465796,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830735854,
+      "at": 1798834466423,
       "what": "gate-back",
       "on": "two",
-      "took": 540
+      "took": 627
     },
     {
       "machine": "redis",
-      "at": 1798830735913,
+      "at": 1798834466467,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830741079,
+      "at": 1798834470136,
       "what": "no-mirror",
       "why": "the mirror is on the gate's worker, and there is another one now"
     },
     {
       "machine": "redis",
-      "at": 1798830744373,
+      "at": 1798834472206,
       "what": "mirrored",
       "on": "one"
     },
     {
       "machine": "redis",
-      "at": 1798830776739,
+      "at": 1798834507851,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830777291,
+      "at": 1798834508458,
       "what": "gate-back",
       "on": "one",
-      "took": 552
+      "took": 607
     },
     {
       "machine": "redis",
-      "at": 1798830777349,
+      "at": 1798834508501,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830786130,
+      "at": 1798834517191,
       "what": "no-mirror",
       "why": "the mirror is on the gate's worker, and there is another one now"
     },
     {
       "machine": "redis",
-      "at": 1798830788232,
+      "at": 1798834518603,
       "what": "mirrored",
       "on": "two"
     },
     {
       "machine": "redis",
-      "at": 1798830822076,
+      "at": 1798834550671,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830822681,
+      "at": 1798834551323,
       "what": "gate-back",
       "on": "two",
-      "took": 605
+      "took": 652
     },
     {
       "machine": "redis",
-      "at": 1798830822730,
+      "at": 1798834551360,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830828181,
+      "at": 1798834555231,
       "what": "no-mirror",
       "why": "the mirror is on the gate's worker, and there is another one now"
     },
     {
       "machine": "redis",
-      "at": 1798830830306,
+      "at": 1798834557255,
       "what": "mirrored",
       "on": "one"
     },
     {
       "machine": "redis",
-      "at": 1798830865316,
+      "at": 1798834587774,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830865898,
+      "at": 1798834588418,
       "what": "gate-back",
       "on": "one",
-      "took": 582
+      "took": 644
     },
     {
       "machine": "redis",
-      "at": 1798830865941,
+      "at": 1798834588454,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830875238,
+      "at": 1798834597370,
       "what": "no-mirror",
       "why": "the mirror is on the gate's worker, and there is another one now"
     },
     {
       "machine": "redis",
-      "at": 1798830877297,
+      "at": 1798834599573,
       "what": "mirrored",
       "on": "two"
     }

@@ -1,21 +1,21 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
-  "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+  "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
   "about": {
-    "date": "2027-01-01T19:12:18.394Z",
-    "run": "53184993698.1",
+    "date": "2027-01-01T20:13:44.597Z",
+    "run": "53192475825.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+      "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
       "changed": false,
       "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
     },
     "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "processor": "AMD EPYC 9V74 80-Core Processor",
     "processors": 4,
-    "memory_mib": 15982
+    "memory_mib": 15983
   },
   "software": "redis 7.4, nothing on disk",
   "workers": 3,
@@ -24,14 +24,14 @@
   "gate_on": "one",
   "clients_on": "three",
   "new_gate_on": "three",
-  "worker_dead_ms": 27949,
-  "new_gate_ms": 36135,
-  "new_point_ms": 36269,
+  "worker_dead_ms": 23180,
+  "new_gate_ms": 35955,
+  "new_point_ms": 36077,
   "verdict": {
     "ok": true,
-    "answers": 11721,
-    "acknowledged_writes": 10644,
-    "counted": 4841,
+    "answers": 14614,
+    "acknowledged_writes": 13275,
+    "counted": 6036,
     "lost": 0,
     "forgotten": 0,
     "unanswered": 8,
@@ -40,12 +40,12 @@
     "broken": 0,
     "breaks": 8,
     "wrong": {},
-    "longest_wait_s": 36.2,
-    "answers_per_second": 254
+    "longest_wait_s": 36.185,
+    "answers_per_second": 318
   },
   "history": {
     "file": "gate-worker.history.json.gz",
-    "sha256": "df99b660e92f78fd2bb86c3405fae7030cd8d67863601f5b9d324f6df9ea2b28"
+    "sha256": "394dce03d77f55c07e9bdc0819970d888db6e1a85d177e31de0b7ae3a41951b1"
   },
   "setbacks": []
 }

@@ -1,21 +1,21 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
-  "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+  "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
   "about": {
-    "date": "2027-01-01T19:15:52.162Z",
-    "run": "53184993698.1",
+    "date": "2027-01-01T20:17:14.580Z",
+    "run": "53192475825.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
+      "commit": "0370007f8baf79fc94352db6cebb456a2f1733fe",
       "changed": false,
       "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
     },
     "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": null,
-    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processor": "Intel(R) Xeon(R) 6973P-C",
     "processors": 4,
-    "memory_mib": 15983
+    "memory_mib": 15982
   },
   "software": "redis 7.4, nothing on disk",
   "workers": 3,
@@ -30,7 +30,7 @@
         "the gate's mirror",
         "the other keeper"
       ],
-      "back_ms": 4445,
+      "back_ms": 3555,
       "another_keeper": false
     },
     {
@@ -41,7 +41,7 @@
         "its gate",
         "the keeper at work"
       ],
-      "back_ms": 31374,
+      "back_ms": 29726,
       "another_keeper": true
     },
     {
@@ -52,7 +52,7 @@
         "its gate",
         "the keeper at work"
       ],
-      "back_ms": 28397,
+      "back_ms": 24901,
       "another_keeper": true
     },
     {
@@ -63,7 +63,7 @@
         "its gate",
         "the keeper at work"
       ],
-      "back_ms": 31518,
+      "back_ms": 32304,
       "another_keeper": true
     },
     {
@@ -74,7 +74,7 @@
         "its gate",
         "the keeper at work"
       ],
-      "back_ms": 27315,
+      "back_ms": 26296,
       "another_keeper": true
     },
     {
@@ -85,16 +85,16 @@
         "its gate",
         "the keeper at work"
       ],
-      "back_ms": 32290,
+      "back_ms": 26740,
       "another_keeper": true
     }
   ],
   "left": [],
   "verdict": {
     "ok": true,
-    "answers": 99470,
-    "acknowledged_writes": 90430,
-    "counted": 41107,
+    "answers": 75848,
+    "acknowledged_writes": 68951,
+    "counted": 31343,
     "lost": 0,
     "forgotten": 0,
     "unanswered": 0,
@@ -103,136 +103,112 @@
     "broken": 0,
     "breaks": 0,
     "wrong": {},
-    "longest_wait_s": 32.193,
-    "answers_per_second": 392
+    "longest_wait_s": 32.104,
+    "answers_per_second": 341
   },
   "history": {
     "file": "inside.history.json.gz",
-    "sha256": "defda711f6f77ef31e1e10dfbbaf497faf027e45393b18cdb6b06d28a878e30f"
+    "sha256": "ec4f70ddd7c1926f83c53a1b397583871f73b28fe98c4c5c1d11dacd7cd3d5e3"
   },
   "setbacks": [
     {
       "machine": "redis",
-      "at": 1798830696554,
-      "what": "no-point",
-      "why": "gate ctl mark-begin: the machine does not answer"
-    },
-    {
-      "machine": "redis",
-      "at": 1798830696658,
+      "at": 1798834412648,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "redis",
-      "at": 1798830747306,
+      "at": 1798834454368,
       "what": "gate-lost",
       "why": "the gate's machine is lost: the machine's worker, or init in the machine, does not answer"
     },
     {
       "machine": "redis",
-      "at": 1798830748360,
+      "at": 1798834455033,
       "what": "gate-back",
       "on": "one",
-      "took": 1054
+      "took": 665
     },
     {
       "machine": "redis",
-      "at": 1798830748522,
+      "at": 1798834455145,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830750160,
-      "what": "staffed",
-      "on": [
-        "one",
-        "one"
-      ]
-    },
-    {
-      "machine": "redis",
-      "at": 1798830790898,
+      "at": 1798834490929,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830791899,
+      "at": 1798834491615,
       "what": "gate-back",
       "on": "two",
-      "took": 1001
+      "took": 685
     },
     {
       "machine": "redis",
-      "at": 1798830792111,
+      "at": 1798834491801,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830837634,
-      "what": "gate-lost",
-      "why": "the gate's machine is lost: gate ctl status: the machine's worker, or init in the machine, does not answer"
-    },
-    {
-      "machine": "redis",
-      "at": 1798830838653,
-      "what": "gate-back",
-      "on": "one",
-      "took": 1019
-    },
-    {
-      "machine": "redis",
-      "at": 1798830838783,
-      "what": "lost",
-      "why": "it was lost before this keeper looked"
-    },
-    {
-      "machine": "redis",
-      "at": 1798830880916,
+      "at": 1798834540534,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830881962,
+      "at": 1798834541395,
+      "what": "gate-back",
+      "on": "one",
+      "took": 861
+    },
+    {
+      "machine": "redis",
+      "at": 1798834541497,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis",
+      "at": 1798834581191,
+      "what": "gate-lost",
+      "why": "the gate's worker is gone"
+    },
+    {
+      "machine": "redis",
+      "at": 1798834581997,
       "what": "gate-back",
       "on": "two",
-      "took": 1046
+      "took": 804
     },
     {
       "machine": "redis",
-      "at": 1798830882144,
+      "at": 1798834582111,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     },
     {
       "machine": "redis",
-      "at": 1798830883796,
-      "what": "staffed",
-      "on": [
-        "two",
-        "two"
-      ]
-    },
-    {
-      "machine": "redis",
-      "at": 1798830928681,
+      "at": 1798834620334,
       "what": "gate-lost",
       "why": "the gate's worker is gone"
     },
     {
       "machine": "redis",
-      "at": 1798830929971,
+      "at": 1798834621119,
       "what": "gate-back",
       "on": "one",
-      "took": 1290
+      "took": 785
     },
     {
       "machine": "redis",
-      "at": 1798830930100,
+      "at": 1798834621288,
       "what": "lost",
       "why": "it was lost before this keeper looked"
     }

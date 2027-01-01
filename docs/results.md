@@ -3,7 +3,7 @@
 Everything here happened on real Virtax. The clients know an address and nothing else. They ask, write down what they are told and when, and connect again only where it says so.
 
 <!-- from -->
-The figures come from the runs [53184993698](https://github.com/devprashant19/TwinCut/actions/runs/53184993698), [53173517108](https://github.com/devprashant19/TwinCut/actions/runs/53173517108), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 or 0.1.30 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. `python3 proof/check.py evidence/live/` judges the 43 histories that are kept there once more, on any computer with Python. The older runs kept none. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
+The figures come from the runs [53184993698](https://github.com/devprashant19/TwinCut/actions/runs/53184993698), [53192475825](https://github.com/devprashant19/TwinCut/actions/runs/53192475825), [53192426883](https://github.com/devprashant19/TwinCut/actions/runs/53192426883), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 or 0.1.30 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. `python3 proof/check.py evidence/live/` judges the 43 histories that are kept there once more, on any computer with Python. The older runs kept none. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
 <!-- /from -->
 
 - [Killed in four ways](#killed-in-four-ways)
@@ -98,14 +98,14 @@ The same cluster. A small machine on another worker has the log, and we took the
 
 | What happened to the worker | What was on it | The gate came back on | Clients had their answers again after |
 | --- | --- | --- | ---: |
-| killed | the gate | two | 30.8 s |
-| cut off from the network | the gate and the machine | one | 23.6 s |
-| killed | the gate and the machine | two | 25.6 s |
-| cut off from the network | the gate and the machine | one | 28.0 s |
-| killed | the gate and the machine | two | 30.2 s |
-| cut off from the network | the gate and the machine | one | 29.9 s |
+| killed | the gate | two | 23.5 s |
+| cut off from the network | the gate and the machine | one | 25.7 s |
+| killed | the gate and the machine | two | 30.5 s |
+| cut off from the network | the gate and the machine | one | 30.5 s |
+| killed | the gate and the machine | two | 25.3 s |
+| cut off from the network | the gate and the machine | one | 26.2 s |
 
-Eight clients that never connect again: 161,838 writes told, 0 gone, 0 doubled, 0 connections broken.
+Eight clients that never connect again: 156,519 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /gates -->
 
 ## Nobody outside
@@ -115,60 +115,68 @@ The same cluster again. The command that keeps the machine has ended, and what g
 
 | What happened to the worker | What was on it | All of it was back after |
 | --- | --- | ---: |
-| killed | the machine, the gate's mirror, the other keeper | 4.4 s |
-| killed | the machine, its gate, the keeper at work | 31.4 s |
-| cut off from the network | the machine, its gate, the keeper at work | 28.4 s |
-| cut off from the network | the machine, its gate, the keeper at work | 31.5 s |
-| killed | the machine, its gate, the keeper at work | 27.3 s |
-| killed | the machine, its gate, the keeper at work | 32.3 s |
+| killed | the machine, the gate's mirror, the other keeper | 3.6 s |
+| killed | the machine, its gate, the keeper at work | 29.7 s |
+| cut off from the network | the machine, its gate, the keeper at work | 24.9 s |
+| cut off from the network | the machine, its gate, the keeper at work | 32.3 s |
+| killed | the machine, its gate, the keeper at work | 26.3 s |
+| killed | the machine, its gate, the keeper at work | 26.7 s |
 
-The keeper at work was lost 5 times, and the other one went on. Eight clients that never connect again: 90,430 writes told, 0 gone, 0 doubled, 0 connections broken.
+The keeper at work was lost 5 times, and the other one went on. Eight clients that never connect again: 68,951 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /inside -->
 
 ## On separate servers
 
 <!-- apart -->
-The containers above share a kernel, a processor and a cable. So we did it again with servers that share none of these: runners of GitHub in 1 of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). `ctl` has the control node and the storage pool, so every point goes there, and every copy comes from there:
+The containers above share a kernel, a processor and a cable. So we did it again with servers that share none of these: runners of GitHub in 2 of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). `ctl` has the control node and the storage pool, so every point goes there, and every copy comes from there:
 
 | Server | Region | Processor | Round trip to the others |
 | --- | --- | --- | --- |
-| ctl | eastus | AMD EPYC 7763 64-Core Processor | one 1 ms, two 1 ms, three 1 ms |
-| one | eastus | AMD EPYC 7763 64-Core Processor | ctl 1 ms, two 1 ms, three 1 ms |
-| two | eastus | AMD EPYC 7763 64-Core Processor | ctl 1 ms, one 1 ms, three 1 ms |
-| three | eastus | AMD EPYC 9V74 80-Core Processor | ctl 1 ms, one 1 ms, two 1 ms |
+| ctl | eastus | Intel(R) Xeon(R) 6973P-C | one 6 ms, two 1 ms, three 6 ms |
+| one | eastus2 | AMD EPYC 7763 64-Core Processor | ctl 6 ms, two 6 ms, three 0 ms |
+| two | eastus | AMD EPYC 7763 64-Core Processor | ctl 1 ms, one 5 ms, three 5 ms |
+| three | eastus2 | AMD EPYC 9V45 96-Core Processor | ctl 6 ms, one 0 ms, two 6 ms |
 
 Virtax calls a server dead after 30 s here, as it does unless you say otherwise. In an earlier run three servers were reset instead, and one of them never started again, so here they are cut off. We took the server away that the machine was on:
 
 | What happened to the server | The machine was on | It came back on | after | from a point that was |
 | --- | --- | --- | ---: | ---: |
-| cut off from the network | two | one | 4.8 s | 3.0 s old |
-| cut off from the network | one | two | 5.6 s | 4.6 s old |
-| cut off from the network | two | one | 4.4 s | 3.0 s old |
-| cut off from the network | one | two | 5.6 s | 4.4 s old |
-| cut off from the network | two | one | 6.6 s | 4.5 s old |
-| cut off from the network | one | two | 4.7 s | 3.3 s old |
-| cut off from the network | two | one | 2.7 s | 1.0 s old |
-| cut off from the network | one | two | 2.8 s | 0.9 s old |
-| cut off from the network | two | one | 2.8 s | 0.9 s old |
-| cut off from the network | one | two | 5.6 s | 4.0 s old |
-| cut off from the network | two | one | 3.1 s | 0.9 s old |
-| cut off from the network | one | two | 4.8 s | 2.7 s old |
+| cut off from the network | two | one | 2.6 s | 3.6 s old |
+| cut off from the network | one | two | 8.5 s | 1.3 s old |
+| cut off from the network | two | one | 2.8 s | 2.4 s old |
+| cut off from the network | one | three | 5.8 s | 3.8 s old |
+| stayed, and the machine was removed | three | one | 3.3 s | 1.9 s old |
+| cut off from the network | one | three | 3.5 s | 2.2 s old |
+| stayed, and the machine was removed | three | one | 2.9 s | 1.5 s old |
+| cut off from the network | one | three | 3.6 s | 2.3 s old |
+| stayed, and the machine was removed | three | one | 3.1 s | 1.5 s old |
+| cut off from the network | one | three | 3.9 s | 3.7 s old |
+| stayed, and the machine was removed | three | one | 5.1 s | 3.2 s old |
+| cut off from the network | one | three | 4.2 s | 2.7 s old |
+| stayed, and the machine was removed | three | one | 4.1 s | 2.6 s old |
+| cut off from the network | one | three | 4.0 s | 2.2 s old |
+| stayed, and the machine was removed | three | one | 4.4 s | 2.6 s old |
+| cut off from the network | one | three | 4.4 s | 3.3 s old |
+| stayed, and the machine was removed | three | one | 6.1 s | 3.8 s old |
+| cut off from the network | one | three | 4.2 s | 3.1 s old |
+| stayed, and the machine was removed | three | one | 5.7 s | 3.4 s old |
+| cut off from the network | one | three | 4.5 s | 2.0 s old |
 
-Eight clients that never connect again: 42,896 writes told, 0 gone, 0 doubled, 0 connections broken. Then the one that the gate was on, with the log on another one:
+Eight clients that never connect again: 101,043 writes told, 0 gone, 0 doubled, 0 connections broken. Then the one that the gate was on, with the log on another one:
 
 | What happened to the server | What was on it | The gate came back on | Clients had their answers again after |
 | --- | --- | --- | ---: |
-| cut off from the network | the gate | two | 23.9 s |
-| cut off from the network | the gate and the machine | one | 30.0 s |
-| cut off from the network | the gate and the machine | two | 28.9 s |
-| cut off from the network | the gate and the machine | one | 29.1 s |
-| cut off from the network | the gate and the machine | two | 29.9 s |
-| cut off from the network | the gate and the machine | one | 28.8 s |
-| cut off from the network | the gate and the machine | two | 30.0 s |
-| cut off from the network | the gate and the machine | one | 27.5 s |
-| powered off for good | the gate and the machine | two | 31.7 s |
+| cut off from the network | the gate | two | 23.2 s |
+| cut off from the network | the gate and the machine | one | 28.9 s |
+| cut off from the network | the gate and the machine | two | 31.8 s |
+| cut off from the network | the gate and the machine | one | 24.9 s |
+| cut off from the network | the gate and the machine | two | 24.4 s |
+| cut off from the network | the gate and the machine | one | 29.2 s |
+| cut off from the network | the gate and the machine | two | 32.9 s |
+| cut off from the network | the gate and the machine | one | 33.4 s |
+| powered off for good | the gate and the machine | two | 33.6 s |
 
-Eight other clients: 173,216 writes told, 0 gone, 0 doubled, 0 connections broken. A server that was powered off did not come back, and the next machine and gate were made without it.
+Eight other clients: 116,967 writes told, 0 gone, 0 doubled, 0 connections broken. A server that was powered off did not come back, and the next machine and gate were made without it.
 <!-- /apart -->
 
 ## Parts of TwinCut killed
@@ -237,7 +245,7 @@ Redis is in use, and its clients are connected to it. Then `keep --in-place` put
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `--turns strict` | 9 | 0 | 1.3 s | 6 | 0.5 to 2.0 s | 65,578 | 0 | 0 |
 | `--turns queued` | 9 | 0 | 1.2 s | 6 | 0.3 to 1.3 s | 21,720 | 0 | 0 |
-| with `--mirror` | 9 | 0 | 0.9 s | 4 | 1.3 to 2.4 s | 33,986 | 0 | 0 |
+| with `--mirror` | 9 | 0 | 1.4 s | 4 | 0.8 to 2.3 s | 42,608 | 0 | 0 |
 
 The judge begins with the first answer, which the machine gave before there was a gate.
 <!-- /in-place -->

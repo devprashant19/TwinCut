@@ -35,10 +35,10 @@ Eight clients that never connect again write to Redis while we take something aw
 | [The machine, with many requests in it at once (`--turns queued`)](docs/results.md#many-requests-at-once) | 12 | 1.0 s | 21,150 | 0 | 0 | 0 | 1.2 s |
 | [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 2.0 s | 43,637 | 0 | 0 | 0 | 2.0 s |
 | [The same, with a second machine on another worker](docs/results.md#the-whole-worker-gone) | 6 | 0.7 s | 56,677 | 0 | 0 | 0 | 2.5 s |
-| [The worker of the gate, with the log on another one (`--mirror`)](docs/results.md#the-gates-worker-gone) | 6 | 29.9 s | 161,838 | 0 | 0 | 0 | 30.7 s |
-| [The server of the machine, on servers that are really apart](docs/results.md#on-separate-servers) | 12 | 4.8 s | 42,896 | 0 | 0 | 0 | 6.4 s |
-| [The server of the gate, on servers that are really apart (`--mirror`)](docs/results.md#on-separate-servers) | 9 | 29.1 s | 173,216 | 0 | 0 | 0 | 31.5 s |
-| [Either of two workers that all of TwinCut is on (`--in-cluster`)](docs/results.md#nobody-outside) | 6 | 31.4 s | 90,430 | 0 | 0 | 0 | 32.2 s |
+| [The worker of the gate, with the log on another one (`--mirror`)](docs/results.md#the-gates-worker-gone) | 6 | 26.2 s | 156,519 | 0 | 0 | 0 | 30.5 s |
+| [The server of the machine, on servers that are really apart](docs/results.md#on-separate-servers) | 20 | 4.2 s | 101,043 | 0 | 0 | 0 | 8.2 s |
+| [The server of the gate, on servers that are really apart (`--mirror`)](docs/results.md#on-separate-servers) | 9 | 29.2 s | 116,967 | 0 | 0 | 0 | 33.3 s |
+| [Either of two workers that all of TwinCut is on (`--in-cluster`)](docs/results.md#nobody-outside) | 6 | 26.7 s | 68,951 | 0 | 0 | 0 | 32.1 s |
 | *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 73,223 | 18,609 | 18,609 | 88 | 2.0 s |
 <!-- /summary -->
 
