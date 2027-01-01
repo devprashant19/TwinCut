@@ -15,7 +15,7 @@ const name = apart ? "servers-gates" : "gates";
 const cloud = await Cloud.open("gates");
 const calls = new Calls(cloud.client);
 const servers = who();
-const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15), asked_for: rounds };
+const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 30), asked_for: rounds };
 const lost: { how: string; both: boolean; from: string; to: string; gate_ms: number; back_ms: number; worker_dead_ms?: number }[] = [];
 /** How often `stranger.py` was turned away, and how often it was told something. */
 type Refused = Record<"old_greeting" | "wrong_key" | "said_nothing" | "told" | "not_there", number>;

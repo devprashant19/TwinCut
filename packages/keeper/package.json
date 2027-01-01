@@ -16,6 +16,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "virtax": "0.1.29"
+    "virtax": "0.1.30"
   }
 }

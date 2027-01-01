@@ -45,8 +45,8 @@ importers:
         specifier: ^8.19.0
         version: 8.78.0(eslint@9.39.5)(typescript@5.9.3)
       virtax:
-        specifier: 0.1.29
-        version: 0.1.29
+        specifier: 0.1.30
+        version: 0.1.30
       vitest:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.8)
@@ -57,8 +57,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/keeper
       virtax:
-        specifier: 0.1.29
-        version: 0.1.29
+        specifier: 0.1.30
+        version: 0.1.30
     devDependencies:
       esbuild:
         specifier: ^0.28.0
@@ -212,14 +212,14 @@ importers:
         specifier: workspace:*
         version: link:../telemetry
       virtax:
-        specifier: 0.1.29
-        version: 0.1.29
+        specifier: 0.1.30
+        version: 0.1.30
 
   packages/keeper:
     dependencies:
       virtax:
-        specifier: 0.1.29
-        version: 0.1.29
+        specifier: 0.1.30
+        version: 0.1.30
 
 packages:
 
@@ -2122,8 +2122,8 @@ packages:
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
 
-  virtax@0.1.29:
-    resolution: {integrity: sha512-W96eJaBGX4VGbwEw/Jf5d9of0tPtO8noWZAsXmZBt3/ZWtBW4hyjNG3fmAx/C5UPHz7rEobiPIC4FIB1Uw0lTQ==}
+  virtax@0.1.30:
+    resolution: {integrity: sha512-WgpQYQmJMz19eRDft7HBl2QezDIFw7ZiX3A+7+IFuC9+iNXtdclhxcBA1RNgazzNjlR8oQZg6Brgyn4itP8zkQ==}
     engines: {node: '>=22'}
 
   vite-node@2.1.9:
@@ -3904,7 +3904,7 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  virtax@0.1.29:
+  virtax@0.1.30:
     dependencies:
       '@grpc/grpc-js': 1.14.7
 

@@ -10,8 +10,8 @@
 set -euo pipefail
 . "$(dirname "$0")/shared.sh"
 work=${VIRTAX_WORK:-$HOME/virtax-cluster}
-# How long a worker is silent before the cluster calls it dead, in seconds. Virtax takes 30 unless told.
-dead_after=${DEAD_AFTER:-15}
+# How long a worker is silent before the cluster calls it dead, in seconds. Virtax takes 30 unless told, and no less.
+dead_after=${DEAD_AFTER:-}
 workers=(one two three)
 
 # The host's end of the cable to a server.

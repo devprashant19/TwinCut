@@ -1,5 +1,5 @@
 # What cluster.sh and servers.sh have in common. They read this file; it does nothing by itself.
-version=${VIRTAX_VERSION:-0.1.29}
+version=${VIRTAX_VERSION:-0.1.30}
 base=https://storage.googleapis.com/virtax-releases
 installer=virtax-install-linux-x86_64
 declare -A at=([ctl]=172.30.0.11 [one]=172.30.0.21 [two]=172.30.0.22 [three]=172.30.0.23)

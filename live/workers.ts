@@ -19,7 +19,7 @@ const calls = new Calls(cloud.client);
 const servers = who();
 // About twice the longest wait in any run so far, in seconds.
 const limit = apart ? 80 : 30;
-const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15), asked_for: rounds, longest_wait_limit_s: limit };
+const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 30), asked_for: rounds, longest_wait_limit_s: limit };
 const lost: { how: string; from: string; to: string | undefined; back_ms: number; point_age_ms: number; refused_first: number; worker_dead_ms?: number }[] = [];
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 let code = 1;

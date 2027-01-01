@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@twincut/keeper": "workspace:*",
-    "virtax": "0.1.29"
+    "virtax": "0.1.30"
   },
   "devDependencies": {
     "esbuild": "^0.28.0"

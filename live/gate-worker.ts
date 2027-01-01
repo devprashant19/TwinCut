@@ -48,7 +48,7 @@ class Loop {
 
 const cloud = await Cloud.open("gate-worker");
 const calls = new Calls(cloud.client);
-const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15) };
+const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 30) };
 let loop: Loop | undefined;
 let code = 1;
 try {
