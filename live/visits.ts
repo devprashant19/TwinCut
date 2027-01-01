@@ -32,7 +32,7 @@ try {
   const people = await cloud.machine("visitors", image, ["sleep", "infinity"], { memory: 1024 * MIB });
   await cloud.put(people, { "/visitors.mjs": "./shop/visitors.mjs" });
 
-  const kept = await Watched.keep(cloud, "door", { ports: [8080], excuse: ["http-date"] }, { every: 4000, keep: 3 });
+  const kept = await Watched.keep(cloud, "door", { ports: [8080], excuse: ["http-date"] }, { every: 2000, keep: 3 });
   const load = cloud.sh(people, `node /visitors.mjs ${kept.address}:8080 ${visitors} ${rate} /done >/told.json`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
