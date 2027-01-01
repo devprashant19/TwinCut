@@ -3,7 +3,7 @@
 Everything here happened on real Virtax. The clients know an address and nothing else. They ask, write down what they are told and when, and connect again only where it says so.
 
 <!-- from -->
-The figures come from the runs [53157311922](https://github.com/devprashant19/TwinCut/actions/runs/53157311922), [53157981753](https://github.com/devprashant19/TwinCut/actions/runs/53157981753), [53121425929](https://github.com/devprashant19/TwinCut/actions/runs/53121425929), [53157929492](https://github.com/devprashant19/TwinCut/actions/runs/53157929492), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 or 0.1.29 or 0.1.30 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. `python3 proof/check.py evidence/live/` judges the 42 histories that are kept there once more, on any computer with Python. The older runs kept none. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
+The figures come from the runs [53177046775](https://github.com/devprashant19/TwinCut/actions/runs/53177046775), [53121425929](https://github.com/devprashant19/TwinCut/actions/runs/53121425929), [53173608084](https://github.com/devprashant19/TwinCut/actions/runs/53173608084), [53173517108](https://github.com/devprashant19/TwinCut/actions/runs/53173517108), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 or 0.1.29 or 0.1.30 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. `python3 proof/check.py evidence/live/` judges the 43 histories that are kept there once more, on any computer with Python. The older runs kept none. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
 <!-- /from -->
 
 - [Killed in four ways](#killed-in-four-ways)
@@ -33,27 +33,27 @@ Redis with nothing on disk, eight clients that each ask at most 150 times in a s
 |  | TwinCut | An ordinary restore |
 | --- | ---: | ---: |
 | Times the machine was lost | 12 | 12 |
-| Writes that clients were told of | 82,421 | 65,863 |
-| Values of a shared counter that they were told | 37,465 | 29,942 |
-| of those, gone afterwards | **0** | 11,848 |
-| given to two clients | **0** | 11,848 |
-| Connections broken | **0** of 8 | 72, all 8 at a time |
-| Longest wait for an answer | 2.4 s | 3.1 s |
+| Writes that clients were told of | 56,426 | 64,483 |
+| Values of a shared counter that they were told | 25,650 | 29,321 |
+| of those, gone afterwards | **0** | 14,562 |
+| given to two clients | **0** | 14,562 |
+| Connections broken | **0** of 8 | 88, all 8 at a time |
+| Longest wait for an answer | 1.9 s | 3.1 s |
 
-From the moment the machine was killed until its clients had it back took 1.0 to 2.4 s. The points it came back from were 1.2 to 4.4 s old, and the copies went through the log 4.6 times as fast as it was written. More was written in the other column because no gate stood in the way ([what it costs](#what-it-costs)).
+From the moment the machine was killed until its clients had it back took 0.6 to 1.9 s. The points it came back from were 1.1 to 3.9 s old, and the copies went through the log 5.8 times as fast as it was written. More was written in the other column because no gate stood in the way ([what it costs](#what-it-costs)).
 
 **With as much load as the gate lets through**, the copy has more to catch up on. Here the same clients ask again as soon as they have an answer, and points are 30 s apart, as they are if you do not say otherwise:
 
 | What was done | The point was | Back after | of that, going through the log |
 | --- | ---: | ---: | ---: |
-| kernel panic | 1.5 s old | 1.9 s | 0.8 s |
-| hypervisor killed | 4.9 s old | 4.0 s | 3.2 s |
-| removed | 3.5 s old | 2.7 s | 2.3 s |
-| reset | 0.6 s old | 1.1 s | 0.0 s |
-| kernel panic | 3.7 s old | 3.5 s | 2.4 s |
-| hypervisor killed | 3.0 s old | 2.7 s | 1.9 s |
+| kernel panic | 6.4 s old | 5.6 s | 4.5 s |
+| hypervisor killed | 3.1 s old | 2.6 s | 1.8 s |
+| removed | 1.2 s old | 1.1 s | 0.8 s |
+| reset | 3.2 s old | 3.1 s | 2.0 s |
+| kernel panic | 2.2 s old | 2.5 s | 1.3 s |
+| hypervisor killed | 2.8 s old | 2.5 s | 1.6 s |
 
-1,017,152 writes told, 0 gone, 0 doubled, 0 connections broken. The copies went through the log 1.6 times as fast as it was written, and the longest wait for an answer was 4.0 s. If that is too long, take points more often with `--every`, or say with `--pause` how long it may be.
+908,014 writes told, 0 gone, 0 doubled, 0 connections broken. The copies went through the log 1.6 times as fast as it was written, and the longest wait for an answer was 5.5 s. If that is too long, take points more often with `--every`, or say with `--pause` how long it may be.
 
 **300 times in a row.** In a run of its own, with at most 15 rounds of requests a second from each, eight clients kept their eight connections while the machine was lost 300 times in the same four ways: 686,064 writes told, 0 gone, 0 doubled, 0 connections broken. Half of the losses were over within 1.0 s of the kill, and the longest took 2.0 s. No client waited longer than 1.9 s for an answer.
 <!-- /redis -->
@@ -61,15 +61,15 @@ From the moment the machine was killed until its clients had it back took 1.0 to
 ## With a second machine
 
 <!-- second -->
-The same Redis, clients and ways to die. A second machine does everything again beside the first one, and the gate gives it the first one's place. 12 losses, back 0.13 to 0.25 s after the kill. 83,913 writes told, 0 gone, 0 doubled, 0 connections broken. No client waited longer than 0.12 s for an answer.
+The same Redis, clients and ways to die. A second machine does everything again beside the first one, and the gate gives it the first one's place. 12 losses, back 0.15 to 0.34 s after the kill. 63,947 writes told, 0 gone, 0 doubled, 0 connections broken. No client waited longer than 0.15 s for an answer.
 <!-- /second -->
 
 ## Many requests at once
 
 <!-- crowd -->
-With `--turns queued` the machine has the requests of all clients at once, in an order that a copy takes them in again. 12 losses, back 0.4 to 1.4 s after the kill. 21,315 writes told, 0 gone, 0 doubled, 0 connections broken.
+With `--turns queued` the machine has the requests of all clients at once, in an order that a copy takes them in again. 12 losses, back 0.4 to 1.8 s after the kill. 73,454 writes told, 0 gone, 0 doubled, 0 connections broken.
 
-With as much load as the gate lets through, the clients had 7,026 answers in a second instead of 8,426 with strict turns, in another run on another server. 6 losses, back 1.0 to 3.7 s after the kill, from points that were 0.7 to 22.5 s old. 880,198 writes told, 0 gone, 0 doubled, 0 connections broken.
+With as much load as the gate lets through, the clients had 5,407 answers in a second instead of 7,268 with strict turns, in another run on another server. 6 losses, back 3.0 to 4.3 s after the kill, from points that were 4.8 to 7.5 s old. 713,682 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /crowd -->
 
 ## The whole worker gone
@@ -79,16 +79,16 @@ A Virtax cluster of 3 workers, with the machine and its gate kept apart. We took
 
 | What happened to the worker | The machine was on | It came back on | after | from a point that was |
 | --- | --- | --- | ---: | ---: |
-| killed | two | three | 1.1 s | 0.7 s old |
-| cut off from the network | three | two | 1.6 s | 3.0 s old |
-| killed | two | three | 1.5 s | 2.6 s old |
-| cut off from the network | three | two | 2.0 s | 4.4 s old |
-| killed | two | three | 1.8 s | 3.9 s old |
-| cut off from the network | three | two | 1.7 s | 3.1 s old |
+| killed | two | three | 2.6 s | 3.2 s old |
+| cut off from the network | three | two | 1.5 s | 0.8 s old |
+| killed | two | three | 2.4 s | 3.2 s old |
+| cut off from the network | three | two | 2.7 s | 3.6 s old |
+| killed | two | three | 1.5 s | 1.1 s old |
+| cut off from the network | three | two | 2.8 s | 4.7 s old |
 
-Eight clients that never connect again: 59,863 writes told, 0 gone, 0 doubled, 0 connections broken. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client. Virtax calls a worker dead after 30 s here, as it does unless you say otherwise, and the copy does not wait for that.
+Eight clients that never connect again: 59,420 writes told, 0 gone, 0 doubled, 0 connections broken. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client. Virtax calls a worker dead after 30 s here, as it does unless you say otherwise, and the copy does not wait for that.
 
-With a second machine on the third worker: 6 losses, back 0.18 to 0.29 s after the kill, 51,668 writes told, 0 gone, 0 doubled, 0 connections broken.
+With a second machine on the third worker: 6 losses, back 0.23 to 1.71 s after the kill, 72,500 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /workers -->
 
 ## The gate's worker gone
@@ -98,14 +98,14 @@ The same cluster. A small machine on another worker has the log, and we took the
 
 | What happened to the worker | What was on it | The gate came back on | Clients had their answers again after |
 | --- | --- | --- | ---: |
-| killed | the gate | two | 25.6 s |
-| cut off from the network | the gate and the machine | one | 31.2 s |
-| killed | the gate and the machine | two | 26.3 s |
-| cut off from the network | the gate and the machine | one | 30.7 s |
-| killed | the gate and the machine | two | 24.9 s |
-| cut off from the network | the gate and the machine | one | 29.6 s |
+| killed | the gate | two | 31.3 s |
+| cut off from the network | the gate and the machine | one | 23.9 s |
+| killed | the gate and the machine | two | 26.9 s |
+| cut off from the network | the gate and the machine | one | 27.2 s |
+| killed | the gate and the machine | two | 27.7 s |
+| cut off from the network | the gate and the machine | one | 31.1 s |
 
-Eight clients that never connect again: 140,410 writes told, 0 gone, 0 doubled, 0 connections broken.
+Eight clients that never connect again: 160,882 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /gates -->
 
 ## Nobody outside
@@ -115,46 +115,60 @@ The same cluster again. The command that keeps the machine has ended, and what g
 
 | What happened to the worker | What was on it | All of it was back after |
 | --- | --- | ---: |
-| killed | the machine, the gate's mirror, the other keeper | 4.5 s |
-| killed | the machine, its gate, the keeper at work | 31.3 s |
-| cut off from the network | the machine, its gate, the keeper at work | 24.6 s |
+| killed | the machine, the gate's mirror, the other keeper | 4.4 s |
+| killed | the machine, its gate, the keeper at work | 30.9 s |
 | cut off from the network | the machine, its gate, the keeper at work | 28.3 s |
-| killed | the machine, its gate, the keeper at work | 26.8 s |
-| killed | the machine, its gate, the keeper at work | 32.3 s |
+| cut off from the network | the machine, its gate, the keeper at work | 30.4 s |
+| killed | the machine, its gate, the keeper at work | 29.1 s |
+| killed | the machine, its gate, the keeper at work | 30.7 s |
 
-The keeper at work was lost 5 times, and the other one went on. Eight clients that never connect again: 85,615 writes told, 0 gone, 0 doubled, 0 connections broken.
+The keeper at work was lost 5 times, and the other one went on. Eight clients that never connect again: 89,146 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /inside -->
 
 ## On separate servers
 
 <!-- apart -->
-The containers above share a kernel, a processor and a cable. So we did it again with servers that share none of these: runners of GitHub in 3 of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). `ctl` has the control node and the storage pool, so every point goes there, and every copy comes from there:
+The containers above share a kernel, a processor and a cable. So we did it again with servers that share none of these: runners of GitHub in 1 of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). `ctl` has the control node and the storage pool, so every point goes there, and every copy comes from there:
 
 | Server | Region | Processor | Round trip to the others |
 | --- | --- | --- | --- |
-| ctl | eastus | AMD EPYC 7763 64-Core Processor | one 16 ms, two 6 ms, three 1 ms |
-| one | EastUS3 | INTEL(R) XEON(R) PLATINUM 8573C | ctl 16 ms, two 11 ms, three 16 ms |
-| two | eastus2 | INTEL(R) XEON(R) PLATINUM 8573C | ctl 6 ms, one 11 ms, three 6 ms |
-| three | eastus | Intel(R) Xeon(R) 6973P-C | ctl 2 ms, one 16 ms, two 6 ms |
+| ctl | eastus | AMD EPYC 7763 64-Core Processor | one 1 ms, two 1 ms, three 1 ms |
+| one | eastus | AMD EPYC 7763 64-Core Processor | ctl 1 ms, two 1 ms, three 1 ms |
+| two | eastus | AMD EPYC 7763 64-Core Processor | ctl 1 ms, one 1 ms, three 1 ms |
+| three | eastus | AMD EPYC 9V74 80-Core Processor | ctl 1 ms, one 1 ms, two 1 ms |
 
 Virtax calls a server dead after 30 s here, as it does unless you say otherwise. In an earlier run three servers were reset instead, and one of them never started again, so here they are cut off. We took the server away that the machine was on:
 
 | What happened to the server | The machine was on | It came back on | after | from a point that was |
 | --- | --- | --- | ---: | ---: |
-| cut off from the network | two | one | 12.8 s | 4.3 s old |
-| cut off from the network | one | two | 2.5 s | 2.4 s old |
-| cut off from the network | two | one | 4.7 s | 1.4 s old |
+| cut off from the network | two | one | 4.8 s | 3.0 s old |
+| cut off from the network | one | two | 5.6 s | 4.6 s old |
+| cut off from the network | two | one | 4.4 s | 3.0 s old |
+| cut off from the network | one | two | 5.6 s | 4.4 s old |
+| cut off from the network | two | one | 6.6 s | 4.5 s old |
+| cut off from the network | one | two | 4.7 s | 3.3 s old |
+| cut off from the network | two | one | 2.7 s | 1.0 s old |
+| cut off from the network | one | two | 2.8 s | 0.9 s old |
+| cut off from the network | two | one | 2.8 s | 0.9 s old |
+| cut off from the network | one | two | 5.6 s | 4.0 s old |
+| cut off from the network | two | one | 3.1 s | 0.9 s old |
+| cut off from the network | one | two | 4.8 s | 2.7 s old |
 
-Eight clients that never connect again: 2,152 writes told, 0 gone, 0 doubled, 0 connections broken. Then the one that the gate was on, with the log on another one:
+Eight clients that never connect again: 42,896 writes told, 0 gone, 0 doubled, 0 connections broken. Then the one that the gate was on, with the log on another one:
 
 | What happened to the server | What was on it | The gate came back on | Clients had their answers again after |
 | --- | --- | --- | ---: |
-| cut off from the network | the gate | two | 29.4 s |
-| cut off from the network | the gate and the machine | one | 32.9 s |
-| cut off from the network | the gate and the machine | two | 23.2 s |
-| powered off for good | the gate and the machine | one | 27.1 s |
+| cut off from the network | the gate | two | 23.9 s |
+| cut off from the network | the gate and the machine | one | 30.0 s |
+| cut off from the network | the gate and the machine | two | 28.9 s |
+| cut off from the network | the gate and the machine | one | 29.1 s |
+| cut off from the network | the gate and the machine | two | 29.9 s |
+| cut off from the network | the gate and the machine | one | 28.8 s |
+| cut off from the network | the gate and the machine | two | 30.0 s |
+| cut off from the network | the gate and the machine | one | 27.5 s |
+| powered off for good | the gate and the machine | two | 31.7 s |
 
-Eight other clients: 25,261 writes told, 0 gone, 0 doubled, 0 connections broken. A server that was powered off did not come back, and the next machine and gate were made without it.
+Eight other clients: 173,216 writes told, 0 gone, 0 doubled, 0 connections broken. A server that was powered off did not come back, and the next machine and gate were made without it.
 <!-- /apart -->
 
 ## Parts of TwinCut killed
@@ -162,14 +176,15 @@ Eight other clients: 25,261 writes told, 0 gone, 0 doubled, 0 connections broken
 <!-- broken -->
 | What was killed | Clients | Writes told | Gone | Doubled | Longest wait |
 | --- | --- | ---: | ---: | ---: | ---: |
-| the copy dies while it is brought up to date | never connect again | 30,997 | 0 | 0 | 1.8 s |
-| a request crashes the software, and its copy too | never connect again | 28,328 | 0 | 0 | 3.6 s |
-| the keeper dies during a recovery, and another goes on | never connect again | 26,949 | 0 | 0 | 4.7 s |
-| the keeper dies together with the machine, and a second one stands by | never connect again | 29,137 | 0 | 0 | 2.9 s |
-| the gate's process dies | never connect again | 32,273 | 0 | 0 | 0.5 s |
-| the gate's process and the machine die together | never connect again | 32,338 | 0 | 0 | 0.6 s |
-| the gate's process dies, and the one that holds its connections | connect again | 31,604 | 0 | 0 | 0.7 s |
-| the gate's machine dies, with --sync | connect again | 22,118 | 0 | 0 | 2.6 s |
+| the copy dies while it is brought up to date | never connect again | 32,100 | 0 | 0 | 1.1 s |
+| a request crashes the software, and its copy too | never connect again | 29,344 | 0 | 0 | 3.0 s |
+| the keeper dies during a recovery, and another goes on | never connect again | 28,132 | 0 | 0 | 4.0 s |
+| the keeper dies together with the machine, and a second one stands by | never connect again | 29,971 | 0 | 0 | 2.7 s |
+| the gate's process dies | never connect again | 33,000 | 0 | 0 | 0.6 s |
+| the gate's process and the machine die together | never connect again | 32,971 | 0 | 0 | 0.4 s |
+| the gate's process dies, and the one that holds its connections | connect again | 31,856 | 0 | 0 | 1.0 s |
+| the gate's machine dies, and with it the end of its log | connect again | 31,005 | 0 | 0 | 1.7 s |
+| the gate's machine dies, with --sync | connect again | 20,686 | 0 | 0 | 2.9 s |
 
 When the gate's machine and yours are both gone for good and nothing has the log, this is an ordinary restore: `twincut start-over` made both again at their old addresses in 2.5 s. Of 2,100 keys, the 100 that were written after the newest point were gone.
 <!-- /broken -->
@@ -177,14 +192,14 @@ When the gate's machine and yours are both gone for good and nothing has the log
 ## A shop and Postgres
 
 <!-- other -->
-**A shop in Node.js that keeps its orders in memory and calls a payment service**: 6 losses, 2,784 orders confirmed, 2,784 cards charged, 0 charged twice, 0 orders gone.
+**A shop in Node.js that keeps its orders in memory and calls a payment service**: 6 losses, 2,429 orders confirmed, 2,429 cards charged, 0 charged twice, 0 orders gone.
 
 **Postgres 17 under pgbench, eight clients in the middle of transactions** (`pgbench -N`: without the updates that wait for each other):
 
 |  | Losses | Transactions pgbench counted | Rows in the history table | Clients cut off | Back after | Transactions per second | without the gate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `--turns strict` | 4 | 6,998 | 6,998 | 0 | 1.9 to 3.9 s | 352 | 1,364 |
-| `--turns free` | 4 | 28,061 | 28,061 | 0 | 3.3 to 4.6 s | 1,490 | 3,213 |
+| `--turns strict` | 4 | 6,766 | 6,766 | 0 | 2.7 to 5.0 s | 425 | 1,775 |
+| `--turns free` | 4 | 12,260 | 12,260 | 0 | 2.3 to 5.3 s | 761 | 2,548 |
 
 A transaction that had made a temporary table before the first loss was still open after the last one, and committed.
 <!-- /other -->
@@ -192,7 +207,7 @@ A transaction that had made a temporary table before the first loss was still op
 ## Many short connections
 
 <!-- visits -->
-A web server that closes each connection after one answer, as many do. Each visitor connects, is given the next number, and goes. 17,960 visits, 283 in a second, and 8 losses under them, back 1.6 to 3.2 s after the kill: 0 numbers given twice, 0 given to somebody else, 0 counted and never told, 0 visitors turned away. The longest wait was 3.4 s.
+A web server that closes each connection after one answer, as many do. Each visitor connects, is given the next number, and goes. 19,327 visits, 292 in a second, and 8 losses under them, back 1.2 to 3.1 s after the kill: 0 numbers given twice, 0 given to somebody else, 0 counted and never told, 0 visitors turned away. The longest wait was 3.2 s.
 <!-- /visits -->
 
 ## Nine kinds of server
@@ -202,15 +217,15 @@ Each server is used as its image comes. 4 clients with a connection each have nu
 
 | Server | Answers | Back after | Longest wait | Needs `--cover`, because of |
 | --- | ---: | ---: | ---: | --- |
-| Redis 7.4 | 10,939 | 0.4 to 1.2 s | 1.1 s |  |
-| Valkey 8 | 10,930 | 0.4 to 1.2 s | 1.2 s |  |
-| Redis 7.4 over TLS | 10,778 | 0.3 to 1.2 s | 1.2 s | TLS begins with random numbers |
-| memcached 1.6, four threads | 10,987 | 0.3 to 1.1 s | 1.1 s |  |
-| Postgres 17, with a password | 229 | 0.6 to 1.2 s | 1.8 s | gen_random_uuid() and clock_timestamp() in each answer, random numbers in the login |
-| MariaDB 11 | 9,435 | 1.1 to 2.2 s | 2.1 s | random numbers in the login |
-| MySQL 8.4 | 7,367 | 1.5 to 3.6 s | 3.5 s | random numbers in the login |
-| MongoDB 7 | 10,261 | 1.1 to 1.5 s | 1.4 s |  |
-| Node.js 22, an HTTP server | 703 | 0.7 to 1.1 s | 1.3 s | randomUUID() and Date.now() in each answer |
+| Redis 7.4 | 10,727 | 0.5 to 1.3 s | 1.3 s |  |
+| Valkey 8 | 10,798 | 0.4 to 1.1 s | 1.1 s |  |
+| Redis 7.4 over TLS | 10,504 | 0.5 to 1.3 s | 1.2 s | TLS begins with random numbers |
+| memcached 1.6, four threads | 10,788 | 0.5 to 1.2 s | 1.1 s |  |
+| Postgres 17, with a password | 264 | 0.7 to 4.7 s | 4.6 s | gen_random_uuid() and clock_timestamp() in each answer, random numbers in the login |
+| MariaDB 11 | 8,492 | 1.6 to 2.6 s | 2.6 s | random numbers in the login |
+| MySQL 8.4 | 5,757 | 1.5 to 3.3 s | 3.3 s | random numbers in the login |
+| MongoDB 7 | 10,013 | 0.8 to 1.6 s | 1.5 s |  |
+| Node.js 22, an HTTP server | 798 | 0.3 to 4.6 s | 4.6 s | randomUUID() and Date.now() in each answer |
 <!-- /software -->
 
 ## In front of a machine in use
@@ -220,9 +235,9 @@ Redis is in use, and its clients are connected to it. Then `keep --in-place` put
 
 |  | Connections it took over | Broken | Longest wait of that client meanwhile | Losses after that | Back after | Writes told | Gone | Doubled |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `--turns strict` | 9 | 0 | 0.8 s | 6 | 1.0 to 2.2 s | 47,910 | 0 | 0 |
-| `--turns queued` | 9 | 0 | 1.5 s | 6 | 0.6 to 2.0 s | 41,847 | 0 | 0 |
-| with `--mirror` | 9 | 0 | 1.1 s | 4 | 2.1 to 2.5 s | 36,948 | 0 | 0 |
+| `--turns strict` | 9 | 0 | 1.4 s | 6 | 0.8 to 1.9 s | 54,443 | 0 | 0 |
+| `--turns queued` | 9 | 0 | 1.5 s | 6 | 0.7 to 2.0 s | 23,696 | 0 | 0 |
+| with `--mirror` | 9 | 0 | 0.8 s | 4 | 0.6 to 1.9 s | 30,671 | 0 | 0 |
 
 The judge begins with the first answer, which the machine gave before there was a gate.
 <!-- /in-place -->
@@ -230,7 +245,7 @@ The judge begins with the first answer, which the machine gave before there was 
 ## Back to a moment that no point holds
 
 <!-- rewind -->
-**Redis after `FLUSHALL`**: 3,000 keys, then 1 that was written since. After `twincut rewind`, 3,000 again, in 0.6 s.
+**Redis after `FLUSHALL`**: 3,000 keys, then 1 that was written since. After `twincut rewind`, 3,000 again, in 1.5 s.
 <!-- /rewind -->
 
 ## The request that broke it
@@ -240,11 +255,11 @@ Among requests that eight clients send without a pause, somebody sets one key to
 
 | Requests to choose from | Machines that lived up to one | Found the right one after |
 | --- | ---: | ---: |
-| 44,601 | 25 | 10.4 s |
-| 96,290 | 26 | 10.6 s |
-| 121,233 | 27 | 12.2 s |
+| 49,386 | 25 | 8.3 s |
+| 102,678 | 26 | 7.9 s |
+| 136,665 | 27 | 10.3 s |
 
-The machine that everybody uses went on meanwhile: 142,409 writes told, 0 gone, 0 doubled, 0 connections broken.
+The machine that everybody uses went on meanwhile: 156,447 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /past -->
 
 ## Changed from inside
@@ -254,14 +269,14 @@ Eight clients ask Redis without a pause. Somebody gets a shell in the machine an
 
 | Points to choose from | Copies that were looked at | The audit took | It was narrowed down to | Requests since the change | Undone after | Nothing was let in for |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 5 | 3.7 s | 4.0 s | 16,721 | 4.7 s | 27 ms |
-| 7 | 5 | 6.2 s | 4.0 s | 23,780 | 7.2 s | 11 ms |
-| 7 | 6 | 7.4 s | 4.0 s | 23,332 | 6.5 s | 23 ms |
-| 7 | 5 | 6.5 s | 4.0 s | 26,643 | 7.2 s | 34 ms |
-| 5 | 5 | 5.6 s | 4.0 s | 18,583 | 8.4 s | 14 ms |
-| 7 | 5 | 7.1 s | 4.0 s | 31,395 | 12.4 s | 42 ms |
+| 7 | 6 | 4.5 s | 1.2 s | 27,649 | 7.8 s | 27 ms |
+| 7 | 5 | 5.7 s | 4.0 s | 26,825 | 8.4 s | 35 ms |
+| 8 | 6 | 7.5 s | 6.2 s | 38,290 | 9.4 s | 17 ms |
+| 6 | 6 | 7.6 s | 4.0 s | 26,354 | 7.8 s | 41 ms |
+| 6 | 5 | 3.9 s | 4.0 s | 25,152 | 6.9 s | 26 ms |
+| 6 | 5 | 4.8 s | 4.0 s | 22,346 | 7.5 s | 32 ms |
 
-The value was the old one again each time, in the machine and for clients, and a second audit found nothing. In between the machine was lost 3 times as well. 330,399 writes told, 0 gone, 0 doubled, 0 connections broken; and in the other run 256,670 writes told, 0 gone, 0 doubled, 0 connections broken.
+The value was the old one again each time, in the machine and for clients, and a second audit found nothing. In between the machine was lost 3 times as well. 374,861 writes told, 0 gone, 0 doubled, 0 connections broken; and in the other run 246,954 writes told, 0 gone, 0 doubled, 0 connections broken.
 
 In the last round of each run a client read the changed value before anyone undid it. That cannot be taken back, so `heal` refused, and the machine went on as it was.
 <!-- /heal -->
@@ -273,10 +288,10 @@ The same losses, once with the gate as it is and once with one that was built wi
 
 | Safeguard | The machine was lost by | What came of it without the safeguard | Without it | With it |
 | --- | --- | ---: | ---: | --- |
-| The gate knows the machine's kernel by its sequence numbers | started again while the gate stood still | **Clients were told something wrong** | 1 of 1 not noticed, **8 connections broken**, **1,939 writes gone**, **1,939 tickets in the hands of someone else** | Back from 4 of 4 after 2.0 s at most, nobody was told anything wrong |
+| The gate knows the machine's kernel by its sequence numbers | started again while the gate stood still | **Clients were told something wrong** | 1 of 1 not noticed, **8 connections broken**, **1,626 writes gone**, **1,620 tickets in the hands of someone else** | Back from 4 of 4 after 1.1 s at most, nobody was told anything wrong |
 | The copy's kernel is asked how far each connection is | kernel panic, hypervisor killed, removed, reset | Good copies were refused | Back from 4 of 4 after 25.6 s at most, 4 copies refused, nobody was told anything wrong | Back from 4 of 4 after 2.2 s at most, nobody was told anything wrong |
-| One request is in the machine at a time | kernel panic, hypervisor killed, removed, reset | Good copies were refused | Back from 0 of 1, 4 copies refused, 8 clients left without an answer, nobody was told anything wrong | Back from 4 of 4 after 2.9 s at most, nobody was told anything wrong |
-| What a copy says is compared with what the machine said | kernel panic, hypervisor killed, removed, reset | **Clients were told something wrong** | Back from 4 of 4 after 2.1 s at most, **302 tickets in the hands of someone else** | Back from 0 of 1, 4 copies refused, 8 clients left without an answer, nobody was told anything wrong |
+| One request is in the machine at a time | kernel panic, hypervisor killed, removed, reset | Good copies were refused | Back from 0 of 1, 4 copies refused, 8 clients left without an answer, nobody was told anything wrong | Back from 4 of 4 after 1.5 s at most, nobody was told anything wrong |
+| What a copy says is compared with what the machine said | kernel panic, hypervisor killed, removed, reset | **Clients were told something wrong** | Back from 4 of 4 after 1.8 s at most, **168 tickets in the hands of someone else** | Back from 0 of 1, 4 copies refused, 8 clients left without an answer, nobody was told anything wrong |
 <!-- /controls -->
 
 ## What it costs
@@ -284,16 +299,16 @@ The same losses, once with the gate as it is and once with one that was built wi
 <!-- cost -->
 | Requests per second | straight to Redis | through the gate | `--turns queued` | `--turns free` | `--sync` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 4 × AMD EPYC 7763, 1 connection | 6,549 | 2,634 | 2,637 | 2,663 | 639 |
-| 4 × AMD EPYC 7763, 8 connections | 18,484 | 4,894 | 7,689 | 7,683 | 2,114 |
-| 4 × AMD EPYC 7763, 50 connections | 18,570 | 4,718 | 8,068 | 8,173 | 2,060 |
-| 4 × AMD EPYC 7763, 8 connections, 16 requests at a time | 277,778 | 69,686 | 105,263 | 104,167 | 32,787 |
+| 4 × Intel Xeon Platinum 8573C, 1 connection | 11,274 | 4,405 | 4,528 | 4,220 | 471 |
+| 4 × Intel Xeon Platinum 8573C, 8 connections | 38,685 | 9,470 | 14,493 | 14,567 | 2,288 |
+| 4 × Intel Xeon Platinum 8573C, 50 connections | 44,543 | 8,554 | 14,094 | 15,432 | 2,272 |
+| 4 × Intel Xeon Platinum 8573C, 8 connections, 16 requests at a time | 512,821 | 139,860 | 190,476 | 190,476 | 30,075 |
 | 2 × Intel Xeon Platinum 8573C, 1 connection | 13,387 | 4,143 |  | 4,032 | 310 |
 | 2 × Intel Xeon Platinum 8573C, 8 connections | 31,596 | 1,119 |  | 5,511 | 693 |
 | 2 × Intel Xeon Platinum 8573C, 50 connections | 36,298 | 990 |  | 12,070 | 587 |
 | 2 × Intel Xeon Platinum 8573C, 8 connections, 16 requests at a time | 392,157 | 15,480 |  | 72,202 | 9,785 |
 
-Each figure is the middle one of 3 rounds, on virtual servers that have those processors for everything: Redis, the gate and whoever asks. One connection waits 0.36 ms for an answer on the first instead of 0.14 ms.
+Each figure is the middle one of 3 rounds, on virtual servers that have those processors for everything: Redis, the gate and whoever asks. One connection waits 0.15 ms for an answer on the first instead of 0.08 ms.
 
 The second server has 2 processors, and was measured with an older gate. There, eight connections together get less than one alone with strict turns. It is not the gate that is slow. With the gate and the machine on the same processor, eight connections get 5,371 requests a second instead of 973 ([`live/cores.ts`](../live/cores.ts)). These servers are virtual themselves, and on that one, two machines that wake each other across processors take 7 times as much processor time for each request. On 2 processors of an AMD EPYC 7763 it makes no difference (3,432 and 3,440). We have not measured on servers that are not virtual.
 <!-- /cost -->
@@ -303,5 +318,5 @@ The second server has 2 processors, and was measured with an older gate. There, 
 With `--turns free` requests race. The gate then refuses a recovery when the race ends another way. In the simulated world of our tests, where everything races all the time, that is nearly always. On Virtax it is a matter of luck:
 
 <!-- refusals -->
-In a run of 8 losses it came back from all. In a run of 100 losses it came back from all. Of the 254,098 writes that clients were told of in both runs, 0 were lost and 0 doubled.
+In a run of 8 losses it came back from all. In a run of 100 losses it came back from all. Of the 259,009 writes that clients were told of in both runs, 0 were lost and 0 doubled.
 <!-- /refusals -->

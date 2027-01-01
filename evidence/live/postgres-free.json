@@ -1,85 +1,85 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
-  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
+  "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
   "about": {
-    "date": "2027-01-01T15:27:49.614Z",
-    "run": "53157981753.1",
+    "date": "2027-01-01T18:05:47.362Z",
+    "run": "53177046775.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
       "changed": false,
-      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+      "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
     },
-    "kernel": "7.0.0-1021-aws",
+    "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "Intel(R) Xeon(R) 6975P-C",
+    "processor": "AMD EPYC 9V45 96-Core Processor",
     "processors": 4,
-    "memory_mib": 15701
+    "memory_mib": 15983
   },
   "software": "postgres 17, pgbench -N -M prepared -c 8",
   "turns": "free",
   "transactions_per_second": {
-    "direct": 3212.752616,
-    "gated": 1490.137699
+    "direct": 2548.318913,
+    "gated": 760.636109
   },
   "rounds": [
     {
       "how": "kernel panic",
       "why": "the machine does not answer",
-      "back_ms": 4600,
-      "point_age_ms": 3707,
-      "fed_again": 1247679,
-      "compared": 929391,
-      "excused": 0,
+      "back_ms": 5288,
+      "point_age_ms": 4653,
+      "fed_again": 598342,
+      "compared": 447191,
+      "excused": 9,
       "probe_ms": 2,
-      "replay_ms": 3355,
-      "down_ms": 3993,
+      "replay_ms": 3801,
+      "down_ms": 4447,
       "round_trip_us": null
     },
     {
       "how": "hypervisor killed",
       "why": "the machine does not answer",
-      "back_ms": 3293,
-      "point_age_ms": 2819,
-      "fed_again": 756689,
-      "compared": 563608,
+      "back_ms": 3522,
+      "point_age_ms": 3656,
+      "fed_again": 396259,
+      "compared": 295168,
       "excused": 0,
-      "probe_ms": 2,
-      "replay_ms": 2098,
-      "down_ms": 2726,
+      "probe_ms": 3,
+      "replay_ms": 2438,
+      "down_ms": 2905,
       "round_trip_us": null
     },
     {
       "how": "removed",
       "why": "the machine was removed",
-      "back_ms": 3256,
-      "point_age_ms": 2905,
-      "fed_again": 953448,
-      "compared": 710210,
+      "back_ms": 2314,
+      "point_age_ms": 2408,
+      "fed_again": 267334,
+      "compared": 198916,
       "excused": 0,
-      "probe_ms": 1,
-      "replay_ms": 2633,
-      "down_ms": 3089,
+      "probe_ms": 2,
+      "replay_ms": 1750,
+      "down_ms": 2109,
       "round_trip_us": null
     },
     {
       "how": "reset",
       "why": "the machine does not answer",
-      "back_ms": 4249,
-      "point_age_ms": 3706,
-      "fed_again": 1051262,
-      "compared": 783172,
+      "back_ms": 2966,
+      "point_age_ms": 2520,
+      "fed_again": 225147,
+      "compared": 167462,
       "excused": 0,
-      "probe_ms": 4,
-      "replay_ms": 3131,
-      "down_ms": 3751,
+      "probe_ms": 2,
+      "replay_ms": 1620,
+      "down_ms": 2351,
       "round_trip_us": null
     }
   ],
   "verdict": {
-    "pgbench_counted": 28061,
-    "history_holds": 28061,
+    "pgbench_counted": 12260,
+    "history_holds": 12260,
     "failed": 0,
     "clients_aborted": 0,
     "accounts_match_history": true,
@@ -90,30 +90,42 @@
   },
   "history": {
     "file": "postgres-free.history.json.gz",
-    "sha256": "3cc825f9faf0107fd2582237e14b7d0a28892da7f56f274c0b08423f563d276a"
+    "sha256": "35123b128874bd82206f318bfd40eb23afd102e9847c32edaf2adaacf5418a63"
   },
   "setbacks": [
     {
       "machine": "postgres",
-      "at": 1798817238838,
+      "at": 1798826711291,
+      "what": "no-point",
+      "why": "gate ctl mark-end: the machine does not answer"
+    },
+    {
+      "machine": "postgres",
+      "at": 1798826711304,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "postgres",
-      "at": 1798817245681,
+      "at": 1798826719436,
+      "what": "no-point",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "postgres",
+      "at": 1798826719454,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "postgres",
-      "at": 1798817251348,
+      "at": 1798826724823,
       "what": "lost",
       "why": "the machine was removed"
     },
     {
       "machine": "postgres",
-      "at": 1798817258184,
+      "at": 1798826729498,
       "what": "lost",
       "why": "the machine does not answer"
     }

@@ -1,19 +1,19 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
-  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
+  "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
   "about": {
-    "date": "2027-01-01T15:25:58.533Z",
-    "run": "53157981753.1",
+    "date": "2027-01-01T18:04:13.393Z",
+    "run": "53177046775.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
       "changed": false,
-      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+      "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
     },
     "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processor": "AMD EPYC 9V74 80-Core Processor",
     "processors": 4,
     "memory_mib": 15983
   },
@@ -24,14 +24,14 @@
     "keys_after_rewind": 3000,
     "last_key": "3000",
     "written_after_flushall": "0",
-    "took_ms": 621,
-    "newest_point": "redis-myd5ah8p-2",
-    "came_back_from": "redis-myd5ah8p-2"
+    "took_ms": 1549,
+    "newest_point": "redis-mydaxyl5-2",
+    "came_back_from": "redis-mydaxyl5-2"
   },
   "setbacks": [
     {
       "machine": "redis",
-      "at": 1798817157858,
+      "at": 1798826651842,
       "what": "lost",
       "why": "it goes back to before \"flushall\""
     }
