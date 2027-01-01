@@ -45,7 +45,8 @@ try {
     // A server that was reset does not always come back, so here that is not the first thing to happen.
     const how = (i % 2 === 0) === apart ? "cut" : "kill";
     await sleep(1000 + Math.random() * 3000);
-    const from = (await kept.machine()).on!;
+    const old = await kept.machine();
+    const from = old.on!;
     if (from === gate) throw new Error(`the machine is on ${gate}, and so is its gate`);
     const at = Date.now();
     console.log(`--- ${i + 1} of ${rounds}: ${how} ${from}`);
@@ -61,8 +62,7 @@ try {
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
     // It counts as alive for a while whatever happens. It is back once it has let go of the old machine.
-    const { id } = await kept.machine();
-    const holds = async () => (await machine.list({ name: "redis" })).some((m) => m.on === from && m.id !== id);
+    const holds = async () => (await machine.list({ name: "redis" })).some((m) => m.on === from && m.id === old.id);
     for (const end = Date.now() + 180_000; (await holds()) || !(await alive(from)); await sleep(200)) {
       if (Date.now() > end) throw new Error(`${from} did not come back after it was ${LOST[how]}`);
     }
