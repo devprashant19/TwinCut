@@ -27,7 +27,7 @@ const ASK_AGAIN_MS = 150;
 const UNFIT = "processor lacks features";
 
 /** No worker that is there can run the machine. That says nothing against a point, and another worker may come. */
-class NoneFits extends Error {}
+export class NoneFits extends Error {}
 
 /** The place of the machine that is kept: its name, its address and its labels, whichever machine is there now. */
 export class Seat {

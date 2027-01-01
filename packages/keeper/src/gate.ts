@@ -265,6 +265,9 @@ const LOST_MS = 1_000;
 /** There if no point brought the machine back, and why. */
 const GIVEN_UP = `${HOME}/given-up`;
 
+/** It starts the gate again whenever it ends, and then from the log. */
+const RUNS = { command: ["sh", "-c"], args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`] };
+
 /** What the next gate is made from. */
 export interface Next {
   readonly kept: Kept;
@@ -359,9 +362,7 @@ export class Gate {
       from: image,
       cpus: options.cpus ?? 1,
       memory,
-      // It starts the gate again whenever it ends, and then from the log.
-      command: ["sh", "-c"],
-      args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`],
+      ...RUNS,
       devices: [client.machine.device.net({ name: "eth0", network: kept.network, ...net })],
     };
     const made = await onceFree(() => client.machine.create(machine, { wait: true }));
@@ -406,7 +407,13 @@ export class Gate {
     await fs.write(this.machine, `${HOME}/run.new`, `${lines.join("\n")}\n`);
     if (!options.mirror && !stepsIn) return;
     // Who is connected to one that steps in is known to it only once it asks, and until then a copy must hear nothing either.
-    const shut = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "shut", ...far, ...(stepsIn ? ["--machine", kept.ip] : [])], { timeout: 10 });
+    await this.silence([...far, ...(stepsIn ? ["--machine", kept.ip] : [])]);
+  }
+
+  private async silence(far: readonly string[]): Promise<void> {
+    // A machine that is made from the disk alone has to find all of it there.
+    await this.client.machine.exec(this.machine, ["sync"], { timeout: 10 });
+    const shut = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "shut", ...far], { timeout: 10 });
     if (shut.code !== 0) throw new Error(`the gate's kernel cannot be silenced: ${Buffer.from(shut.errors).toString().trim()}`);
   }
 
@@ -417,9 +424,37 @@ export class Gate {
   private async keepSeed(kept: Kept): Promise<OciPoint> {
     const labels = { ...toLabels(kept), [SEED_FOR]: kept.name, ...(this.mirrored ? { [MIRRORED]: "yes" } : {}) };
     if (!fromLabels(labels)) throw new Error(`there is too much to say of ${kept.name} for labels, which the next gate is made from`);
-    const seed = await this.client.machine.capture(this.machine, { name: `${kept.name}-seed`, labels });
+    return this.captureSeed(`${kept.name}-seed`, labels);
+  }
+
+  private async captureSeed(name: string, labels: Readonly<Record<string, string>>): Promise<OciPoint> {
+    const seed = await this.client.machine.capture(this.machine, { name, labels });
     await this.client.waitForReady(seed);
     return seed;
+  }
+
+  /**
+   * The same point again for workers whose processors lack something that the machine of the first one has seen. Nothing in
+   * the gate's memory is needed but that its kernel is silent. So a new machine, with an address of its own, starts from
+   * the disk on such a worker, is silenced there, and a point of that one takes the place of the first.
+   */
+  static async refit(client: Client, seed: OciPoint, on: NodeName): Promise<OciPoint> {
+    const kept = fromLabels(seed.labels);
+    const { boot } = seed.disks;
+    if (!kept?.gate || !boot) throw new Error(`${seed.name ?? seed.id} does not say how the gate was made`);
+    const as = { name: `${kept.name}-seed`, labels: { [SEED_FOR]: kept.name } };
+    const from = await client.image.oci(await client.disk.copy(boot, as, { wait: true }));
+    const { cpus, memory } = seed.shape;
+    const devices = [client.machine.device.net({ name: "eth0", network: kept.network })];
+    const made = await client.machine.create({ ...as, on, from, cpus, memory, ...RUNS, devices }, { wait: true });
+    if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the machine for the next gate's point did not start");
+    const room = new Gate(client, made.arrived, kept.gate);
+    const words = await room.words();
+    const far = words.flatMap((word, i) => (word === "--listen" || word === "--service" ? [word, words[i + 1]!] : []));
+    await room.silence([...far, ...(isInPlace(kept) ? ["--machine", kept.ip] : [])]);
+    const again = await room.captureSeed(`${kept.name}-seed-${Date.now().toString(36)}`, seed.labels ?? {});
+    await client.point.remove(seed).catch(() => undefined);
+    return again;
   }
 
   /** All that can be done for the next gate before its address is free. */

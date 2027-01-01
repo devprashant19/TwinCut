@@ -72,7 +72,7 @@ class FakeGate {
 
   async exec({ command, machine }: FakeExec): Promise<FakeRan> {
     const words = command.slice(2);
-    if (command[0] === "find" || command[0] === "touch") {
+    if (command[0] === "find" || command[0] === "touch" || command[0] === "sync") {
       this.tidied.push(command.join(" "));
       return { code: 0 };
     }
@@ -1905,6 +1905,7 @@ describe("keeper", () => {
       answer = async (exec, files) => {
         const wrong = goesWrong(exec);
         if (wrong) return wrong;
+        if (exec.command[0] === "sync") return {};
         const [, what, ...words] = exec.command;
         const at = ipOf((await client.machine.list()).find((m) => m.id === exec.machine));
         if (what === "halt" || what === "go-on" || what === "mask" || what === "shut") told.push([at, what, ...words].join(" "));
@@ -2404,7 +2405,7 @@ describe("keeper", () => {
       gate.mirror = "alone";
       answer = async (exec, files) => {
         if (dead.has(exec.machine)) return new Promise(() => undefined);
-        if (exec.command[0] === "sh") return {};
+        if (exec.command[0] === "sh" || exec.command[0] === "sync") return {};
         // This runs in the second machine.
         if (exec.command[1] === "mask") return gate.exec(exec);
         if (exec.command[1] === "shut") {
@@ -2430,7 +2431,7 @@ describe("keeper", () => {
       let kept: [string, FakeEntry][] = [];
       const [capture, create] = [client.machine.capture.bind(client.machine), client.machine.create.bind(client.machine)];
       vi.spyOn(client.machine, "capture").mockImplementation((async (...args: Parameters<typeof capture>) => {
-        if (args[1]?.name === "redis-seed") {
+        if (args[1]?.name?.startsWith("redis-seed")) {
           const { id } = args[0] as { id: string };
           kept = [...cloud.files(id)];
           seeds.push([...kept.map(([path]) => path).filter((path) => path.startsWith("/twincut/")), ...silent.filter((s) => s === id)]);
@@ -2439,7 +2440,7 @@ describe("keeper", () => {
       }) as never);
       vi.spyOn(client.machine, "create").mockImplementation((async (...args: Parameters<typeof create>) => {
         const made = await create(...args);
-        if (args[0].name === "redis-gate" && !("command" in args[0]) && "arrived" in made) for (const [path, entry] of kept) cloud.files(made.arrived.id).set(path, entry);
+        if ((args[0].name === "redis-seed" || (args[0].name === "redis-gate" && !("command" in args[0]))) && "arrived" in made) for (const [path, entry] of kept) cloud.files(made.arrived.id).set(path, entry);
         return made;
       }) as never);
     });
@@ -2578,6 +2579,40 @@ describe("keeper", () => {
       expect(text(cloud.files(after.id), "/twincut/mirror")).toBe(gate.mirrorAt);
       expect(keeper.gate.machine.id).toBe(after.id);
     });
+
+    it.each([false, true])("makes another gate also where the processor is older than any that the last one has seen (and the first try fails: %s)", async (fails) => {
+      const keeper = await protect();
+      const before = (await theGate())!;
+      const create = client.machine.create.bind(client.machine) as (options: CreateMachine, waiting?: Waiting) => Promise<Arrival>;
+      let [tries, rooms] = [0, 0];
+      vi.spyOn(client.machine, "create").mockImplementation((async (options: CreateMachine, waiting: Waiting) => {
+        // The client asks itself once more while it waits.
+        if (options.name === "redis-seed" && waiting?.wait && ++rooms === 1 && fails) throw new VirtaxError({ class: "exhausted", code: "no-room" } as never);
+        // What was captured on an older one does.
+        if (options.name !== "redis-gate" || options.on !== "worker-1" || seeds.length > 1) return create(options, waiting);
+        tries++;
+        const { id } = (await create(options)) as unknown as Machine;
+        Object.assign(cloud.state["machines"].get(id), { phase: "PHASE_STOPPED", waiting: "processor 0: this host's processor lacks features the machine uses: leaf 0x7.0 Edx 0x3c14000" });
+        return new Promise((_, reject) => waiting.signal!.addEventListener("abort", () => reject(waiting.signal!.reason as Error)));
+      }) as never);
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        await loseWorker("worker-2");
+        await until(() => named("recovered").length === 1);
+      });
+      const after = (await theGate())!;
+      expect([address(after), after.on, tries, rooms]).toEqual([address(before), "worker-1", fails ? 2 : 1, fails ? 2 : 1]);
+      // Its kernel was silent as well, before the point was taken, and no gate had begun there.
+      expect(seeds[1]!.slice(0, -1)).toEqual(seeds[0]!.slice(0, -1));
+      expect(silent.at(-1)).toBe(seeds[1]!.at(-1));
+      const labels = { [SEED_FOR]: "redis" };
+      const [point, ...more] = await client.point.list({ labels });
+      const held = Object.values(point!.disks);
+      expect([more, await client.machine.list({ labels }), (await client.disk.list({ labels })).filter((d) => !held.includes(d.id))]).toEqual([[], [], []]);
+      await unprotect(client, "redis");
+      expect((await client.machine.list()).map((m) => m.name)).toEqual(["redis"]);
+      expect([await client.point.list(), await client.disk.list({ labels })]).toEqual([[], []]);
+    }, 20_000);
 
     it("tells the next gate where the machine is once a second one took over, and then has a second one again", async () => {
       anotherWorker("worker-3");

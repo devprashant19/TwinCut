@@ -1,7 +1,7 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import { diskFor, FOR, Gate, GATE_FOR, hasEnded, HOME, IMAGE, KEY, netOf, reason, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
 import { place } from "./place.js";
-import { makeCopy, removeMachine, sweepDisks, type Choose } from "./seat.js";
+import { makeCopy, NoneFits, removeMachine, sweepDisks, type Choose } from "./seat.js";
 
 /**
  * On the machine that has the gate's log as well. The next gate is made from it. So the label goes before the gate is
@@ -212,7 +212,7 @@ async function findNext(client: Client, name: string): Promise<Gate> {
   }
   const mirror = await theMirror(client, name);
   if (!gate) {
-    const [seed] = await client.point.list({ labels: { [SEED_FOR]: name } });
+    const [seed] = (await client.point.list({ labels: { [SEED_FOR]: name } })).sort((a, b) => Number(b.ready) - Number(a.ready) || b.made.getTime() - a.made.getTime());
     if (!mirror || seed?.kind !== "oci") throw new LogLost("the gate's machine is lost, and nobody else has its log");
     gate = await make(client, name, seed, mirror);
   }
@@ -227,7 +227,7 @@ async function findNext(client: Client, name: string): Promise<Gate> {
   return ready(gate);
 }
 
-async function make(client: Client, name: string, seed: OciPoint, mirror: OciMachine): Promise<Gate> {
+async function make(client: Client, name: string, seed: OciPoint, mirror: OciMachine, again = false): Promise<Gate> {
   const choose: Choose = async (full) => place(client, { needs: seed.needs, memory: seed.shape.memory, apart: [mirror.on, ...(await runsOn(client, name))], full });
   let other: Gate | undefined;
   const enough = async () => (other = await Gate.find(client, name)) !== undefined;
@@ -236,8 +236,25 @@ async function make(client: Client, name: string, seed: OciPoint, mirror: OciMac
   } catch (error) {
     await sweepDisks(client, { [GATE_FOR]: name }).catch(() => undefined);
     if (other) return other;
-    throw error;
+    const on = error instanceof NoneFits && !again ? await choose(new Set()) : undefined;
+    if (!on) throw error;
+    return await make(client, name, await refit(client, name, seed, on), mirror, true);
   }
+}
+
+/** The machine that it takes is gone again in any case. */
+async function refit(client: Client, name: string, seed: OciPoint, on: NodeName): Promise<OciPoint> {
+  try {
+    return await Gate.refit(client, seed, on);
+  } finally {
+    await sweepSeeds(client, name).catch(() => undefined);
+  }
+}
+
+async function sweepSeeds(client: Client, name: string): Promise<void> {
+  const labels = { [SEED_FOR]: name };
+  for (const machine of await client.machine.list({ labels })) await removeMachine(client, machine.id, "all");
+  await sweepDisks(client, labels);
 }
 
 /** Waits until it has the log, unless there is none. */
@@ -260,5 +277,6 @@ export async function forgetGate(client: Client, name: string): Promise<void> {
     for (const machine of await client.machine.list({ labels: { [label]: name } })) await removeMachine(client, machine.id, "all");
   }
   for (const point of await client.point.list({ labels: { [SEED_FOR]: name } })) await client.point.remove(point);
+  await sweepSeeds(client, name);
   for (const label of [MIRROR_FOR, GATE_FOR]) await sweepDisks(client, { [label]: name });
 }
