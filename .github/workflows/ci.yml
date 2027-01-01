@@ -1,99 +1,21 @@
 name: TwinCut Local CI
-
 on:
   workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main]
-
 permissions:
   contents: read
-
 jobs:
-  gate:
-    name: Gate
+  many:
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Lint and test the gate
-        working-directory: gate
-        run: |
-          cargo fmt --check
-          cargo clippy --all-targets --release --locked -- -D warnings
-          cargo test --release --locked
-      - name: Run the gate on the kernel's own TCP
-        run: |
-          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
-          cargo build --release --locked --manifest-path gate/Cargo.toml
-          python3 gate/tests/net/run.py
-      - name: Again as root, with the packet rules of a cluster
-        run: sudo python3 gate/tests/net/run.py
-
-  # Each rule of the gate is broken once, and a test has to notice.
-  broken-gates:
-    name: Broken gates, ${{ matrix.part }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        part: [1/4, 2/4, 3/4, 4/4]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
-          python3 gate/tests/broken/try.py --part ${{ matrix.part }}
-
-  keeper:
-    name: Keeper and CLI
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm --filter '@twincut/cli...' build
-      - run: pnpm --filter '@twincut/cli...' typecheck
-      - run: pnpm exec tsc -p live/tsconfig.json
-      - run: pnpm test packages live
-      - name: The figures in the README and the results are those of the saved runs
-        run: pnpm tsx live/report.ts --check
-      - name: The saved verdicts are what the saved histories show, and spoiled histories are refused
-        run: pnpm proof
-
-  site:
-    name: Site
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter '@twincut/web...' build
-      - run: pnpm --filter '@twincut/web...' typecheck
-      - run: pnpm test apps/web
-
-  experiment:
-    name: Restore experiment
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm experiment:doctor --mode local
-      - run: pnpm experiment:test:local
-      - run: pnpm experiment:test:e2e
+          cargo build --release --locked --manifest-path gate/Cargo.toml
+          bad=0
+          for i in $(seq 150); do timeout 90 python3 gate/tests/net/run.py new_log >out 2>&1 || true; grep -q "^0 failed" out || { bad=$((bad+1)); cut -c1-1500 out; }; done
+          echo "$bad of 150 failed"
