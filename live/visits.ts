@@ -5,7 +5,7 @@
  *
  *   tsx live/visits.ts [ROUNDS] [VISITS PER SECOND]
  */
-import { Cloud, DEATHS, History, MIB, save, sleep, Watched } from "./cloud.js";
+import { Cloud, DEATHS, History, MIB, save, sleep, tooMuch, Watched } from "./cloud.js";
 
 type Visit = [who: string, number: number, asked: number, told: number];
 interface Told {
@@ -18,11 +18,11 @@ interface Told {
 const rounds = Number(process.argv[2] ?? 8);
 const rate = Number(process.argv[3] ?? 300);
 const visitors = 60;
-/** In milliseconds. Whoever comes while the machine is away waits for the next one. */
-const limit = 6000;
-const about = { software: "node 22, a counter in memory", visitors, visits_per_second_asked: rate, asked_for: rounds };
+/** In seconds. Whoever comes while the machine is away waits for the next one. */
+const limit = 6;
+const about = { longest_wait_limit_s: limit, software: "node 22, a counter in memory", visitors, visits_per_second_asked: rate, asked_for: rounds };
 const cloud = await Cloud.open("visits");
-const deaths: object[] = [];
+const deaths: (Record<string, unknown> & { refused_first: number })[] = [];
 let code = 1;
 try {
   const image = "docker.io/library/node:22-alpine";
@@ -44,7 +44,7 @@ try {
     console.log(`--- ${i + 1} of ${rounds}: ${how}`);
     await cloud.lose("door", how);
     const { recovery, at: back } = await kept.next("recovered", at);
-    deaths.push({ how, why: recovery.why, back_ms: back - at, point_age_ms: recovery.age, refused_first: kept.events.filter((e) => e.what === "refused" && e.at >= at).length, ...recovery.gate });
+    deaths.push({ how, why: recovery.why, back_ms: back - at, point_age_ms: recovery.age, refused_first: kept.refused(at), ...recovery.gate });
     await kept.next("point", back);
   }
   if (over) throw new Error("the visitors were gone before the last loss");
@@ -70,15 +70,13 @@ try {
   const wrong =
     told.length === 0 || number_given_twice + number_of_somebody_else + counted_and_not_told + door_closed > 0
       ? "a visitor was told something else than what the door remembers"
-      : longest_wait_ms > limit
-        ? `a visitor waited ${longest_wait_ms} ms, and ${limit} ms are the limit here`
-        : undefined;
+      : tooMuch({ turns: "strict", refused: deaths.reduce((n, d) => n + d.refused_first, 0), longest: longest_wait_ms / 1000, limit });
   save("visits", { ...about, rounds: deaths, verdict, history: History.of("visits 1", { told, broken, seconds, list }) }, wrong);
   await kept.stop();
   code = wrong ? 1 : 0;
 } catch (error) {
   console.error(error);
-  save("visits", { ...about, rounds: deaths }, error);
+  save("visits", { ...about, rounds: deaths, history: { none: "the visitors only say at their end what they were told" } }, error);
 } finally {
   await cloud.close();
 }
