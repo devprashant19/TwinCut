@@ -1622,6 +1622,25 @@ describe("keeper", () => {
       expect(gate.heard.filter((h) => h.startsWith("restored"))).toEqual([]);
     });
 
+    it("leaves nothing of the machine before it when the next one has the first address again", async () => {
+      const keeper = await Keeper.protect(client, "redis", program, standby);
+      const first = (await kept())!;
+      const { net } = client.machine.device;
+      await during(keeper, async () => {
+        for (const n of [1, 2]) {
+          await inStep();
+          const other = (await second())!;
+          if (n === 2) expect(ipOf(other)).toBe(ipOf(first));
+          // Virtax gives whoever comes next the lowest address that is free.
+          else vi.spyOn(client.machine.device, "net").mockImplementation((device) => net.call(client.machine.device, { ip: ipOf(first)!, ...device }));
+          gate.state = "suspect";
+          await until(() => named("recovered").length === n);
+          await until(() => gate.masks.includes(`${ipOf(first)} as ${ipOf(other)} open`));
+          expect((await client.machine.list({ labels: { [FOR]: "redis" } })).map((m) => m.id)).toEqual([other.id]);
+        }
+      });
+    });
+
     it("brings each point back at the address that its machine had", async () => {
       const keeper = await Keeper.protect(client, "redis", program, { ...standby, keep: 9 });
       const [first, old] = [(await kept())!, gate.points[0]!];

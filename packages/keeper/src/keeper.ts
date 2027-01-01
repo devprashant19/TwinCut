@@ -464,7 +464,7 @@ export class Keeper {
   /** Says why the machine has to be brought back, if it has to. */
   private async trouble(status: GateStatus): Promise<string | undefined> {
     const machine = await this.seat.taken();
-    if (machine && isMasked(this.kept) && this.opened !== machine.id) void this.open(machine);
+    if (machine && this.kept.face && this.opened !== machine.id) void this.open(machine);
     if (machine?.phase === "paused" || machine?.phase === "hibernated") return undefined;
     switch (status.state) {
       case "live":
@@ -529,7 +529,7 @@ export class Keeper {
         else if (!(await this.look())) throw new Error("the machine cannot be brought back");
       }
       // Nobody comes after this one to finish it.
-      const machine = this.running || !isMasked(this.kept) ? undefined : await this.seat.taken();
+      const machine = this.running || !this.kept.face ? undefined : await this.seat.taken();
       if (machine && this.opened !== machine.id) await this.open(machine);
     } finally {
       if (!this.running) await this.release();
@@ -880,7 +880,10 @@ export class Keeper {
     await this.gate.keep(this.kept);
   }
 
-  /** Once nothing is left of the first machine, the second one may reach others than the gate as well. */
+  /**
+   * Once nothing is left of the first machine, the second one may reach others than the gate as well. That one may have
+   * the address of a machine before the first one, and then it has no other than that.
+   */
   private async open(machine: OciMachine): Promise<void> {
     this.opened = machine.id;
     try {
