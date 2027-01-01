@@ -15,6 +15,7 @@ The figures come from the runs [52934326880](https://github.com/devprashant19/Tw
 - [On separate servers](#on-separate-servers)
 - [Parts of TwinCut killed](#parts-of-twincut-killed)
 - [A shop and Postgres](#a-shop-and-postgres)
+- [Many short connections](#many-short-connections)
 - [Nine kinds of server](#nine-kinds-of-server)
 - [In front of a machine in use](#in-front-of-a-machine-in-use)
 - [Back to a moment that no point holds](#back-to-a-moment-that-no-point-holds)
@@ -151,6 +152,12 @@ When the gate's machine and yours are both gone for good and nothing has the log
 
 A transaction that had made a temporary table before the first loss was still open after the last one, and committed.
 <!-- /other -->
+
+## Many short connections
+
+<!-- visits -->
+There is no run yet.
+<!-- /visits -->
 
 ## Nine kinds of server
 

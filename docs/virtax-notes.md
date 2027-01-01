@@ -1,6 +1,6 @@
 # What we saw of Virtax
 
-TwinCut loses Virtax machines hundreds of times per run and looks closely at what happens then. These are the things that shaped it. Each says where it was seen, what TwinCut does about it, and what would make that easier. All of it was seen from outside, through the SDK, `vx` and the network, on 0.1.27 and 0.1.29. None of it is a complaint: most of these are the right thing to do for a cluster that does not know about a gate.
+TwinCut loses Virtax machines on purpose, up to 300 times in one run, and looks closely at what happens then. These are the things that shaped it. Each says where it was seen, what TwinCut does about it, and what would make that easier. All of it was seen from outside, through the SDK, `vx` and the network, on 0.1.27 and 0.1.29. None of it is a complaint: most of these are the right thing to do for a cluster that does not know about a gate.
 
 ## 1. After a kernel panic a machine is running again, and nothing says so
 

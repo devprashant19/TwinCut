@@ -105,6 +105,11 @@ interface Healed {
   losses: number;
   verdict: Verdict;
 }
+interface Visits {
+  rounds: (Round & { refused_first: number })[];
+  verdict: { visits: number; visits_per_second: number; number_given_twice: number; number_of_somebody_else: number; counted_and_not_told: number; door_closed: number; longest_wait_ms: number };
+}
+const visits = maybe<Visits>("visits");
 const healed = (["heal", "heal-standby"] as const).flatMap((name) => maybe<Healed>(name) ?? []);
 const steppedIn = (["step-in", "step-in-queued", "step-in-mirror"] as const).flatMap((name) => maybe<SteppedIn>(name) ?? []);
 interface Speed { worker: string; rows: { way: string; connections: number; pipeline: number; requests_per_second: number; p50_ms: number; rounds: number[] }[] }
@@ -229,6 +234,11 @@ ${table(
 )}
 
 A transaction that had made a temporary table before the first loss was still open after the last one, and committed.`;
+
+const v = visits?.verdict;
+const brief = visits && v
+  ? `A web server that closes each connection after one answer, as many do. Each visitor connects, is given the next number, and goes. ${n(v.visits)} visits, ${n(v.visits_per_second)} in a second, and ${visits.rounds.length} losses under them, back ${range(visits.rounds.map((r) => r.back_ms))} after the kill: ${n(v.number_given_twice)} numbers given twice, ${n(v.number_of_somebody_else)} given to somebody else, ${n(v.counted_and_not_told)} counted and never told, ${n(v.door_closed)} visitors turned away. The longest wait was ${s(v.longest_wait_ms)}.`
+  : "There is no run yet.";
 
 const servers = software
   ? `Each server is used as its image comes. ${software.clients} clients with a connection each have numbers counted up, and the machine is lost ${software.losses_each} times under them. Every answer has to be the next number, on the connection that was there from the start.
@@ -393,7 +403,7 @@ const tried = ["```", ...shown.map((l) => `${new Date(l.at).toISOString().slice(
 
 const PAGES: Record<string, Record<string, string>> = {
   "README.md": { tried, summary, price },
-  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, inside: alone, apart: separately, rewind: back, past: culprits, heal: undone, "in-place": inFront, controls: needed, cost, refusals },
+  "docs/results.md": { from, redis, second, crowd, other, visits: brief, software: servers, broken, workers: moved, gates: gateGone, inside: alone, apart: separately, rewind: back, past: culprits, heal: undone, "in-place": inFront, controls: needed, cost, refusals },
 };
 for (const [page, blocks] of Object.entries(PAGES)) {
   const raw = fs.readFileSync(at(page), "utf8");

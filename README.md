@@ -37,9 +37,11 @@ Eight clients that never connect again write to Redis while we take something aw
 | *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 237,773 | 8,185 | 8,185 | 72 | 3.1 s |
 <!-- /summary -->
 
-It also came back with [Postgres in the middle of transactions, and with a shop that charges each card once](docs/results.md#a-shop-and-postgres), with [nine kinds of server](docs/results.md#nine-kinds-of-server), and after [parts of TwinCut itself were killed](docs/results.md#parts-of-twincut-killed). Take [one of its safeguards](docs/results.md#without-one-of-the-safeguards) out, and the same losses do harm.
+A worker is a container on one computer here, with an address, a disk and a Virtax of its own. Only on the separate servers each one is a computer.
 
-Nobody has to believe the table. What the clients wrote down is in [`evidence/live`](evidence/live), and this judges it once more on your own computer, with nothing but Python:
+It also came back with [Postgres in the middle of transactions, and with a shop that charges each card once](docs/results.md#a-shop-and-postgres), with [nine kinds of server](docs/results.md#nine-kinds-of-server), and after [parts of TwinCut itself were killed](docs/results.md#parts-of-twincut-killed). Take [one of its safeguards](docs/results.md#without-one-of-the-safeguards) out, and the same losses do harm: clients are told something wrong, or good copies are refused and they wait.
+
+Nobody has to believe the table. What the clients wrote down is in [`evidence/live`](evidence/live), and this judges it once more on your own computer, with nothing but Python. Where a run has no history, its file or the checker says so.
 
 ```sh
 python3 proof/check.py evidence/live/
@@ -119,11 +121,11 @@ What took most of the work:
 | Points of a running machine | Memory, disks and open sockets of one moment, without a stop. A disk backup has no sockets and no half-done requests, so none of this would work with one |
 | Machines made from points | A copy from any kept point, with the network, egress rules and mounts of the lost one. A second machine, a scene and each look of a `bisect` are such copies as well |
 | Disk copies | A point can be used again when a copy fails, because the copy never writes to the point's own disks |
-| The shared pool, and a say in where a machine goes | Machine, gate, second machine and mirror are on different workers. A copy starts on any that is left |
+| The shared pool, and a say in where a machine goes | Machine, gate, second machine and mirror are on different workers, as long as there are enough. A copy starts on any that is left |
 | Networks | A scene has one of its own, with nobody else in it and no way out. With `--in-place` the address and the names of a machine go to the gate, and back to the machine in the end |
 | Events, streamed exec, files | How the keeper hears of a loss, reads the gate's state as it changes, and installs the gate |
 | Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on |
-| Secrets, restarts, rules for what goes out, moves of a running machine | With `--in-cluster` two machines on different workers are the keepers. Each can reach the API and nothing else, and each sees to it that the other is there |
+| Secrets, restarts, rules for what goes out, moves of a running machine | With `--in-cluster` two machines on different workers are the keepers. Each can open connections to the API's addresses and to nothing else, and each sees to it that the other is there. They hold a key that can do all that its owner can, so give them one of their own |
 
 [What we saw of Virtax](docs/virtax-notes.md) says what we learned about it on the way.
 
@@ -143,10 +145,13 @@ What took most of the work:
   [All figures](docs/results.md#what-it-costs), also for a server on which it is worse.
 - **With strict turns a request that takes long holds the others up**, for up to a second (`--patience`). After that they may race. So may the requests behind an answer that has begun and is still being made, such as a long stream. If a race then ends another way in the copy, the copy is refused.
 - **Randomness and clocks need `--cover` or `--excuse`.** Without them, a recovery is refused if a client was told such an answer since the point: TLS in the machine, session keys, `now()`, what is left of a time to live. An answer that is covered waits for the next point, for some 100 ms or more. Most such answers on a port that you did not name are noticed and refused. One that falls into the moment of a capture may not be.
-- **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either. `twincut start-over` then goes back to the newest point the ordinary way, and what came after it is gone. Clients also wait while no worker has room for a copy, or while the cluster does not answer.
-- **Only a machine that is lost, or in which nothing listens any more, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
+- **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either, and it stays so until you choose. `keep --try-again` tries all points once more, `rewind` goes back to before a request, and `start-over` goes back to the newest point the ordinary way, and what came after it is gone. Clients also wait while no worker has room for a copy, or when the machine is lost while the cluster's API is away.
+- **A machine that you stop or remove is brought back**, since Virtax does not say who stopped it. `unkeep` it first. One that you pause or hibernate is left alone.
+- **What the gate was made with stays.** Ports, turns, covers, memory and the like are fixed. `keep` with other values names the difference and changes nothing.
+- **Only a machine that is lost, or in which nothing listens any more at one of its ports, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
 - **Clients connect to the gate.** Without `--in-place`, an ingress or a name that pointed at the machine has to point there. With it, clients wait once while the gate steps in, connections that the machine made itself begin anew, later clients seem to come from 192.0.0.8, and it does not go together with `--service`. New connections are let in one after the other at each port.
-- **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP is not covered.
+- **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP and IPv6 are not covered.
+- **What it writes down is not encrypted.** The log has all that clients sent and were told, on the disk of the gate's machine and with `--mirror` on that of another one, and goes from one to the other as it is. Who can read those disks or that network can read it.
 - **One machine with one network, made from a container image.** After the first loss it runs on a disk of the keeper's. The disk it was first made with stays, and you can remove it.
 - **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
 - **Without `--mirror`, connections break when the gate's machine is lost.** The answers that were given are still true with `--sync`, as long as its disk is there. When the gate's worker is gone for good, so is its log. The machine runs on, and `keep` with the same `--port` puts a new gate in front of it, at the old address. When both are gone for good, `start-over` goes back to the newest point.
