@@ -107,7 +107,7 @@ impl Pulse {
     pub fn new(machine: Addr, us: Option<Ipv4Addr>) -> Result<Self> {
         let now = Instant::now();
         Ok(Self {
-            prober: Prober::new(us)?.only(PORTS)?,
+            prober: Prober::new(us)?.only(&PORTS)?,
             us: us.map(|ip| Addr { ip, port: 0 }),
             machine,
             kernel: Kernel { by: None, sure: false, odd: 0, odd_since: now },

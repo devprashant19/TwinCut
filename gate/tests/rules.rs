@@ -602,8 +602,12 @@ fn a_kernel_that_ended_many_connections_may_have_forgotten_one() {
     // None of these is in the log any more when the point is taken.
     let mut c = core();
     (0..600).for_each(|_| _ = guest(&mut c));
-    let why = crossing(&mut c, "many").unwrap_err();
-    assert!(why.contains("came and went"), "{why}");
+    // The first time it is no point. The second time it is one, and no copy from it is used if it does not know them.
+    for (name, state) in [("many", State::Live), ("again", State::Lost)] {
+        let why = crossing(&mut c, name).unwrap_err();
+        assert!(why.contains("came and went"), "{why}");
+        assert_eq!(c.state, state);
+    }
     // A minute later its kernel has let go of them itself.
     let mut c = core();
     (0..600).for_each(|_| _ = guest(&mut c));
@@ -614,14 +618,16 @@ fn a_kernel_that_ended_many_connections_may_have_forgotten_one() {
 #[test]
 fn a_kernel_remembers_nothing_of_a_connection_that_broke() {
     let mut c = core();
-    c.mark_begin("p", |_| 0).unwrap();
-    let a = client(&mut c);
-    ask(&mut c, a, b"q\n");
-    c.near_bytes(a, b"r\n");
-    c.near_broke(a);
-    c.mark_end("p").unwrap();
+    for name in ["p", "q"] {
+        c.mark_begin(name, |_| 0).unwrap();
+        let a = client(&mut c);
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+        c.near_broke(a);
+        assert_eq!(c.mark_end(name).is_ok(), name == "q");
+    }
     c.lost();
-    let why = knows_nobody(&mut c, "p").unwrap_err();
+    let why = knows_nobody(&mut c, "q").unwrap_err();
     assert!(why.contains("came and went"), "the request may have been done before the point or not: {why}");
 }
 
@@ -645,6 +651,57 @@ fn a_copy_remembers_what_it_ended_before_its_point_and_since() {
     assert_eq!(c.state, State::Live);
     let why = crossing(&mut c, "q").unwrap_err();
     assert!(why.contains("came and went"), "{why}");
+}
+
+#[test]
+fn nobody_comes_and_goes_during_the_point_of_a_machine_that_forgets() {
+    let mut c = core();
+    (0..600).for_each(|_| _ = guest(&mut c));
+    assert!(c.forgets());
+    let (a, b) = (client(&mut c), client(&mut c));
+    ask(&mut c, a, b"q\n");
+    c.calm(true);
+    assert!(!c.is_at_rest(), "one of them waits for its answer");
+    c.near_bytes(a, b"r\n");
+    c.far_ready(b);
+    assert_eq!((c.is_at_rest(), drain(&mut c)), (true, vec![Action::SendFar(a, b"r\n".into())]));
+    c.mark_begin("p", |_| 0).unwrap();
+    c.calm(false);
+    assert_eq!(drain(&mut c), [], "nor while it is taken");
+    c.mark_end("p").unwrap();
+    assert_eq!(drain(&mut c), [Action::ReadFar(b)]);
+    // If nobody says that it is ready, they do not wait for long.
+    c.far_bytes(b, b"q\n");
+    c.near_bytes(b, b"r\n");
+    c.calm(true);
+    c.mark_begin("q", |_| 0).unwrap();
+    c.calm(false);
+    c.far_ready(b);
+    drain(&mut c);
+    c.tick(2_000);
+    assert_eq!(drain(&mut c), [Action::ReadFar(b)]);
+}
+
+#[test]
+fn a_point_that_was_spoilt_is_none_and_the_next_one_is_taken_in_silence() {
+    let mut c = core();
+    let spoil = |c: &mut Core, name: &str| {
+        c.mark_begin(name, |_| 0).unwrap();
+        let a = client(c);
+        ask(c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+        c.near_broke(a);
+        c.mark_end(name)
+    };
+    assert!(!c.forgets());
+    assert!(spoil(&mut c, "p").unwrap_err().contains("came and went"));
+    assert!(c.points.is_empty() && c.forgets());
+    // One that came and went although nobody could ask: this machine does that on its own.
+    spoil(&mut c, "q").unwrap();
+    assert_eq!(c.points.len(), 1, "it is better than none");
+    assert!(spoil(&mut c, "r").is_err());
+    c.tick(60_001);
+    assert!(!c.forgets());
 }
 
 /// Two clients, a point, and a request of the second one that takes the machine a while to die of. The
@@ -1077,6 +1134,31 @@ fn an_answer_waits_for_a_point_that_was_begun_after_it() {
     assert_eq!(drain(&mut c), []);
     c.mark_end("late").unwrap();
     assert_eq!((drain(&mut c), c.waits_for_point()), (vec![Action::SendFar(a, b"r1\n".into())], 0));
+}
+
+#[test]
+fn nobody_asks_where_answers_wait_for_a_point_that_is_about_to_begin() {
+    let (mut c, a) = covered(None);
+    let other = c.far_opened(2);
+    c.near_connected(other);
+    drain(&mut c);
+    c.calm(true);
+    c.far_ready(a);
+    c.far_ready(other);
+    assert_eq!(drain(&mut c), [Action::ReadFar(other)], "only this one waits for no point");
+    c.far_bytes(other, b"q\n");
+    c.near_bytes(other, b"r\n");
+    drain(&mut c);
+    c.calm(false);
+    assert_eq!(drain(&mut c), [Action::ReadFar(a)]);
+    c.far_bytes(a, b"q\n");
+    c.calm(true);
+    c.tick(60_000);
+    drain(&mut c);
+    c.far_ready(other);
+    assert_eq!(drain(&mut c), [], "the turn lasts as long as the machine is kept from answering");
+    c.near_bytes(a, b"r\n");
+    assert_eq!(drain(&mut c), [Action::ReadFar(other)]);
 }
 
 #[test]

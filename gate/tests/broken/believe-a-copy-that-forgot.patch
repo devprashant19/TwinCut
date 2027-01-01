@@ -1,0 +1,13 @@
+A copy that does not know a connection, and may have forgotten it, is not used.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -2169,7 +2169,7 @@
+                     // It opened around the moment of the point. Had the machine known it and ended it by
+                     // then, its kernel would still remember it, unless it had too many such to remember.
+                     Answer::Unknown if c.opened >= p.begin || p.outside.contains(id) => {
+-                        if is_forgotten(c, end, p.ended) {
++                        if is_forgotten(c, end, p.ended) && end == 0 {
+                             return Err(format!("connection {id} came and went while the point was taken"));
+                         }
+                         fresh

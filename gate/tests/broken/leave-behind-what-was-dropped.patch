@@ -1,0 +1,14 @@
+What the last capture had the kernel here drop has to come before the next one begins.
+net: soon_called
+
+--- a/src/io/hush.rs
++++ b/src/io/hush.rs
+@@ -112,7 +112,7 @@
+             match (t.asked, answers.get(ends)) {
+                 (Some(number), Some((had, said))) if *had == number => {
+                     let missing = sys::distance(said.next_out, self.ends[&t.id].first_in, heard) > i128::from(heard);
+-                    if missing && !t.told {
++                    if missing && !t.told && t.heard > heard {
+                         // It was dropped. The machine tries again, and waits twice as long after each time, but for this.
+                         let _ = sys::wake(&self.ends[&t.id], heard);
+                         (t.asked, t.heard) = (None, heard);

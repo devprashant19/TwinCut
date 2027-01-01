@@ -3,9 +3,9 @@ net: redrawn recalled
 
 --- a/src/io/hush.rs
 +++ b/src/io/hush.rs
-@@ -36,10 +36,7 @@
+@@ -169,10 +169,7 @@
      /// A capture may come from now on.
-     pub(super) fn hush(&mut self) -> std::io::Result<()> {
+     fn hush(&mut self) -> std::io::Result<()> {
          self.stood = self.near.iter().filter_map(|(id, s)| Some((*id, self.heard_from(*id, s)?))).collect();
 -        if self.config.covers.is_empty() {
 -            return Ok(());

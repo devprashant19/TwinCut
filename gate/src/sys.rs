@@ -218,6 +218,11 @@ pub fn take_error(fd: RawFd) -> Option<Error> {
     }
 }
 
+/// Has the kernel acknowledge at once what it has, so that it says nothing more on its own afterwards.
+pub fn acknowledge_now(fd: RawFd) {
+    let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_QUICKACK, &1);
+}
+
 /// Bytes, and an end, that the peer has not acknowledged.
 pub fn unacknowledged(fd: RawFd) -> u64 {
     let mut n = 0i32;
@@ -491,16 +496,23 @@ pub struct Said {
     pub echoed: Option<u32>,
     /// How much it said with this. Then what it will say next begins after that, and not at `next_out`.
     pub bytes: u32,
+    /// Where something began that it had already. So this answers the question that was asked with that.
+    pub had: Option<u32>,
 }
 
-/// Finds the time that was heard last among the options of a TCP packet.
-fn echoed(options: &[u8]) -> Option<u32> {
+const SACKS: u8 = 5;
+const TIMES: u8 = 8;
+
+/// Finds one number among the options of a TCP packet: the one at `at` in the option of this kind.
+fn option(options: &[u8], kind: u8, at: usize) -> Option<u32> {
     let mut rest = options;
     loop {
         rest = match *rest {
             [1, ref more @ ..] => more,
-            [8, 10, _, _, _, _, a, b, c, d, ..] => return Some(u32::from_be_bytes([a, b, c, d])),
-            [kind, long, ..] if kind > 1 && long > 1 => rest.get(long.into()..)?,
+            [k, long, ..] if k == kind && usize::from(long) >= at + 4 => {
+                return rest.get(at..at + 4)?.try_into().ok().map(u32::from_be_bytes);
+            }
+            [k, long, ..] if k > 1 && long > 1 => rest.get(long.into()..)?,
             _ => return None,
         };
     }
@@ -523,17 +535,27 @@ impl Prober {
     }
 
     /// Sees only what is sent to one of these ports, so that it costs nothing beside other traffic.
-    pub fn only(self, ports: [u16; 3]) -> Result<Self> {
+    pub fn only(self, ports: &[u16]) -> Result<Self> {
+        self.see(&[2], ports)
+    }
+
+    /// Sees only what is sent from or to one of these ports.
+    pub fn around(self, ports: &[u16]) -> Result<Self> {
+        self.see(&[0, 2], ports)
+    }
+
+    /// `at` says where in the header of TCP the ports are that count.
+    fn see(self, at: &[u32], ports: &[u16]) -> Result<Self> {
         let op = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter { code: code as u16, jt, jf, k };
-        let mut program = [
-            op(libc::BPF_LDX | libc::BPF_B | libc::BPF_MSH, 0, 0, 0),
-            op(libc::BPF_LD | libc::BPF_H | libc::BPF_IND, 0, 0, 2),
-            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 2, 0, ports[0].into()),
-            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, 0, ports[1].into()),
-            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 1, ports[2].into()),
-            op(libc::BPF_RET | libc::BPF_K, 0, 0, 128),
-            op(libc::BPF_RET | libc::BPF_K, 0, 0, 0),
-        ];
+        let mut program = vec![op(libc::BPF_LDX | libc::BPF_B | libc::BPF_MSH, 0, 0, 0)];
+        for at in at {
+            program.push(op(libc::BPF_LD | libc::BPF_H | libc::BPF_IND, 0, 0, *at));
+            for port in ports {
+                program.push(op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 1, (*port).into()));
+                program.push(op(libc::BPF_RET | libc::BPF_K, 0, 0, 128));
+            }
+        }
+        program.push(op(libc::BPF_RET | libc::BPF_K, 0, 0, 0));
         let program = libc::sock_fprog { len: program.len() as u16, filter: program.as_mut_ptr() };
         set(self.fd(), libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)?;
         Ok(self)
@@ -542,8 +564,15 @@ impl Prober {
     /// Sends one byte from far outside the window. TCP has to answer such a segment with an ACK that
     /// states what it will send next and what it expects next, and otherwise ignores it.
     pub fn ask(&self, e: &Ends, sent: u64, received: u64) -> Result<()> {
-        let seq = e.first_out.wrapping_add(sent as u32).wrapping_sub(0x3fff_ffff);
-        self.send(e.us, e.them, seq, e.first_in.wrapping_add(received as u32), ACK, 1)
+        self.ask_as(e, sent, received, 0).map(|_| ())
+    }
+
+    /// Asks with a number, and says by what the answer is known: a kernel states where the byte was that it had already
+    /// (RFC 2883). So that one was given after the question came, and after all that was sent before it.
+    pub fn ask_as(&self, e: &Ends, sent: u64, received: u64, number: u16) -> Result<u32> {
+        let seq = e.first_out.wrapping_add(sent as u32).wrapping_sub(0x3fff_ffff).wrapping_sub(number.into());
+        self.send(e.us, e.them, seq, e.first_in.wrapping_add(received as u32), ACK, 1)?;
+        Ok(seq)
     }
 
     /// Acknowledges what was received. A copy has bytes on their way that were received long ago, and it would find
@@ -594,6 +623,7 @@ impl Prober {
             let word = |at: usize| u32::from_be_bytes([t[at], t[at + 1], t[at + 2], t[at + 3]]);
             let own = usize::from(t[12] >> 4) * 4;
             let long = usize::from(u16::from_be_bytes([p[2], p[3]])).saturating_sub(head + own) as u32;
+            let options = t.get(20..own).filter(|_| head + own <= n).unwrap_or_default();
             return Some(Said {
                 from: Addr { ip: ip(12), port: half(0) },
                 to: Addr { ip: ip(16), port: half(2) },
@@ -602,8 +632,9 @@ impl Prober {
                 next_out: word(4),
                 next_in: word(8),
                 window: half(14),
-                echoed: t.get(20..own).filter(|_| head + own <= n).and_then(echoed),
+                echoed: option(options, TIMES, 6),
                 bytes: long + u32::from(t[13] & FIN != 0),
+                had: option(options, SACKS, 2),
             });
         }
     }

@@ -132,6 +132,7 @@ def crowd(l):
     try: cs = [socket.create_connection((WAS, 6380)) for _ in range(900)]; p.stdout.readline(); r = halt_as(64, "halt", "--ports", "6379,6380", "--for", "20"); assert r.returncode == 0, r; n = len(json.loads(r.stdout)["met"]); assert n == 900, n
     finally: p.kill(); p.wait()
     with open(l.met, "w") as f: f.writelines(f"{2000 + i} {WAS}:6379 10.77.0.1:{2000 + i} 7 7 1448 7\n" for i in range(10_000))
+    sh("ip -n first route add default via 10.77.0.1")
     at = time.time(); r = halt_as(64, "mask", "--as", "10.77.0.50", "--own", WAS, "--gate", "10.77.0.50", "--met", l.met, "--open"); took = time.time() - at; assert r.returncode == 0 or "not permitted" in r.stderr, r.stderr; return f"{n} were found, and the rules for 10000 took {took:.2f} s"
 def no_scales(l):
     "a client whose kernel shifts no windows sends and gets 300 KB after a gate has stepped in, in no more time than others"

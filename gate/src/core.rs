@@ -363,6 +363,8 @@ impl Turns {
 /// of what a guest of 256 MiB keeps.
 const REMEMBERED_MS: u64 = 60_000;
 const MOST_REMEMBERED: usize = 500;
+/// How long everybody may be kept from asking for a point of a machine that forgets, if nobody says that it is ready.
+const HELD_MS: u64 = 1_000;
 
 /// A copy that lived longer than this did not die of what it was fed.
 const SOON_MS: u64 = 30_000;
@@ -524,6 +526,11 @@ pub struct Core {
     held: u64,
     /// The point that is being taken was given up for the limit.
     outgrown: bool,
+    calming: bool,
+    /// Until when nobody asks anything, so that none comes and goes while a point is taken.
+    silent: Option<u64>,
+    /// When one did, and whether that was with the last point.
+    spoilt: Option<(u64, bool)>,
     /// When the machine last ended connections, also those that it ended again in a replay.
     ended: VecDeque<u64>,
     /// When the last replay was over.
@@ -575,6 +582,12 @@ pub struct Core {
     entries: Vec<Entry>,
 }
 
+/// Whether a kernel may not know this connection any more that was over before `end`. One that broke is gone at once. One
+/// that the machine ended is remembered for a minute, unless there were too many such.
+fn is_forgotten(c: &Conn, end: Lsn, ended: usize) -> bool {
+    c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && ended > MOST_REMEMBERED)
+}
+
 impl Core {
     pub fn new(turns: Turns) -> Self {
         Self {
@@ -603,6 +616,9 @@ impl Core {
             grown: 0,
             held: 0,
             outgrown: false,
+            calming: false,
+            silent: None,
+            spoilt: None,
             ended: VecDeque::new(),
             caught_up: 0,
             suspects: BTreeMap::new(),
@@ -1266,7 +1282,48 @@ impl Core {
     /// Whether nothing is taken from this connection of the machine now, and so nothing should be asked there either:
     /// what it says around a capture must not be half in the point, if nobody can say it again.
     pub fn is_hushed(&self, id: Id) -> bool {
-        self.window_open() && self.conns.get(&id).is_some_and(Conn::is_covered)
+        (self.calming || self.window_open()) && self.conns.get(&id).is_some_and(Conn::is_covered)
+    }
+
+    /// Whether the machine's kernel may not remember each connection that it ended lately. Then no copy could say whether
+    /// one that comes and goes while its point is taken was before the capture or after it.
+    pub fn forgets(&self) -> bool {
+        self.ended_lately() > MOST_REMEMBERED || self.spoilt.is_some_and(|(at, _)| self.now < at + REMEMBERED_MS)
+    }
+
+    fn ended_lately(&self) -> usize {
+        self.ended.iter().filter(|at| **at + REMEMBERED_MS > self.now).count()
+    }
+
+    /// Whether the machine has answered everything, and waits for no service.
+    pub fn is_at_rest(&self) -> bool {
+        let waits = |c: &Conn| c.side == Side::Service && !c.over() && c.asked_at.is_some();
+        self.asking.is_empty() && !self.turn.as_ref().is_some_and(|t| t.asked) && !self.conns.values().any(waits)
+    }
+
+    /// A point is about to begin once what such connections still say has come, and if the machine forgets, once it is at
+    /// rest. Or that is over.
+    pub fn calm(&mut self, calming: bool) {
+        self.calming = calming;
+        if calming && self.forgets() {
+            self.silent = Some(self.now + HELD_MS);
+        }
+        self.let_speak();
+    }
+
+    /// Nobody is kept from asking any more once no point is taken.
+    fn let_speak(&mut self) {
+        if !self.calming && !self.window_open() {
+            self.silent = None;
+        }
+        self.admit();
+    }
+
+    /// One that came and went while this point was taken, if a copy may not know whether it did.
+    fn came_and_went(&self, p: &Point) -> Option<Id> {
+        let end = p.end?;
+        let over = |c: &Conn| is_forgotten(c, end, p.ended);
+        self.conns.iter().find(|(id, c)| (c.opened >= p.begin || p.outside.contains(id)) && over(c)).map(|(id, _)| *id)
     }
 
     /// A capture is about to be asked for. `unacknowledged` says how many bytes, and ends, each
@@ -1322,16 +1379,26 @@ impl Core {
         let end = self.end();
         let too_much =
             std::mem::take(&mut self.outgrown).then(|| format!("more than {} MiB went by before {name} was ready", self.limit >> 20));
-        let ended = self.ended.iter().filter(|at| **at + REMEMBERED_MS > self.now).count();
+        let ended = self.ended_lately();
         let p = self.points.iter_mut().find(|p| p.name == name).ok_or(too_much.unwrap_or(format!("{name} is not marked")))?;
         if p.end.is_none() {
             (p.end, p.ended) = (Some(end), ended);
+            let p = p.clone();
+            let spoilt = self.came_and_went(&p);
+            // For the next one everybody is held. If that does not help either, such a point is better than none.
+            if let Some(id) = spoilt.filter(|_| !self.spoilt.is_some_and(|(_, last)| last)) {
+                self.spoilt = Some((self.now, true));
+                self.forget(name)?;
+                return Err(format!("connection {id} came and went while the point was taken"));
+            }
+            self.spoilt = if spoilt.is_some() { Some((self.now, false)) } else { self.spoilt.map(|(at, _)| (at, false)) };
         }
+        let p = self.points.iter().find(|p| p.name == name).expect("just seen");
         let begin = p.begin;
         self.entries.push(Entry::Point(p.clone()));
         self.proving.push_back((begin, end));
         self.release_ends();
-        self.admit();
+        self.let_speak();
         Ok(())
     }
 
@@ -1358,7 +1425,7 @@ impl Core {
         let i = self.points.iter().position(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
         self.points.remove(i);
         self.release_ends();
-        self.admit();
+        self.let_speak();
         self.trim();
         self.note_far();
         self.entries.push(Entry::Forget { name: name.into(), first: self.first });
@@ -2051,7 +2118,6 @@ impl Core {
         let asked: HashSet<Id> = self.may_hold(name)?.into_iter().collect();
         let p = self.points.iter().find(|p| p.name == name).expect("checked by may_hold");
         let end = p.end.expect("checked by may_hold");
-        let crowded = p.ended > MOST_REMEMBERED;
         if p.low < self.first {
             return Err(format!("the log begins after {name}"));
         }
@@ -2103,8 +2169,7 @@ impl Core {
                     // It opened around the moment of the point. Had the machine known it and ended it by
                     // then, its kernel would still remember it, unless it had too many such to remember.
                     Answer::Unknown if c.opened >= p.begin || p.outside.contains(id) => {
-                        let forgotten = c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && crowded);
-                        if forgotten {
+                        if is_forgotten(c, end, p.ended) {
                             return Err(format!("connection {id} came and went while the point was taken"));
                         }
                         fresh
@@ -2161,7 +2226,7 @@ impl Core {
             s.progress += now - self.now;
         }
         // Nor can a request get on whose answer is not taken now.
-        if self.state == State::Live && self.window_open() {
+        if self.state == State::Live && (self.calming || self.window_open()) {
             let (passed, conns) = (now - self.now.min(now), &self.conns);
             let hushed = |id: Id| conns.get(&id).is_some_and(Conn::is_covered);
             if let Some(t) = self.turn.as_mut().filter(|t| hushed(t.id)) {
@@ -2170,6 +2235,9 @@ impl Core {
             self.queue.stand_still(passed, hushed);
         }
         self.now = now;
+        if self.silent.take_if(|until| *until <= now).is_some() {
+            self.admit();
+        }
         if let (State::Live, Some(t), Turns::Strict { patience }) = (&self.state, &mut self.turn, self.turns)
             && t.until <= now
         {
@@ -2291,7 +2359,7 @@ impl Core {
     /// Reads from whoever may speak now. A client may once the machine has let it in. Its request would
     /// otherwise stand in the log before those of others, and the machine may wait for just those.
     fn admit(&mut self) {
-        let live = self.state == State::Live && !self.paused;
+        let (live, silent) = (self.state == State::Live && !self.paused, self.silent.is_some());
         loop {
             let turn = self.turn.as_ref().map(|t| t.id);
             let strict = matches!(self.turns, Turns::Strict { .. });
@@ -2300,13 +2368,13 @@ impl Core {
             // everything stays with whoever sends it.
             let may_speak = |id: &Id| match self.conns.get(id) {
                 _ if !live || self.is_hushed(*id) => false,
-                Some(c) if c.side == Side::Client => c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
+                Some(c) if c.side == Side::Client => !silent && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
                 _ => true,
             };
             if let Turns::Queued { patience } = self.turns {
                 let may = |id: Id| match self.conns.get(&id) {
                     _ if !live || self.is_hushed(id) => None,
-                    Some(c) if c.side == Side::Client => c.is_through().then_some(Some(c)),
+                    Some(c) if c.side == Side::Client => (!silent && c.is_through()).then_some(Some(c)),
                     _ => Some(None),
                 };
                 let Some(i) = self.queue.next(&self.waiting, may) else { return };

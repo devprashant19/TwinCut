@@ -3,12 +3,12 @@ net: shuffled
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -2300,7 +2300,7 @@
+@@ -2368,7 +2368,7 @@
              // everything stays with whoever sends it.
              let may_speak = |id: &Id| match self.conns.get(id) {
                  _ if !live || self.is_hushed(*id) => false,
--                Some(c) if c.side == Side::Client => c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
-+                Some(c) if c.side == Side::Client => c.is_through() && (!strict || turn.is_none_or(|_| true)),
+-                Some(c) if c.side == Side::Client => !silent && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
++                Some(c) if c.side == Side::Client => !silent && c.is_through() && (!strict || turn.is_none_or(|_| true)),
                  _ => true,
              };
              if let Turns::Queued { patience } = self.turns {

@@ -159,6 +159,7 @@ const PULSE_2: u64 = 12 << 56;
 const MIRROR: u64 = 13 << 56;
 const ACKS: u64 = 14 << 56;
 const SOUGHT: u64 = 15 << 56;
+const CALMING: u64 = 16 << 56;
 const KIND: u64 = 0xff << 56;
 
 /// Whoever is this far behind stops the other side from writing to it.
@@ -322,6 +323,8 @@ pub struct Gate {
     deaf_to: Option<Ipv4Addr>,
     /// Whether a point is taken, and the machine is not heard where its answers wait for one.
     hushed: bool,
+    calming: Option<hush::Calming>,
+    questions: u16,
     control: UnixListener,
     journal: Option<Journal>,
     probing: Option<Probing>,
@@ -434,6 +437,8 @@ impl Gate {
             service_listeners: Vec::new(),
             deaf_to: None,
             hushed: false,
+            calming: None,
+            questions: 0,
             control,
             journal: None,
             probing: None,
@@ -524,7 +529,7 @@ impl Gate {
         if !self.closing.is_empty() || !self.breaking.is_empty() {
             wait = wait.min(2);
         }
-        if self.changing.is_some() {
+        if self.changing.is_some() || self.calming.is_some() {
             wait = wait.min(5);
         }
         if let Some(at) = self.quiet_at() {
@@ -579,6 +584,7 @@ impl Gate {
                 MIRROR => self.tend_mirror()?,
                 ACKS => self.pass_on()?,
                 SOUGHT => self.hear_far()?,
+                CALMING => self.calm_down()?,
                 REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
                 _ => {
                     if self.command()? {
@@ -604,6 +610,7 @@ impl Gate {
         if self.core.relieve() {
             self.tidy()?;
         }
+        self.calm_down()?;
         self.give_up_marks();
         self.listen_again();
         Ok(false)
@@ -1424,6 +1431,10 @@ impl Gate {
         };
         let command = control::read(&stream);
         let quit = matches!(command, Ok(Command::Quit));
+        if let Ok(Command::MarkBegin(name)) = command {
+            self.want_point(name, stream)?;
+            return Ok(false);
+        }
         if let Ok(Command::MarkEnd(name)) = command {
             // The machine takes a service for connected before the gate has let it in.
             (0..self.service_listeners.len()).for_each(|i| self.accept_machine(i));
@@ -1475,25 +1486,7 @@ impl Gate {
     fn obey(&mut self, command: Command) -> Result<(), String> {
         match command {
             Command::Status | Command::Quit => Ok(()),
-            Command::MarkBegin(name) => {
-                if let Some(why) = &self.suspect {
-                    return Err(why.clone());
-                }
-                self.may_take_point()?;
-                let near = &self.near;
-                let left = |id| {
-                    near.get(&id).map_or(0, |s| {
-                        s.out.len() as u64 + u64::from(s.end_after) + if s.end_known { 0 } else { sys::unacknowledged(s.fd.as_raw_fd()) }
-                    })
-                };
-                self.begun = Instant::now();
-                self.core.mark_begin(&name, left)?;
-                self.hush().or_else(|e| {
-                    self.core.forget(&name)?;
-                    Err(format!("the machine cannot be hushed: {e}"))
-                })
-            }
-            Command::MarkEnd(_) => unreachable!("it is answered later"),
+            Command::MarkBegin(_) | Command::MarkEnd(_) => unreachable!("it is answered later"),
             Command::Pin(name, seconds) => {
                 if !self.core.points.iter().any(|p| p.name == name && p.end.is_some()) {
                     return Err(format!("there is no point {name}"));

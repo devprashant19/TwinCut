@@ -2,12 +2,12 @@ A connection that broke while the point was taken may be in it or not, and then 
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1785,7 +1785,7 @@
-                     // It opened around the moment of the point. Had the machine known it and ended it by
-                     // then, its kernel would still remember it, unless it had too many such to remember.
-                     Answer::Unknown if c.opened >= p.begin || p.outside.contains(id) => {
--                        let forgotten = c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && crowded);
-+                        let forgotten = (c.out_end.is_some_and(|at| at < end) && crowded);
-                         if forgotten {
-                             return Err(format!("connection {id} came and went while the point was taken"));
-                         }
+@@ -585,7 +585,7 @@
+ /// Whether a kernel may not know this connection any more that was over before `end`. One that broke is gone at once. One
+ /// that the machine ended is remembered for a minute, unless there were too many such.
+ fn is_forgotten(c: &Conn, end: Lsn, ended: usize) -> bool {
+-    c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && ended > MOST_REMEMBERED)
++    c.out_end.is_some_and(|at| at < end) && ended > MOST_REMEMBERED
+ }
+ 
+ impl Core {

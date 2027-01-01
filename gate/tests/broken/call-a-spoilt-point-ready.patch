@@ -1,0 +1,13 @@
+A point is not ready if a connection came and went meanwhile of which no copy could say whether it did.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1386,7 +1386,7 @@
+             let p = p.clone();
+             let spoilt = self.came_and_went(&p);
+             // For the next one everybody is held. If that does not help either, such a point is better than none.
+-            if let Some(id) = spoilt.filter(|_| !self.spoilt.is_some_and(|(_, last)| last)) {
++            if let Some(id) = spoilt.filter(|_| self.now == 0) {
+                 self.spoilt = Some((self.now, true));
+                 self.forget(name)?;
+                 return Err(format!("connection {id} came and went while the point was taken"));

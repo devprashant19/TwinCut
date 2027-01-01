@@ -13,7 +13,7 @@ def inq(s):
     import fcntl; return struct.unpack("i", fcntl.ioctl(s, 0x541b, b"\0" * 4))[0]
 
 class Conn:
-    def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin, self.stream = s, b"", b"", b"", False, False, False, False
+    def __init__(self, s): self.s, self.inb, self.outb, self.sent, self.ended, self.quit, self.fin, self.stream = s, b"", b"", b"", False, False, False, False; self.hirer = None
     def save(self, read=True):
         s = self.s
         try:
@@ -34,6 +34,8 @@ class Conn:
         for i in (0, 4): window[i] = min(window[i], rcv, key=lambda at: (at - rcv + (1 << 31)) & 0xffffffff)
         opt(s, 19, -1); s.setsockopt(1, 2, 1)
         info = s.getsockopt(T, socket.TCP_INFO, 24); left = min(max(outq(s) - self.fin, 0), len(self.sent)); snd = (snd - self.fin) & 0xffffffff
+        # An end that was sent is sent again by the copy, whatever room there is now.
+        if self.fin and not outq(s, 0x894b): window[1] = max(window[1], left + 1)
         # What the kernel has not sent for the first time yet is the program's again. Its place is after all that was sent.
         waits = min(max(outq(s, 0x894b) - self.fin, 0), left); cut = len(self.sent) - waits; sent, wait = self.sent[:cut], self.sent[cut:]; snd = (snd - waits) & 0xffffffff; left -= waits
         return dict(window=window, me=s.getsockname(), peer=s.getpeername(), snd=snd, rcv=rcv, ws=info[6], opts=info[5], mss=struct.unpack("I", info[16:20])[0],
@@ -89,6 +91,9 @@ def handle(c, w):
         if service is None or service.ended:
             s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         payers.append(c); service.outb += f"charge {k}\n".encode(); return b""
+    # Like most programs: one call for one request.
+    if op == "HIRE": later.append((time.time() + int(w[2]) / 1000, c, ["HIRED", k])); return b""
+    if op == "HIRED": s = socket.create_connection(SERVICE); s.setblocking(False); h = Conn(s); h.hirer = c; conns.append(h); h.outb = f"charge {k}\n".encode(); return b""
     if op == "BOOM": os._exit(1)
     if op == "DOOM": doom = time.time() + int(k) / 1000; return b""
     if op == "SLEEP": time.sleep(int(k) / 1000); return b"+OK\r\n"
@@ -134,16 +139,17 @@ def save(first=(), read=True):
     for c in list(conns):
         try: saved.append(c.save(read))
         except OSError as e: gone(c, e)
-    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later], [conns.index(c) for c in first if c in conns]), open(name + ".part", "wb"))
+    pickle.dump((data, saved, [conns.index(c) for c in payers], conns.index(service) if service in conns else None, doom and doom - time.time(), [(at - time.time(), conns.index(c) if c in conns else None, k) for at, c, k in later], [conns.index(c) for c in first if c in conns], {conns.index(c): conns.index(c.hirer) for c in conns if c.hirer in conns}), open(name + ".part", "wb"))
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 # Somebody inside changes a value, and no request tells of it.
 signal.signal(signal.SIGUSR2, lambda *_: data.update([open("meddle").read().split(" ", 1)]))
 if "--from" in sys.argv:
-    data, saved, p, i, left, late, first = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
+    data, saved, p, i, left, late, first, *hired = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
     # All that was sent and not acknowledged has to fit into the new sockets at once.
     room = "/proc/sys/net/ipv4/tcp_wmem"; usual = open(room).read(); open(room, "w").write("4096 8388608 8388608"); conns = [Conn.load(d) for d in saved]; open(room, "w").write(usual); payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j] if j is not None else Conn(None), k) for at, j, k in late]
+    for i, j in hired[0].items() if hired else (): conns[i].hirer = conns[j]
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
 open("up", "w").close()
 while "--one-by-one" in sys.argv:
@@ -190,6 +196,8 @@ while True:
             if c is service:
                 while b"\n" in c.inb:
                     line, c.inb = c.inb.split(b"\n", 1); payers.pop(0).outb += b"+" + line + b"\r\n"
+            elif c.hirer:
+                if b"\n" in c.inb: c.hirer.outb += b"+" + c.inb.replace(b"\n", b"\r\n"); c.inb = b""; c.quit = True
             else:
                 while True:
                     q, c.inb = parse(c.inb)

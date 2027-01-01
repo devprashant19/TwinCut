@@ -1,0 +1,14 @@
+Nothing more is on its way once the machine has answered that it knows of no room, and not before.
+net: soon_slow
+
+--- a/src/io/hush.rs
++++ b/src/io/hush.rs
+@@ -118,7 +118,7 @@
+                         (t.asked, t.heard) = (None, heard);
+                         return true;
+                     }
+-                    if t.told && heard == t.heard {
++                    if heard == t.heard {
+                         return false;
+                     }
+                 }

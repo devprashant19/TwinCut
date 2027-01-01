@@ -2,12 +2,12 @@ A point is refused when its kernel had ended too many connections to remember th
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1873,7 +1873,7 @@
-         let asked: HashSet<Id> = self.may_hold(name)?.into_iter().collect();
-         let p = self.points.iter().find(|p| p.name == name).expect("checked by may_hold");
-         let end = p.end.expect("checked by may_hold");
--        let crowded = p.ended > MOST_REMEMBERED;
-+        let crowded = false;
-         if p.low < self.first {
-             return Err(format!("the log begins after {name}"));
-         }
+@@ -585,7 +585,7 @@
+ /// Whether a kernel may not know this connection any more that was over before `end`. One that broke is gone at once. One
+ /// that the machine ended is remembered for a minute, unless there were too many such.
+ fn is_forgotten(c: &Conn, end: Lsn, ended: usize) -> bool {
+-    c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && ended > MOST_REMEMBERED)
++    c.reset.is_some_and(|at| at < end) && ended < usize::MAX
+ }
+ 
+ impl Core {

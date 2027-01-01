@@ -1,0 +1,14 @@
+A capture waits until nothing is on its way any more where answers wait for a point.
+net: soon
+
+--- a/src/io/hush.rs
++++ b/src/io/hush.rs
+@@ -72,7 +72,7 @@
+         let talks = |(id, s): (&Id, &Sock)| (!s.connecting && !s.ended && self.core.conns.get(id)?.is_covered()).then_some(*id);
+         let talkers: Vec<Id> = self.near.iter().filter_map(talks).collect();
+         let at_rest = self.core.forgets();
+-        if (talkers.is_empty() && !at_rest) || self.may_begin().is_err() {
++        if at_rest == at_rest || self.may_begin().is_err() {
+             return self.begin_point(&name, &stream);
+         }
+         let ports: Vec<u16> = self.config.covers.iter().map(|c| c.port).collect();

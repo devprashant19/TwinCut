@@ -1,0 +1,13 @@
+Nobody asks where answers wait for a point that is about to begin.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1268,7 +1268,7 @@
+     /// Whether nothing is taken from this connection of the machine now, and so nothing should be asked there either:
+     /// what it says around a capture must not be half in the point, if nobody can say it again.
+     pub fn is_hushed(&self, id: Id) -> bool {
+-        (self.calming || self.window_open()) && self.conns.get(&id).is_some_and(Conn::is_covered)
++        self.window_open() && self.conns.get(&id).is_some_and(Conn::is_covered)
+     }
+ 
+     /// A point is about to begin once what such connections still say has come. Or that is over.

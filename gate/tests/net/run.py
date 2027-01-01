@@ -186,16 +186,23 @@ def payments(l):
     time.sleep(.6); l.die(); s = l.recover(p2); assert s["state"] == "live", s; [t.join() for t in ts]
     assert not bad, bad[:3]; assert len(l.charges) == len(set(l.charges)), "charged twice"; assert sorted(l.charges) == sorted(orders), (len(l.charges), len(orders)); return f"{len(orders)} orders, {len(l.charges)} charges"
 def crowded(l):
-    "a point whose kernel had too many ended connections to remember is refused"
-    ended, stop = [], threading.Event()
-    def one():
-        try:
-            while not stop.is_set(): s = talk("INCR", "t"); hear(s); talk("QUIT", s=s); hear(s); s.close(); ended.append(1)
-        except (EOFError, OSError): pass
-    ts = [threading.Thread(target=one, daemon=True) for _ in range(6)]; [t.start() for t in ts]
-    def more(n, end):
-        while len(ended) < n: assert time.time() < end, len(ended); time.sleep(.01)
-    more(600, time.time() + 30); p = l.point(lambda: more(len(ended) + 30, time.time() + 10)); time.sleep(.3); l.die(); s = l.recover(p); stop.set(); assert s["state"] == "refused" and "came and went" in s["why"], s; return s["why"]
+    "a machine that ends hundreds of connections a second, each after one request: its kernel forgets most of them, and still each point can be used"
+    ended, stop, waits = [0] * 12, threading.Event(), []
+    def one(i):
+        while not stop.is_set():
+            t = time.time(); s = talk("INCR", f"c{i}"); assert hear(s) == b":%d\r\n" % (ended[i] + 1); ended[i] += 1; talk("QUIT", s=s); hear(s); assert s.recv(9) == b""; s.close(); waits.append(time.time() - t)
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(12)]; [t.start() for t in ts]; began = time.time()
+    while sum(ended) < 600: assert time.time() < began + 30, ended; time.sleep(.01)
+    p, back, spoilt = None, [], 0
+    for i in range(8):
+        while True:
+            n = sum(ended); q = l.point(.05)
+            if "error" not in l.marked: break
+            assert "came and went" in l.marked["error"], l.marked; spoilt += 1
+        if p: l.ctl("forget", p)
+        p = q; time.sleep(.3); l.die(); time.sleep(.05); s = l.recover(p); assert s["state"] == "live", (i, s); back.append(s["recovery"]["down_ms"])
+    stop.set(); [t.join(60) for t in ts]; each = sum(ended) / (time.time() - began); assert spoilt < 3, spoilt; assert max(waits) < 3, max(waits)
+    return f"{each:.0f} connections a second, 8 losses, {spoilt} points spoilt, the longest wait {max(waits) * 1000:.0f} ms"
 def odd(l):
     "a machine that answers differently is refused, and nobody hears it"
     l.clients("--rate", "50", seconds=3); time.sleep(.3); p = l.point(); time.sleep(1); l.die(); s = l.recover(p, "--odd"); assert s["state"] == "refused", s; why = s["why"]
@@ -728,6 +735,25 @@ def recalled(l):
         if not told: time.sleep(.6)
         l.point(); told.append(hear(s).split()[1].decode()); assert l.charges == told, (i, l.charges[-2:], told[-2:])
     return f"{len(told)} calls and as many losses"
+def soon(l, asks=lambda i, n, s: hear(talk("INCR", f"k{i}", s=s)) == b":%d\r\n" % n, clients=8):
+    "answers that wait for points come soon, with one point right after the other: one that was on its way when a capture began is said again when that is over, and not at some later try that falls into the next"
+    stop, waits = threading.Event(), []; far = lambda: sh("tc -n gate qdisc add dev g1 root netem delay 8ms"); far()
+    def one(i):
+        s = socket.create_connection(("10.77.0.2", 6379), timeout=60); n = 0
+        while not stop.is_set(): t = time.time(); n += 1; assert asks(i, n, s); waits.append(time.time() - t)
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(clients)]; [t.start() for t in ts]; end = time.time() + 12; before = l.point(); points = 0
+    while time.time() < end:
+        while not l.ctl("status")["held"]: pass
+        p = l.point(.06); l.ctl("forget", before); before = p; points += 1
+        if points % 40 == 0: l.die(); time.sleep(.1); l.back(p); far(); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    stop.set(); more = threading.Thread(target=lambda: [l.point(.02) for _ in range(40)]); more.start(); [t.join(60) for t in ts]; more.join(); waits.sort()
+    assert waits[-1] < 3, f"{waits[-5:]} of {len(waits)}, {points} points"; return f"{len(waits)} answers and {points} points, half within {waits[len(waits) // 2] * 1000:.0f} ms, the last after {waits[-1] * 1000:.0f} ms"
+def soon_slow(l):
+    "the same where the machine takes a while to answer"
+    return soon(l, lambda i, n, s: hear(talk("LATER", f"k{i}", random.randrange(90), s=s)) == b":%d\r\n" % n)
+def soon_called(l):
+    "the same where the machine takes a while, and then makes a new call to a service for each request"
+    return soon(l, lambda i, n, s: (talk("HIRE", f"k{i}", random.randrange(90), s=s), hear(s))[1].startswith(b"+paid"))
 def listens(port, code):
     # To a copy's address goes only what has the gate's mark.
     p = subprocess.Popen(["ip", "netns", "exec", "gate", sys.executable, "-c", f"import socket\nl=socket.socket(); l.setsockopt(1,2,1); l.setsockopt(1,36,0x7c1d); l.bind(('0.0.0.0',{port})); l.listen(); l.settimeout(3); print(flush=True)\n{code}"], stdout=subprocess.PIPE, text=True); p.stdout.readline(); return p
@@ -758,7 +784,7 @@ TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--pat
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
-             held=["--cover", "6379"], redrawn=["--cover", "6379"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
+             held=["--cover", "6379"], redrawn=["--cover", "6379"], soon=["--cover", "6379"], soon_slow=["--cover", "6379", "--turns", "free"], soon_called=["--cover", "9001", "--turns", "free"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()
