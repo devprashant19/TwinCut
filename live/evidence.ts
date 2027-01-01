@@ -30,7 +30,7 @@ export const learn = ({ virtax = known.virtax, build = known.build, guest = know
 const setbacks: object[] = [];
 /** Keeps each loss with its reason, and each point and copy that was not to be had. */
 export function note(machine: string, event: KeeperEvent): void {
-  if (!["protected", "point", "recovered"].includes(event.what)) setbacks.push({ machine, ...event });
+  if (!["protected", "stepped-in", "point", "recovered"].includes(event.what)) setbacks.push({ machine, ...event });
 }
 
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
