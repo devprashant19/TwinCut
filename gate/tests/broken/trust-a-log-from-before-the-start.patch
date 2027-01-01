@@ -3,12 +3,12 @@ net: both_burn
 
 --- a/src/hold.rs
 +++ b/src/hold.rs
-@@ -228,7 +228,7 @@
- /// be missing, and a mirror has it. A gate on another machine finds none here, and `mirror` says where it is.
- fn fetch(log: &Path, mirror: Option<Addr>) -> Result<()> {
+@@ -241,7 +241,7 @@
+ /// none here, and `mirror` says where it is. Says whether there is a log now that has everything.
+ fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>, synced: bool) -> Result<bool> {
      let (boot, written) = (mirror::boot()?, log.with_extension("boot"));
 -    if log.exists() && std::fs::read_to_string(&written).is_ok_and(|at| at == boot) {
 +    if log.exists() && (written.exists() || boot.is_empty()) {
-         return Ok(());
+         return Ok(true);
      }
      let mut from = mirror;

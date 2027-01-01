@@ -3,12 +3,12 @@ net: empty_copy
 
 --- a/src/io.rs
 +++ b/src/io.rs
-@@ -278,7 +278,7 @@
-         let machine = Addr { ip: config.machine, port: config.listen[0].1 };
-         let mut pulse = Pulse::new(machine)?;
-         if let Some(by) = kernel {
+@@ -438,7 +438,7 @@
+         }
+         let mut pulse = Pulse::new(config.machine, &config.ports(), config.inside)?;
+         if let Some(by) = kernel.or(short.flatten()) {
 -            pulse.recognise(by);
 +            _ = by;
          }
          poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
-         let mut gate = Self {
+         // An earlier gate may have left some of these behind.
