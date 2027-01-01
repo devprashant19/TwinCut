@@ -1,4 +1,4 @@
-import { failed, type Arrival, type Client, type Egress, type Machine, type NetState, type NetworkId, type NodeName, type OciImage, type OciMachine, type OciPoint } from "virtax";
+import { failed, type Arrival, type Client, type Egress, type Machine, type NetState, type NetworkId, type NodeName, type OciImage, type OciMachine, type OciPoint, type OciResume } from "virtax";
 
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
 export const FOR = "twincut";
@@ -9,6 +9,8 @@ export const SECOND_FOR = "twincut-second";
 export const SCENE_FOR = "twincut-scene";
 /** On a point: the address of the machine that it is of. */
 export const AT = "twincut-at";
+/** On a point: a copy from it cannot say a word before its kernel was told who it is. */
+export const BARE = "twincut-bare";
 /** On a machine: the address that its connections have, if that is not its own. */
 export const FACE = "twincut-face";
 
@@ -77,12 +79,29 @@ export interface Kept {
   readonly mounts: Readonly<Record<string, string>>;
   /** The gate's own address, once it has one. Clients know that one only. */
   readonly gate?: string;
+  /** The names that the gate has, if it has the address that was the machine's. */
+  readonly known?: readonly string[];
 }
 
 /** Whether the machine has its connections under another address than the network knows it by. */
 export function isMasked({ face, ip }: Kept): boolean {
   return face !== undefined && face !== ip;
 }
+
+/** Whether the gate has the address that was the machine's own: it stepped in front of one that was in use. */
+export function isInPlace({ face, gate }: Kept): boolean {
+  return face !== undefined && face === gate;
+}
+
+/** In a machine, and in every point of it since: the connections that it had before there was a gate. */
+export const MET = `${HOME}/met`;
+
+/** What a program in such a machine has to be told besides. */
+export const metBy = (kept: Kept): readonly string[] => (isInPlace(kept) ? ["--met", MET] : []);
+
+/** The time is in a point's name, so that it needs no other place. */
+export const pointName = (name: string, count: number): string => `${name}-${Date.now().toString(36)}-${count}`;
+export const takenAt = (point: string): number => parseInt(point.split("-").at(-2) ?? "0", 36);
 
 /** What a label holds, and how many of them this may take. */
 const LABEL = 255;
@@ -146,6 +165,11 @@ export interface GateOptions {
   readonly excuse?: readonly string[];
   /** The gate's own address, to have the one that clients know from an earlier gate. */
   readonly address?: string;
+  /**
+   * Step in front of the machine while it is in use. The gate gets the machine's own address, and all connections to it
+   * stay open. Those that the machine itself has made to others begin anew.
+   */
+  readonly inPlace?: boolean;
   readonly image?: string;
   readonly cpus?: number;
   readonly memory?: number;
@@ -205,6 +229,15 @@ export class GateLost extends Error {}
 /** How often to look whether a gate that does not answer is lost. */
 const LOST_MS = 1_000;
 
+/** What the next gate is made from. */
+export interface Next {
+  readonly kept: Kept;
+  readonly labels: Record<string, string>;
+  readonly from: OciResume;
+  readonly needs: OciPoint["needs"];
+  readonly memory: number;
+}
+
 /** The gate's own machine, which stands in front of the one that is protected. */
 export class Gate {
   private program: Uint8Array | undefined;
@@ -253,6 +286,34 @@ export class Gate {
   }
 
   static async create(client: Client, kept: Kept, options: GateOptions, memory: number, on?: NodeName): Promise<Gate> {
+    const names = kept.known ? { names: kept.known } : {};
+    const machine = await Gate.room(client, kept, options, memory, on, options.address ? { ip: options.address, ...names } : {});
+    const gate = Gate.of(client, machine);
+    await gate.install(kept, options, memory);
+    if (options.mirror) await gate.keepSeed({ ...kept, gate: gate.address });
+    await gate.begin(options.mirror ? "none" : undefined);
+    await gate.up();
+    return gate;
+  }
+
+  /**
+   * Makes all that a gate at the machine's own address needs while the machine still has that one: a point of another
+   * machine, `room`, where such a gate is about to run. Nobody needs that one any more then, and its address is for the
+   * copy that goes behind the gate.
+   */
+  static async ahead(client: Client, machine: OciMachine, kept: Kept, options: GateOptions, memory: number, on?: NodeName): Promise<{ readonly kept: Kept; readonly next: Next; readonly room: OciMachine }> {
+    const room = await Gate.room(client, kept, options, memory, on, {});
+    const behind: Kept = { ...kept, ip: netOf(room).ip, face: kept.ip, gate: kept.ip, names: [], known: kept.names };
+    const gate = new Gate(client, room, kept.ip);
+    gate.program = options.program;
+    await gate.install(behind, options, memory, true);
+    const next = await Gate.next(client, await gate.keepSeed(behind));
+    await gate.lend(machine);
+    return { kept: behind, next, room };
+  }
+
+  /** A machine for a gate. */
+  private static async room(client: Client, kept: Kept, options: GateOptions, memory: number, on: NodeName | undefined, net: { ip?: string; names?: readonly string[] }): Promise<OciMachine> {
     const labels = { [GATE_FOR]: kept.name, ...(options.mirror ? { [MIRRORED]: "yes" } : {}) };
     const image = await diskFor(client, kept.name, options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
     const machine = {
@@ -265,17 +326,15 @@ export class Gate {
       // It starts the gate again whenever it ends, and then from the log.
       command: ["sh", "-c"],
       args: [`while :; do [ -e ${HOME}/run ] && sh ${HOME}/run >>${HOME}/out 2>&1; sleep 0.1; done`],
-      devices: [client.machine.device.net({ name: "eth0", network: kept.network, ...(options.address ? { ip: options.address } : {}) })],
+      devices: [client.machine.device.net({ name: "eth0", network: kept.network, ...net })],
     };
     const made = await onceFree(() => client.machine.create(machine, { wait: true }));
     if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the gate's machine did not start");
-    const gate = new Gate(client, made.arrived, netOf(made.arrived).ip);
-    await gate.install(kept, options, memory);
-    await gate.up();
-    return gate;
+    return made.arrived;
   }
 
-  private async install(kept: Kept, options: GateOptions, memory: number): Promise<void> {
+  /** Puts all there that the gate needs. It does not start yet. `stepsIn` says that it takes up connections that are older than itself. */
+  private async install(kept: Kept, options: GateOptions, memory: number, stepsIn = false): Promise<void> {
     const fs = this.client.machine.fs;
     const far = [
       ...options.ports.flatMap((port) => ["--listen", `${this.address}:${port}`]),
@@ -301,45 +360,47 @@ export class Gate {
     await this.keep(kept);
     await fs.write(this.machine, `${HOME}/words.json`, JSON.stringify(words));
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
-    if (!options.mirror) {
-      await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${run} $again\n`);
-      return this.begin();
-    }
-    // One that begins with a mirror goes on with the log that is there.
     const lines = [
-      `mirror=$(cat ${HOME}/mirror)`,
-      `[ -e ${HOME}/log ] || [ $mirror != none ] && again=--resume`,
-      `exec ${run} --mirror $mirror $again`,
+      // One that begins with a mirror goes on with the log that is there.
+      ...(options.mirror ? [`mirror=$(cat ${HOME}/mirror)`, `[ -e ${HOME}/log ] || [ $mirror != none ] && again=--resume`] : [`[ -e ${HOME}/log ] && again=--resume`]),
+      ...(stepsIn ? [`[ "$again" ] || again="--met ${MET}"`] : []),
+      `exec ${run}${options.mirror ? " --mirror $mirror" : ""} $again`,
     ];
     await fs.write(this.machine, `${HOME}/run.new`, `${lines.join("\n")}\n`);
-    const shut = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "shut", ...far], { timeout: 10 });
+    if (!options.mirror && !stepsIn) return;
+    // Who is connected to one that steps in is known to it only once it asks, and until then a copy must hear nothing either.
+    const shut = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "shut", ...far, ...(stepsIn ? ["--machine", kept.ip] : [])], { timeout: 10 });
     if (shut.code !== 0) throw new Error(`the gate's kernel cannot be silenced: ${Buffer.from(shut.errors).toString().trim()}`);
-    await this.keepSeed({ ...kept, gate: this.address });
-    await this.begin("none");
   }
 
   /**
    * Takes a point of the machine before a gate runs on it. A copy has the same address, and its kernel says nothing to
    * anyone until a gate is there that knows who is connected.
    */
-  private async keepSeed(kept: Kept): Promise<void> {
-    const labels = { ...toLabels(kept), [SEED_FOR]: kept.name };
+  private async keepSeed(kept: Kept): Promise<OciPoint> {
+    const labels = { ...toLabels(kept), [SEED_FOR]: kept.name, ...(this.mirrored ? { [MIRRORED]: "yes" } : {}) };
     if (!fromLabels(labels)) throw new Error(`there is too much to say of ${kept.name} for labels, which the next gate is made from`);
-    await this.client.waitForReady(await this.client.machine.capture(this.machine, { name: `${kept.name}-seed`, labels }));
+    const seed = await this.client.machine.capture(this.machine, { name: `${kept.name}-seed`, labels });
+    await this.client.waitForReady(seed);
+    return seed;
   }
 
-  /** Has `make` make the next gate from such a point, unless `enough` says that there is one. It does not start yet. */
-  static async again(client: Client, seed: OciPoint, make: (labels: Record<string, string>, create: Create) => Promise<OciMachine>, enough: () => Promise<boolean>): Promise<Gate> {
+  /** All that can be done for the next gate before its address is free. */
+  static async next(client: Client, seed: OciPoint): Promise<Next> {
     const kept = fromLabels(seed.labels);
     const { boot } = seed.disks;
     if (!kept?.gate || !boot) throw new Error(`${seed.name ?? seed.id} does not say how the gate was made`);
-    const labels = { [GATE_FOR]: kept.name, [MIRRORED]: "yes" };
-    const name = `${kept.name}-gate`;
-    const disk = await client.disk.copy(boot, { name, labels }, { wait: true });
-    const from = await client.image.point(seed, { disk });
-    const devices = [client.machine.device.net({ name: "eth0", network: kept.network, ip: kept.gate })];
-    const machine = await make(labels, (where, signal) => onceFree(() => client.machine.create({ name, labels, from, devices, ...where }, { wait: true, signal }), enough));
-    return new Gate(client, machine, kept.gate);
+    const labels = { [GATE_FOR]: kept.name, ...(MIRRORED in (seed.labels ?? {}) ? { [MIRRORED]: "yes" } : {}) };
+    const disk = await client.disk.copy(boot, { name: `${kept.name}-gate`, labels }, { wait: true });
+    return { kept, labels, from: await client.image.point(seed, { disk }), needs: seed.needs, memory: seed.shape.memory };
+  }
+
+  /** Has `make` make the next gate, unless `enough` says that there is one. It does not start yet. */
+  static async again(client: Client, { kept, labels, from }: Next, make: (labels: Record<string, string>, create: Create) => Promise<OciMachine>, enough?: () => Promise<boolean>): Promise<Gate> {
+    const names = kept.known ? { names: kept.known } : {};
+    const devices = [client.machine.device.net({ name: "eth0", network: kept.network, ip: kept.gate!, ...names })];
+    const machine = await make(labels, (where, signal) => onceFree(() => client.machine.create({ name: `${kept.name}-gate`, labels, from, devices, ...where }, { wait: true, signal }), enough));
+    return new Gate(client, machine, kept.gate!);
   }
 
   /** Has the gate start. If there is a mirror, it is told which one has the log that it goes on with. */
@@ -353,6 +414,11 @@ export class Gate {
     const { fs } = this.client.machine;
     await fs.write(this.machine, `${HOME}/kept.new`, JSON.stringify({ ...kept, gate: this.address }));
     await fs.rename(this.machine, `${HOME}/kept.new`, `${HOME}/kept.json`);
+  }
+
+  /** Tells one that steps in who is connected to the machine, and which point of it has all of them. */
+  async meet(point: string, met: readonly string[]): Promise<void> {
+    await this.client.machine.fs.write(this.machine, MET, `${[point, ...met].join("\n")}\n`);
   }
 
   /** Puts the gate's program into another machine, and says where it is there. */

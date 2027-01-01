@@ -94,6 +94,12 @@ const separate = maybe<Apart>("servers");
 const separateGates = maybe<Apart>("servers-gates");
 const software = maybe<{ losses_each: number; clients: number; results: { software: string; ok: boolean; answers?: number; longest_wait_s?: number; losses?: { back_ms: number }[]; cover?: object; because?: string; why?: string }[] }>("software");
 const past = maybe<{ rounds: { inputs: number; looks: number; took_ms: number; scene: { connections: number } }[]; beside: number; verdict: Verdict }>("past");
+interface SteppedIn extends Losses {
+  turns: string;
+  mirror: boolean;
+  stepped_in: { met: number; passing: number; pause_ms: number; watched: { answers: number; longest_wait_ms: number; half_within_ms: number } };
+}
+const steppedIn = (["step-in", "step-in-queued", "step-in-mirror"] as const).flatMap((name) => maybe<SteppedIn>(name) ?? []);
 interface Speed { worker: string; rows: { way: string; connections: number; pipeline: number; requests_per_second: number; p50_ms: number; rounds: number[] }[] }
 const speed = read<Speed>("speed");
 // The same on a server with another processor, from another run.
@@ -310,6 +316,17 @@ ${table(
 The machine that everybody uses went on meanwhile: ${none(past.verdict)}.`
   : "There is no run yet.";
 
+const inFront = steppedIn.length
+  ? `Redis is in use, and its clients are connected to it. Then \`keep --in-place\` puts a gate in front of it at the same address, and after that the machine is lost again and again. In the end \`unkeep\` gives it its address back. One client asks all the time, to see how long the step itself takes:
+
+${table(
+  ["", "Connections it took over", "Broken", "Longest wait of that client meanwhile", "Losses after that", "Back after", "Writes told", "Gone", "Doubled"],
+  steppedIn.map((r) => [r.mirror ? "with `--mirror`" : `\`--turns ${r.turns}\``, r.stepped_in.met, r.verdict.breaks || r.verdict.broken, s(r.stepped_in.watched.longest_wait_ms), r.rounds.length, range(r.rounds.map((l) => l.back_ms)), n(r.verdict.acknowledged_writes), n(r.verdict.forgotten ?? NaN), n(r.verdict.doubled)]),
+)}
+
+The judge begins with the first answer, which the machine gave before there was a gate.`
+  : "There is no run yet.";
+
 const ways = (["direct", "strict", "queued", "free", "strict-sync"] as const).filter((way) => speed.rows.some((r) => r.way === way));
 const NAMES = { direct: "straight to Redis", strict: "through the gate", queued: "`--turns queued`", free: "`--turns free`", "strict-sync": "`--sync`" };
 const of = (from: Speed, way: string, c: number, p = 1) => from.rows.find((r) => r.way === way && r.connections === c && r.pipeline === p);
@@ -356,7 +373,7 @@ const tried = ["```", ...shown.map((l) => `${new Date(l.at).toISOString().slice(
 
 const PAGES: Record<string, Record<string, string>> = {
   "README.md": { tried, summary, price },
-  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, inside: alone, apart: separately, rewind: back, past: culprits, controls: needed, cost, refusals },
+  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, inside: alone, apart: separately, rewind: back, past: culprits, "in-place": inFront, controls: needed, cost, refusals },
 };
 for (const [page, blocks] of Object.entries(PAGES)) {
   const raw = fs.readFileSync(at(page), "utf8");

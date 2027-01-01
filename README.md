@@ -2,7 +2,7 @@
 
 A Virtax machine dies. An older copy of it takes over, and all that its clients see is a pause.
 
-You run Redis, Postgres or something of your own in one machine, and it is lost with its memory and its disk. The usual way back is the last point: every write since then is gone, and every connection breaks. TwinCut starts from the same point and brings it up to the last byte. The software is not changed and knows nothing of it, and nothing is installed in the machine.
+You run Redis, Postgres or something of your own in one machine, and it is lost with its memory and its disk. The usual way back is the last point: every write since then is gone, and every connection breaks. TwinCut starts from the same point and brings it up to the last byte. The software is not changed and knows nothing of it.
 
 This is one client that counts in a Redis with nothing on disk, on one connection, while we crash the machine's kernel. The times are seconds:
 
@@ -63,7 +63,7 @@ On a cluster of your own, `VIRTAX_API` and `VIRTAX_API_KEY` say which one. To ke
 pnpm twincut keep redis --port 6379
 ```
 
-It prints an address, and clients connect there. Now kill the machine in any way you like. With `--in-cluster` the command ends at once, and two machines in the cluster go on with it. [More to try](docs/try.md) has a machine to begin with, the runs from the table above, a cluster of three workers on one server, and what works without Virtax.
+It prints an address, and clients connect there. Now kill the machine in any way you like. With `--in-place` the gate takes the address that the machine has, and clients that are connected already stay connected. With `--in-cluster` the command ends at once, and two machines in the cluster go on with it. [More to try](docs/try.md) has a machine to begin with, the runs from the table above, a cluster of three workers on one server, and what works without Virtax.
 
 ## How it works
 
@@ -96,6 +96,7 @@ What took most of the work:
 - **Calls to other services.** The copy makes its calls again. The gate answers those from the log, so a card is charged once.
 - **A request that kills the machine kills the copy too.** The gate leaves out a request that waited for its answer each time, and tries again. Such a copy has to say every byte that anyone was ever told, and to stay alive after that. Only then is the request gone, and its client loses its connection.
 - **Random numbers and clocks** come out differently in a copy. With `--cover` such an answer waits until a point holds it, so no copy ever has to make it again.
+- **The machine may be in use already.** With `--in-place` a gate steps in between it and its clients at the machine's own address, and no open connection breaks. It asks both kernels how far they are and begins its log there ([`met.rs`](gate/src/met.rs)).
 - **The gate can die too.** When its process does, the next one has the same connections. With `--mirror` that holds for its whole worker: another machine has the log, and no client is told that something arrived before that one has it ([`acks.rs`](gate/src/acks.rs)).
 
 [How it works](docs/how-it-works.md) has the rest, and why each step is safe.
@@ -117,7 +118,7 @@ What took most of the work:
 | Machines made from points | A copy from any kept point, with the network, egress rules and mounts of the lost one. A second machine, a scene and each look of a `bisect` are such copies as well |
 | Disk copies | A point can be used again when a copy fails, because the copy never writes to the point's own disks |
 | The shared pool, and a say in where a machine goes | Machine, gate, second machine and mirror are on different workers. A copy starts on any that is left |
-| Networks | A scene has one of its own, with nobody else in it and no way out |
+| Networks | A scene has one of its own, with nobody else in it and no way out. With `--in-place` the address and the names of a machine go to the gate, and back to the machine in the end |
 | Events, streamed exec, files | How the keeper hears of a loss, reads the gate's state as it changes, and installs the gate |
 | Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on |
 | Secrets, restarts, rules for what goes out, moves of a running machine | With `--in-cluster` two machines on different workers are the keepers. Each can reach the API and nothing else, and each sees to it that the other is there |
@@ -142,7 +143,7 @@ What took most of the work:
 - **Randomness and clocks need `--cover` or `--excuse`.** Without them, a recovery is refused if a client was told such an answer since the point: TLS in the machine, session keys, `now()`, what is left of a time to live. An answer that is covered waits for the next point, for some 100 ms or more.
 - **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either. `twincut start-over` then goes back to the newest point the ordinary way, and what came after it is gone. Clients also wait while no worker has room for a copy, or while the cluster does not answer.
 - **Only a machine that is lost, or in which nothing listens any more, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
-- **Clients connect to the gate**, so an ingress or a name that pointed at the machine has to point there. New connections are let in one after the other at each port.
+- **Clients connect to the gate.** Without `--in-place`, an ingress or a name that pointed at the machine has to point there. With it, clients wait once while the gate steps in, connections that the machine made itself begin anew, and it does not go together with `--service`. New connections are let in one after the other at each port.
 - **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP is not covered.
 - **One machine with one network, made from a container image.** After the first loss it runs on a disk of the keeper's. The disk it was first made with stays, and you can remove it.
 - **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).

@@ -200,11 +200,14 @@ async function findNext(client: Client, name: string): Promise<Gate> {
 async function make(client: Client, name: string, seed: OciPoint, mirror: OciMachine): Promise<Gate> {
   const choose: Choose = (full) => place(client, { needs: seed.needs, memory: seed.shape.memory, apart: [mirror.on], full });
   let other: Gate | undefined;
-  return Gate.again(client, seed, (labels, create) => makeCopy(client, labels, choose, create), async () => (other = await Gate.find(client, name)) !== undefined).catch(async (error: unknown) => {
+  const enough = async () => (other = await Gate.find(client, name)) !== undefined;
+  try {
+    return await Gate.again(client, await Gate.next(client, seed), (labels, create) => makeCopy(client, labels, choose, create), enough);
+  } catch (error) {
     await sweepDisks(client, { [GATE_FOR]: name }).catch(() => undefined);
     if (other) return other;
     throw error;
-  });
+  }
 }
 
 /** Waits until it has the log, unless there is none. */

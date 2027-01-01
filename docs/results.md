@@ -155,6 +155,12 @@ A transaction that had made a temporary table before the first loss was still op
 There is no run yet.
 <!-- /software -->
 
+## In front of a machine in use
+
+<!-- in-place -->
+There is no run yet.
+<!-- /in-place -->
+
 ## Back to a moment that no point holds
 
 <!-- rewind -->

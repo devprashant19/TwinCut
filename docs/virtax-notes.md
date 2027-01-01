@@ -38,7 +38,7 @@ We cut a worker off with a firewall rule and let it back in later. It ran the ol
 
 A machine made from a point gets a new address when the network gives it one. The system inside puts it in place of the old one a moment after the machine goes on. The sockets keep the old address, so the connections are all there and none of them can say anything.
 
-*What TwinCut does:* a small eBPF program behind the network card of the copy puts one address in the place of the other in every packet, and the old address goes on the loopback. Since the change comes a moment after the start, the keeper tries again until it has happened.
+*What TwinCut does:* packet rules in the copy's own kernel, right behind the network card, put one address in the place of the other, and the old address goes on the loopback. Since the change comes a moment after the start, the keeper tries again until it has happened.
 
 ## 6. A machine that has just come back may not take a command yet
 

@@ -36,6 +36,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
                                     here: one is at work, and when it is lost the other goes on and makes another
       --api ADDRESS                 the cluster's API as its machines reach it, if that is not VIRTAX_API
       --address IP                  the gate's own address, to have the one of an earlier gate
+      --in-place                    step in front of a machine that is in use: the gate gets the machine's own address,
+                                    and every connection that clients have open stays so
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
@@ -90,6 +92,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       history: { type: "string" },
       "gate-memory": { type: "string" },
       address: { type: "string" },
+      "in-place": { type: "boolean", default: false },
       "in-cluster": { type: "boolean", default: false },
       api: { type: "string" },
       "even-if-lost": { type: "boolean", default: false },
@@ -111,6 +114,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       cover: [...values.cover.map((p) => ({ port: number("--cover", p, 65_535) })), ...values["cover-opening"].map(opening)],
       sync: values.sync,
       mirror: values.mirror,
+      inPlace: values["in-place"],
       ...(values.address ? { address: values.address } : {}),
       ...(values["gate-memory"] ? { memory: number("--gate-memory", values["gate-memory"]) << 20 } : {}),
     };
@@ -276,6 +280,10 @@ export function inWords(e: KeeperEvent): string {
   switch (e.what) {
     case "protected":
       return `kept: clients connect to ${e.address}`;
+    case "stepped-in": {
+      const begin = e.called.length > 0 ? `. ${e.called.length} that the machine itself had open begin anew: ${e.called.join(", ")}` : "";
+      return `kept, at the machine's own address ${e.address}: ${e.met} connections were open and stay so, after a pause of ${e.pause} ms${begin}`;
+    }
     case "point":
       return `point ${e.point}, ready after ${e.ready} ms`;
     case "no-point":

@@ -1,6 +1,6 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import type { Gate } from "./gate.js";
-import { netOf, reason, type GateStatus, type Kept } from "./gate.js";
+import { metBy, netOf, reason, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import type { Seat } from "./seat.js";
 
@@ -117,15 +117,19 @@ export class Second {
    * reaches nobody but the gate, so nothing it does counts twice.
    */
   async wear(machine: OciMachine, kept: Kept, open = false): Promise<void> {
-    const own = netOf(machine).ip;
-    const program = await this.gate().lend(machine);
-    const words = [program, "mask", "--as", kept.face ?? kept.ip, "--own", own, "--gate", this.gate().address, ...(open ? ["--open"] : [])];
-    for (const end = Date.now() + UP_MS; ; await new Promise((r) => setTimeout(r, 100))) {
-      const { code, errors } = await this.client.machine.exec(machine, words, { user: "root", timeout: 10 });
-      if (code === 0) return;
-      const why = Buffer.from(errors).toString().trim();
-      // Its system takes the new address a moment after it went on.
-      if (!why.includes("has the address") || Date.now() > end) throw new Error(`the second machine cannot keep its address: ${why}`);
-    }
+    await mask(this.client, await this.gate().lend(machine), machine, { ...kept, gate: this.gate().address }, open);
+  }
+}
+
+/** The same for one that has the gate's program already. */
+export async function mask(client: Client, program: string, machine: OciMachine, kept: Kept, open: boolean): Promise<void> {
+  const own = netOf(machine).ip;
+  const words = [program, "mask", "--as", kept.face ?? kept.ip, "--own", own, "--gate", kept.gate!, ...metBy(kept), ...(open ? ["--open"] : [])];
+  for (const end = Date.now() + UP_MS; ; await new Promise((r) => setTimeout(r, 50))) {
+    const { code, errors } = await client.machine.exec(machine, words, { user: "root", timeout: 10 });
+    if (code === 0) return;
+    const why = Buffer.from(errors).toString().trim();
+    // Its system takes the new address a moment after it went on.
+    if (!why.includes("has the address") || Date.now() > end) throw new Error(`the copy cannot keep its address: ${why}`);
   }
 }

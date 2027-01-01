@@ -25,6 +25,16 @@ pnpm twincut keep redis --port 6379
 
 It prints an address, and clients connect there. It goes on to say when a point is ready, when the machine is lost, and how it came back. `pnpm twincut` alone says what else it can do.
 
+## A machine in use
+
+`keep` can also step in front of a machine that has clients already. The gate takes the machine's address, and the clients keep their connections:
+
+```sh
+pnpm twincut keep redis --port 6379 --in-place
+```
+
+`pnpm twincut unkeep redis` gives the address back.
+
 ## Another moment
 
 If somebody deletes everything, look at the machine as it was right before. This makes a copy that reaches nobody, and the machine itself goes on:
@@ -54,6 +64,7 @@ pnpm tsx live/rounds.ts 12                  # killed in four ways; "queued", "fu
 pnpm tsx live/plain.ts 12                   # the same with an ordinary restore
 pnpm tsx live/software.ts redis postgres    # one kind of server after the other
 pnpm tsx live/past.ts 3                     # find the request that broke it
+pnpm tsx live/step-in.ts 6                  # step in front of a machine in use, then lose it
 ```
 
 There are also `orders.ts`, `postgres.ts`, `faults.ts`, `over.ts`, `rewind.ts`, `controls.ts` and `speed.ts`. Each begins with what it does.

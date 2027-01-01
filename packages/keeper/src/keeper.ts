@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { AT, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, isMasked, netOf, reason, SPARE_FOR, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
 import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
 import { Second, type SecondEvent } from "./second.js";
 import { dismiss, inCluster, type Staff, type StaffEvent } from "./staff.js";
+import { stepIn, unkept, type SteppedIn } from "./step-in.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -59,6 +60,8 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
   | { readonly what: "recovered"; readonly recovery: Recovery }
   | SecondEvent
+  /** The gate has the machine's own address now, and the connections that were open. Nobody got an answer for `pause` milliseconds. */
+  | ({ readonly what: "stepped-in"; readonly address: string } & Pick<SteppedIn, "point" | "met" | "passing" | "called" | "took" | "pause">)
   | { readonly what: "given-up"; readonly why: string }
   /** The gate's own machine is lost, and then there is another one, `took` milliseconds later. */
   | { readonly what: "gate-lost"; readonly why: string }
@@ -169,6 +172,8 @@ export class Keeper {
     const net = netOf(machine);
     const mounts = machine.devices.flatMap((d) => (d.kind === "block" && !d.boot && d.mountAt ? [[d.name, d.mountAt] as const] : []));
     const { [FACE]: face, ...labels } = machine.labels ?? {};
+    // Points that are there already were taken behind an earlier gate, and clients know its address.
+    const before = fromLabels((await newest(client, name))?.labels);
     const kept: Kept = {
       name,
       labels: { ...labels, [FOR]: name },
@@ -179,11 +184,20 @@ export class Keeper {
       egress: net.egress,
       names: net.names,
       mounts: Object.fromEntries(mounts),
+      ...(before?.known && before.gate === face ? { known: before.known } : {}),
     };
-    await client.machine.update(machine, { labels: { ...machine.labels, [FOR]: name } });
     const memory = gate.memory ?? GATE_MEMORY;
-    // Points that are there already were taken behind an earlier gate, and clients know its address.
-    const address = gate.address ?? fromLabels((await newest(client, name))?.labels)?.gate;
+    // One that a gate stepped in front of before is not at that address any more.
+    if (gate.inPlace && !(isMasked(kept) && before?.gate)) {
+      const { gate: made, kept: behind, ...stepped } = await stepIn(client, machine, kept, gate, memory);
+      const keeper = new Keeper(client, made, behind, options);
+      keeper.tell({ what: "stepped-in", address: made.address, ...stepped });
+      await keeper.join(stepped.point);
+      await keeper.takePoint();
+      return keeper;
+    }
+    await client.machine.update(machine, { labels: { ...machine.labels, [FOR]: name } });
+    const address = gate.address ?? before?.gate;
     const made = await place(client, { needs: machine.needs, memory, apart: [machine.on] })
       .then((on) => Gate.create(client, kept, { ...gate, ...(address ? { address } : {}) }, memory, on))
       .catch(async (error: unknown) => {
@@ -194,6 +208,20 @@ export class Keeper {
     keeper.tell({ what: "protected", address: made.address, machine: machine.id });
     await keeper.takePoint();
     return keeper;
+  }
+
+  /** The copy that is behind the gate now is the machine. It is brought back from the same point if it does not last. */
+  private async join(point: string): Promise<void> {
+    try {
+      await this.atWork(async () => {
+        await this.hold();
+        await this.gate.command("restored", point, "at", this.kept.ip, "by", this.id);
+        const { state, why } = await this.gate.settled(async () => undefined);
+        if (state !== "live" && state !== "suspect") throw new Error(why ?? state);
+      });
+    } catch (error) {
+      if (!(await this.recover(reason(error)))) throw error;
+    }
   }
 
   /** Goes on where another keeper stopped. All it has to know is in the cluster and in the gate. */
@@ -298,7 +326,7 @@ export class Keeper {
     if (!staff) return;
     this.staffing ??= this.seat
       .taken()
-      .then((machine) => staff.tend(this.gate.machine, machine, (event) => this.tell(event)))
+      .then((machine) => staff.tend(this.gate.machine, machine, (event) => void (this.stopping.signal.aborted || this.tell(event))))
       .catch(() => undefined)
       .finally(() => (this.staffing = undefined));
   }
@@ -462,7 +490,7 @@ export class Keeper {
     this.nextPoint = this.lastPoint + this.every;
     const machine = await this.seat.taken();
     if (!machine) return undefined;
-    const name = `${this.kept.name}-${Date.now().toString(36)}-${++this.taken}`;
+    const name = pointName(this.kept.name, ++this.taken);
     const began = performance.now();
     let point: OciPoint | undefined;
     try {
@@ -699,6 +727,8 @@ export class Keeper {
           await this.gate.command("expect", home, "by", this.id);
           await this.moveTo(home);
           to = await this.seat.start(image, this.placeFor(point, was ?? from));
+          const copy = point.labels?.[BARE] ? await this.seat.taken() : undefined;
+          if (copy) await this.wearer.wear(copy, this.kept, true);
         }
         clock.lap("started");
         await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "at", this.kept.ip, "by", this.id);
@@ -819,26 +849,43 @@ export async function isKept(client: Client, name: string): Promise<boolean> {
 }
 
 /**
- * Takes the gate away again. The machine stays as it is, and clients reach it at its own address. While no machine
- * is there, its points are all that is left of it, so they go only if `evenIfLost` says so.
+ * Takes the gate away again. The machine stays as it is, and clients reach it at its own address, also if the gate had
+ * that one meanwhile. While no machine is there, its points are all that is left of it, so they go only if `evenIfLost`
+ * says so.
  */
 export async function unprotect(client: Client, name: string, { evenIfLost = false } = {}): Promise<void> {
   const labels = { [FOR]: name };
   const points = await client.point.list({ labels });
-  if (!evenIfLost && points.length > 0 && !(await runs(client, name)))
+  const machine = await runs(client, name);
+  if (!evenIfLost && points.length > 0 && !machine)
     throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
   // They would bring back what goes here.
   await dismiss(client, name);
+  const kept = fromLabels((await newest(client, name))?.labels);
+  if (machine && kept && isInPlace(kept)) await giveBack(client, kept, machine);
   await forgetGate(client, name);
   await sweepDisks(client, { [SPARE_FOR]: name });
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
   await new Seat(client, { name } as Kept).clearSecond();
   await new Seat(client, { name } as Kept).sweep();
   await closeScenes(client, name);
-  for (const machine of await client.machine.list({ labels })) {
-    const { [FOR]: _, ...rest } = machine.labels ?? {};
-    await client.machine.update(machine, { labels: rest });
-  }
+  for (const machine of await client.machine.list({ labels })) await client.machine.update(machine, { labels: unkept({ labels: machine.labels ?? {} }) });
+}
+
+/** The machine gets the address back that the gate has. */
+async function giveBack(client: Client, kept: Kept, machine: OciMachine): Promise<void> {
+  const { face: _, known = [], ...rest } = kept;
+  const home: Kept = { ...rest, ip: kept.gate!, names: known };
+  const point = await client.machine.capture(machine, { name: pointName(kept.name, 0), labels: { ...toLabels(kept), [FOR]: kept.name, [AT]: kept.ip } });
+  await client.waitForReady(point);
+  await forgetGate(client, kept.name);
+  const seat = new Seat(client, home);
+  await seat.clear();
+  await seat.start(await seat.copies(point), (full) => place(client, { needs: point.needs, memory: point.shape.memory, rather: machine.on, full }));
+  const there = await seat.taken();
+  if (!there) throw new Error(`${kept.name} did not get its address back: start over`);
+  const { code, errors } = await client.machine.exec(there, [`${HOME}/gate`, "mask", "--off"], { user: "root", timeout: 10 });
+  if (code !== 0) throw new Error(`${kept.name} still takes its address for another one: ${Buffer.from(errors).toString().trim()}`);
 }
 
 /**
@@ -889,11 +936,6 @@ async function theOne(client: Client, where: { name: string }, otherwise: string
   if (more.length > 0) throw new Error(`${more.length + 1} machines are called ${where.name}`);
   if (machine.kind !== "oci") throw new Error(`${where.name} brings its own system: only machines made from container images are kept`);
   return machine;
-}
-
-/** The time is in the point's name, so that it needs no other place. */
-function takenAt(point: string): number {
-  return parseInt(point.split("-").at(-2) ?? "0", 36);
 }
 
 function stopwatch(): { laps: Record<string, number>; lap(name: string): void } {

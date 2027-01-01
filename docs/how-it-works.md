@@ -139,6 +139,25 @@ This is safe because of the gate, and not because the old machine is known to be
 
 A silent worker need not be dead. It may be cut off from the others and run the old machine all along. That machine cannot do harm: clients speak to the gate, and the gate let go of the old machine before the copy was made. When the worker is reached again, Virtax tells it that the machine is gone, and it stops it some seconds later. If the copy has the old address, two machines say until then that they have it, and Virtax sends what is meant for it to the new one. The old one has had no input since it was cut off, so what it sends again was said by the copy long before, and the gate's kernel drops it as a repetition. Software that talks without being asked, by a clock, could get a few bytes in at the wrong moment here. If the old one reaches a service by itself and not through the gate, that is not covered.
 
+## Stepping in front of a machine in use
+
+`keep` gives the gate an address of its own, and clients have to go there. With `--in-place` the gate takes the machine's address, also while clients are connected to it. They stay connected ([`met.rs`](../gate/src/met.rs), [`step-in.ts`](../packages/keeper/src/step-in.ts)).
+
+Everything that takes long is done first: the gate's machine is made ready and removed again, and only its point and a disk are left. Then:
+
+1. The machine is halted. Packet rules in its own kernel drop all that comes in or goes out. A small program in it lists the connections to the ports that are kept, with what both sides once agreed on and will never say again: how windows are scaled, how large a segment may be, whether segments have time stamps.
+2. The keeper takes a point of it as it stands there, and removes it. The machine lives on in that point.
+3. The gate starts at the address that is free now, and a copy from the point starts at another one. The copy has all the connections, and believes that it talks to the clients at its old address. Its own kernel leads that to the gate, as for a [second machine](#a-second-machine).
+4. The gate asks both kernels of each connection how far they are, the client's and the copy's, and builds its two ends in between. Its log begins there, as if it had been there all along and nobody had said anything yet. What was on its way is sent again by whichever kernel has not heard that it arrived.
+
+The numbers have to fit together. If a client heard more than the machine in the point has said, the machine went on after the point, and that connection is given up. The rules in step 1 are there so that this cannot happen.
+
+**It can be called off.** The halt ends by itself after a minute, also if the keeper is gone by then. If the point is not ready within half of that, or anything else fails before the machine is removed, the keeper lifts it, and clients have seen a pause. If a step fails later, a copy from the same point starts at the old address, without a gate, and goes on with the same connections.
+
+**The way back is the same one.** `unkeep` halts nothing and asks nobody: once the gate is gone, a copy from a last point gets the address and the packet rules are taken out of it. Connections break then, since the gate's kernel had other numbers than the machine's.
+
+Connections that are just beginning or ending at the moment of the halt break. So do those that the machine has made itself, to a database for example. They do not go through the gate, and the other side of them is not asked. `keep` says how many there were.
+
 ## Calls to services
 
 The machine reaches a service through a port of the gate (`--service`). In a replay the copy opens the connection again and asks again. The gate compares the question with the log and gives the answer from the log. The service hears of it once.

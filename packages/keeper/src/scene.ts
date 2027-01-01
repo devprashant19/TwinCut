@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NetworkId, OciMachine, OciPoint } from "virtax";
-import { FOR, Gate, HOME, SCENE_FOR, type Kept } from "./gate.js";
+import { FOR, Gate, HOME, metBy, SCENE_FOR, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import { removeMachine, Seat, sweepDisks } from "./seat.js";
 
@@ -189,7 +189,7 @@ export class Past {
       const program = await this.gate.lend(machine);
       const [root, there] = [{ user: "root" }, `${HOME}/scene`];
       await this.client.machine.fs.write(machine, there, log, root);
-      const words = [program, "run", ...this.words, "--log", there, "--inside", from, ...(paced ? ["--paced"] : [])];
+      const words = [program, "run", ...this.words, "--log", there, "--inside", from, ...metBy(this.kept), ...(paced ? ["--paced"] : [])];
       const { code, output, errors } = await this.client.machine.exec(machine, words, { ...root, timeout: PLAY_S });
       if (code !== 0) throw new Refused(Buffer.from(errors).toString().trim());
       await this.client.machine.fs.remove(machine, there, root);
