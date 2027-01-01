@@ -1,0 +1,13 @@
+A byte that is marked urgent is passed on and counted like any other.
+net: urgent
+
+--- a/src/sys.rs
++++ b/src/sys.rs
+@@ -223,7 +223,6 @@
+ fn as_it_comes(fd: RawFd) {
+     // Only slower without it.
+     let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, &1);
+-    let _ = set(fd, libc::SOL_SOCKET, libc::SO_OOBINLINE, &1);
+ }
+ 
+ /// Has the kernel ask a peer that says nothing whether it is still there, and give it up once it has not

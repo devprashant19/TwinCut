@@ -557,6 +557,13 @@ def cut_short(l):
     "a client breaks off right behind a large request that the machine has no time for yet: the machine gets all of it first"
     a, b = talk("INCR", "a"), talk("INCR", "a"); hear(a); hear(b); talk("SLEEP", 1500, s=a); time.sleep(.3); b.sendall(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$900000\r\n" + b"x" * 900_000 + b"\r\n"); time.sleep(.3); broken(b)
     hear(a); time.sleep(.3); talk("GET", "k", s=a); n = len(hear(a, b"x\r\n")); assert n == 900_011, n; assert hear(talk("CONNS", s=a)) == b":1\r\n"; return "900 kB"
+def urgent(l):
+    "a client marks a byte of its request as urgent: the machine gets it in its place, and it counts after a loss too"
+    s, ask, oob = talk("INCR", "a"), talk_bytes("INCR", "a"), 0; hear(s)
+    def marked(): nonlocal oob; oob = oob % (len(ask) - 1) + 1; s.sendall(ask[:oob]); s.send(ask[oob:oob + 1], socket.MSG_OOB); s.sendall(ask[oob + 1:]); return hear(s)
+    for n in range(2, 12, 2):
+        assert (a := marked()) == b":%d\r\n" % n, a; p = l.point(); assert (a := marked()) == b":%d\r\n" % (n + 1), a; l.die(); r = l.recover(p); assert r["state"] == "live", r
+    assert (a := hear(talk("INCR", "a", s=s))) == b":12\r\n", a; return "10 of them and 5 losses"
 def breakers(l):
     "clients break off all the time, most of them before they have their answer, and the machine dies"
     l.clients(); stop = time.time() + 5; n = [0]
@@ -823,7 +830,7 @@ from gate_lost import *
 from mirrored import *
 from met import *
 from healed import *
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], urgent=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],

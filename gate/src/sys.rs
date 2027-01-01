@@ -172,7 +172,7 @@ fn connect_to_machine(to: Addr, ip: Ipv4Addr) -> Result<OwnedFd> {
 }
 
 fn begin(fd: OwnedFd, to: Addr) -> Result<OwnedFd> {
-    no_delay(fd.as_raw_fd());
+    as_it_comes(fd.as_raw_fd());
     // SAFETY: `raw` outlives the call.
     match check(unsafe { libc::connect(fd.as_raw_fd(), (&to.raw() as *const libc::sockaddr_in).cast(), ADDR_LEN) }) {
         Err(e) if e.raw_os_error() != Some(libc::EINPROGRESS) => Err(e),
@@ -199,7 +199,7 @@ pub fn accept(fd: RawFd) -> Result<Option<(OwnedFd, Addr)>> {
             let mut len = ADDR_LEN;
             match check(libc::accept4(fd, (&mut a as *mut libc::sockaddr_in).cast(), &mut len, libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC)) {
                 Ok(new) => {
-                    no_delay(new);
+                    as_it_comes(new);
                     return Ok(Some((OwnedFd::from_raw_fd(new), Addr::of(&a))));
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => return Ok(None),
@@ -218,9 +218,12 @@ pub fn accept(fd: RawFd) -> Result<Option<(OwnedFd, Addr)>> {
     }
 }
 
-fn no_delay(fd: RawFd) {
+/// Every byte is passed on at once and in its place. A kernel keeps one that is marked urgent out of the others, and then
+/// the gate would count one less than either side.
+fn as_it_comes(fd: RawFd) {
     // Only slower without it.
     let _ = set(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, &1);
+    let _ = set(fd, libc::SOL_SOCKET, libc::SO_OOBINLINE, &1);
 }
 
 /// Has the kernel ask a peer that says nothing whether it is still there, and give it up once it has not
@@ -492,7 +495,7 @@ fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16, echo
     set(raw, tcp, TCP_REPAIR, &REPAIR_OFF)?;
     // Leaving repair mode clears this, and a listener has to fit beside the connection.
     set(raw, libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
-    no_delay(raw);
+    as_it_comes(raw);
     Ok(fd)
 }
 
