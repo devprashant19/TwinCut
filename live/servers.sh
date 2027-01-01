@@ -138,7 +138,8 @@ bury)
   name="server $(awk '$1 == "ctl" {print $2}' roles)"
   run=repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
   until [ "$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq ".jobs[] | select(.name == \"$name\") | .status")" = completed ]; do sleep 5; done
-  gh api -X POST "$run/force-cancel" >/dev/null
+  # GitHub may take note of it only when it is asked again. It ends this job too.
+  while :; do gh api -X POST "$run/force-cancel" >/dev/null || true; sleep 20; done
   ;;
 
 up)
