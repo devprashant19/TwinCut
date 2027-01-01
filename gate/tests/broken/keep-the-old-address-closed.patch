@@ -3,11 +3,11 @@ net: newcomer
 
 --- a/src/io/second.rs
 +++ b/src/io/second.rs
-@@ -136,7 +136,6 @@
+@@ -137,7 +137,6 @@
          }
          self.failed = None;
          (self.times.asked, self.times.answered) = (self.now(), self.now());
 -        self.unguard();
-         self.core.doubt();
          self.core.go_on();
          b.ahead.into_iter().for_each(|id| self.pace_near(id));
+         Ok(())

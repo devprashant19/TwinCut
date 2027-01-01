@@ -172,7 +172,7 @@ def called(l):
 def all_die(l):
     "every process of the gate is killed. Its kernel tells nobody, and the next one builds the connections again"
     mirrored(l); t = Traffic(l, 8); time.sleep(1); p = l.point()
-    for _ in range(3): time.sleep(.5); l.gate.kill(); l.gate.wait(); os.remove(l.dir + "/ctl"); time.sleep(.2); l.gate = l.start_gate("--resume"); l.die(); s = l.recover(p); assert s["state"] == "live" and s["mirror"] == "whole", s
+    for _ in range(3): time.sleep(.5); l.gate.kill(); l.gate.wait(); os.remove(l.dir + "/ctl"); time.sleep(.2); l.gate = l.start_gate("--resume"); l.die(); s = l.recover(p); assert s["state"] == "live", s; until(l, mirror="whole")
     return t.end()
 def told_too_much(l):
     "without a mirror for a while, the kernel says yes to a request that nobody has read; the gate's machine is lost, and only whoever sent that is cut off"

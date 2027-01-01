@@ -1487,11 +1487,18 @@ impl Gate {
                 }
             }
         }
-        self.pulse.start_over();
-        self.core.doubt();
+        self.look_at_copy();
         self.open_services().map_err(|e| e.to_string())?;
         self.core.go_on();
         Ok(())
+    }
+
+    /// A copy has the place of the machine now, and counts once its kernel was seen to be the same. One that started again by
+    /// itself may have been heard until just now, and nothing of that is about the copy.
+    fn look_at_copy(&mut self) {
+        self.suspect = None;
+        self.pulse.start_over();
+        self.core.doubt();
     }
 
     // --- Control ---

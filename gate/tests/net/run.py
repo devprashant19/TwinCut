@@ -351,6 +351,12 @@ def empty_point(l):
     open(l.dir + "/save-as", "w").write("bad"); os.kill(l.machine.pid, signal.SIGUSR1)
     while not os.path.exists(l.dir + "/bad"): time.sleep(.002)
     r = l.ctl("mark-end", "bad"); assert "error" in r, r; l.die(); s = l.recover(p); assert s["state"] == "live", s; assert ask("INCR", "a") == b":7\r\n"; return r["error"]
+def lives_on(l):
+    "a machine that started again by itself was asked who it is right before it was given up, and answers after that: this is not held against the copy"
+    s = talk("INCR", "a"); hear(s); p = l.point(); talk("INCR", "a", s=s); hear(s); l.die(); restarted(l); sh("tc -n gate qdisc add dev g1 root netem delay 40ms"); end = time.time() + 5
+    while "started again" not in (l.ctl("status")["why"] or ""): assert time.time() < end, l.ctl("status"); time.sleep(.02)
+    time.sleep(.13); l.ctl("lost"); time.sleep(.3); l.die(); began = time.time(); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    assert (a := hear(talk("INCR", "a", s=s))) == b":3\r\n", a; return f"back in {(time.time() - began) * 1000:.0f} ms"
 def empty_copy(l):
     "a copy that came up empty is refused, also when no connection is open that could tell"
     for _ in range(5): ask("INCR", "a")
@@ -832,7 +838,7 @@ from met import *
 from healed import *
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], urgent=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
-             ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
+             ordered=["--log", "/run/log", "--sync"], empty_point=[], lives_on=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
              held=["--cover", "6379"], redrawn=["--cover", "6379"], said_after=[], soon=["--cover", "6379"], soon_slow=["--cover", "6379", "--turns", "free"], soon_called=["--cover", "9001", "--turns", "free"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)

@@ -116,7 +116,7 @@ impl Gate {
         self.write_ends()?;
         self.pulse = b.pulse;
         self.pulse.hurry(false);
-        self.pulse.start_over();
+        self.look_at_copy();
         self.poll.watch(self.pulse.fd(), PULSE, libc::EPOLLIN).map_err(|e| e.to_string())?;
         b.strangers.into_iter().for_each(|(_, fd, _)| sys::reset_on_close(fd.as_raw_fd()));
         // Whoever was at the door knocks again.
@@ -138,7 +138,6 @@ impl Gate {
         self.failed = None;
         (self.times.asked, self.times.answered) = (self.now(), self.now());
         self.unguard();
-        self.core.doubt();
         self.core.go_on();
         b.ahead.into_iter().for_each(|id| self.pace_near(id));
         Ok(())

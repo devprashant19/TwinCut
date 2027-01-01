@@ -1,0 +1,13 @@
+What the machine said after it was given up says nothing of the copy that takes its place.
+net: lives_on
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1496,7 +1496,6 @@
+     /// A copy has the place of the machine now, and counts once its kernel was seen to be the same. One that started again by
+     /// itself may have been heard until just now, and nothing of that is about the copy.
+     fn look_at_copy(&mut self) {
+-        self.suspect = None;
+         self.pulse.start_over();
+         self.core.doubt();
+     }
