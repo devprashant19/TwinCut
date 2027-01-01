@@ -39,7 +39,8 @@ export interface Side {
   readonly on: boolean;
   readonly asked_for: number;
   readonly losses: readonly Loss[];
-  /** What the first copy was refused for. */
+  /** How many copies were refused, and what the first one was refused for. */
+  readonly refusals: number;
   readonly refused?: string;
   readonly verdict: Verdict;
 }
@@ -61,16 +62,21 @@ function untrue({ verdict: v }: Side): [number, string][] {
 
 export function outcome(side: Side): string {
   const missed = side.losses.filter((l) => l.why === undefined).length;
-  const said = [missed > 0 ? `${missed} of ${side.losses.length} not noticed` : `Back from ${back(side)} of ${side.losses.length}`, ...untrue(side).map(([n, what]) => `**${n.toLocaleString("en-US")} ${what}**`)];
+  const waited = Math.max(...side.losses.map((l) => l.back_ms ?? 0));
+  const said = [missed > 0 ? `${missed} of ${side.losses.length} not noticed` : `Back from ${back(side)} of ${side.losses.length}${waited > 0 ? ` after ${(waited / 1000).toFixed(1)} s at most` : ""}`, ...untrue(side).map(([n, what]) => `**${n.toLocaleString("en-US")} ${what}**`)];
+  if (side.refusals > 0) said.push(`${side.refusals} ${side.refusals > 1 ? "copies" : "copy"} refused`);
   const waiting = side.verdict.broken - side.verdict.breaks;
   if (waiting > 0) said.push(`${waiting} clients left without an answer`);
   if (untrue(side).length === 0) said.push("nobody was told anything wrong");
   return said.join(", ");
 }
 
-/** What is not as it should be with a side, if anything. A safeguard that nobody misses is not shown to be needed. */
+/**
+ * What is not as it should be with a side, if anything. A safeguard that nobody misses is not shown to be needed. It is
+ * missed as well when another one stands in for it, and copies are refused that were good.
+ */
 export function fault(guard: Safeguard, side: Side): string | undefined {
-  if (!side.on) return side.verdict.ok ? "nobody missed it" : undefined;
+  if (!side.on) return side.verdict.ok && side.refusals === 0 ? "nobody missed it" : undefined;
   if (untrue(side).length > 0) return outcome(side);
   if (guard.still && !side.losses.some((l) => l.why?.includes("started again"))) return "no loss was noticed by the kernel's numbers";
   // Where requests race, a copy may be refused. That is what the comparison is for.

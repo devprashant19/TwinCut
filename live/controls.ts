@@ -83,7 +83,7 @@ async function side(guard: Safeguard, on: boolean, program?: Uint8Array): Promis
       await kept.next("point", back.at);
     }
     console.log((await load).out);
-    const refused = kept.events.find((e) => e.what === "refused");
+    const refused = kept.events.filter((e) => e.what === "refused");
     const { verdict, history } = await cloud.judge(people);
     await kept.stop();
     return {
@@ -93,7 +93,8 @@ async function side(guard: Safeguard, on: boolean, program?: Uint8Array): Promis
       ...(program ? { gate: { patch: `gate/tests/broken/${guard.patch}.patch`, sha256: createHash("sha256").update(program).digest("hex") } } : {}),
       asked_for: losses,
       losses: happened,
-      ...(refused ? { refused: refused.why } : {}),
+      refusals: refused.length,
+      ...(refused[0] ? { refused: refused[0].why } : {}),
       verdict,
       history,
     };
