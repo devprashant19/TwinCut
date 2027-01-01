@@ -1016,6 +1016,35 @@ describe("keeper", () => {
     expect(gate.keeper).toBeNull();
   });
 
+  it("gives up a point that does not get ready, takes another, and waits longer for that one", async () => {
+    const keeper = await Keeper.protect(client, "redis", program, { ...options, every: 100 });
+    const ready = client.waitForReady.bind(client);
+    const stuck: string[] = [];
+    vi.spyOn(client, "waitForReady").mockImplementation((async (...args: Parameters<typeof ready>) => {
+      const { name = "" } = args[0] as { name?: string };
+      if (stuck.length === 2) return ready(...args);
+      stuck.push(name);
+      return new Promise(() => undefined);
+    }) as never);
+    events = [];
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await during(keeper, async () => {
+        for (let n = 0; n < 200 && named("point").length === 0; n++) {
+          vi.advanceTimersByTime(5_000);
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(named("no-point").map((e) => e.why)).toEqual(["it was not ready after 30 s", "it was not ready after 60 s"]);
+    expect(named("point").length).toBeGreaterThan(0);
+    expect(named("lost")).toEqual([]);
+    const left = (await client.point.list()).map((p) => p.name);
+    expect(stuck.filter((name) => left.includes(name) || gate.points.includes(name))).toEqual([]);
+  }, 30_000);
+
   it("takes everything of its own away again", async () => {
     await protect();
     await unprotect(client, "redis");

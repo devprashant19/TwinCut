@@ -98,6 +98,15 @@ const PROVEN_MS = 30_000;
 /** Old points are looked for no more often than this. While clients wait for points, there are several each second. */
 const PRUNE_MS = 1_000;
 
+/**
+ * A point that is still not ready after this long, and after many times as long as the last one took, is given up. The
+ * machine may have a lot to write down, so the next one is waited for twice as long.
+ */
+const NEVER_READY_MS = 30_000;
+const MANY_TIMES = 20;
+/** The same for the first one, which has all of the machine's memory. */
+const FIRST_NEVER_READY_MS = 600_000;
+
 /** An address that is free this soon is worth the wait: the machine keeps it then. */
 const FREE_SOON_MS = 250;
 /** After that much more a machine is where nobody can stop it, on a worker that is gone. */
@@ -160,6 +169,8 @@ export class Keeper {
   private pace = CAREFUL;
   /** How long the last point took until it was ready. */
   private tookReady = 0;
+  /** How many points in a row were not ready in time. */
+  private unready = 0;
   private pruned = 0;
   private pruning: Promise<void> | undefined;
   private readonly keep: number;
@@ -785,6 +796,7 @@ export class Keeper {
       await this.ready(point);
       await this.gate.command("mark-end", name);
       this.tookReady = Math.round(performance.now() - began);
+      this.unready = 0;
       this.tell({ what: "point", point: name, answered: Math.round(answered), ready: this.tookReady });
       return name;
     } catch (error) {
@@ -802,15 +814,21 @@ export class Keeper {
     }
   }
 
-  /** Waits for the point, but not when the machine is lost before it is there. */
+  /** Waits for the point, but not for ever, and not when the machine is lost before it is there. */
   private async ready(point: OciPoint): Promise<void> {
     const waiting = new AbortController();
+    const once = this.tookReady ? Math.max(NEVER_READY_MS, MANY_TIMES * this.tookReady) : FIRST_NEVER_READY_MS;
+    const [began, longest] = [Date.now(), once * 2 ** this.unready];
     const look = async (): Promise<never> => {
       for (;;) {
         await this.quiet(500);
         this.alarmed = false;
         const why = waiting.signal.aborted ? "" : await this.trouble(await (this.running ? this.hold() : this.gate.up()));
         if (why !== undefined) throw new Error(why);
+        if (Date.now() - began > longest) {
+          this.unready++;
+          throw new Error(`it was not ready after ${Math.round(longest / 1000)} s`);
+        }
       }
     };
     try {

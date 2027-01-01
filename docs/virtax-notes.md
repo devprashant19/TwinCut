@@ -1,6 +1,6 @@
 # What we saw of Virtax
 
-TwinCut loses Virtax machines on purpose, up to 300 times in one run, and looks closely at what happens then. These are the things that shaped it. Each says where it was seen, what TwinCut does about it, and what would make that easier. All of it was seen from outside, through the SDK, `vx` and the network, on 0.1.27 and 0.1.29. None of it is a complaint: most of these are the right thing to do for a cluster that does not know about a gate.
+TwinCut loses Virtax machines on purpose, up to 300 times in one run, and looks closely at what happens then. These are the things that shaped it. Each says where it was seen, what TwinCut does about it, and what would make that easier. All of it was seen from outside, through the SDK, `vx` and the network, on 0.1.27 to 0.1.30. None of it is a complaint: most of these are the right thing to do for a cluster that does not know about a gate.
 
 ## 1. After a kernel panic a machine is running again, and nothing says so
 
@@ -22,7 +22,7 @@ For most software that is what one wants. For a gate it is the most dangerous mo
 
 ## 3. A machine whose worker is gone keeps its address until the worker is called dead
 
-A machine can be removed once its worker says that it has stopped. When the worker is gone, nobody says so until the cluster calls the worker dead: after `dead_after`, which is 30 seconds by default. Until then the machine cannot be removed, and its address is taken. That is right, because the worker may be cut off and well. When we waited for it, a recovery took 8.6 to 14.7 seconds with `dead_after` at 15, and all but one or two seconds of it was this ([`workers.ts`](../live/workers.ts)).
+A machine can be removed once its worker says that it has stopped. When the worker is gone, nobody says so until the cluster calls the worker dead: after `dead_after`, which is 30 seconds by default. Until then the machine cannot be removed, and its address is taken. That is right, because the worker may be cut off and well. When we waited for it, a recovery took 8.6 to 14.7 seconds with `dead_after` at 15 (since 0.1.30 it is 30 or more), and all but one or two seconds of it was this ([`workers.ts`](../live/workers.ts)).
 
 *What TwinCut does:* it does not wait. The copy starts at a free address and wears the old one inside ([When a worker is gone](how-it-works.md#when-a-worker-is-gone)).
 
@@ -82,13 +82,13 @@ A disk from an image is made by the first worker by name, also when that one is 
 
 *What would help:* another worker when the first one is dead, or a reason in the disk's state.
 
-## 12. A machine takes no command while a point of it is taken
+## 12. Before 0.1.30, a machine took no command while a point of it was taken
 
-For the moment in which a point is marked, a machine is `paused`, and `machine.exec` is refused: `wrong-phase`, with `phase: 'paused'`. With a point every few seconds, a program that looks into its machines from time to time meets that sooner or later. We did in [this run](https://github.com/devprashant19/TwinCut/actions/runs/53080212032). Nothing of the command has been done then, and the answer says so well enough to ask again.
+For the moment in which a point is marked, a machine was `paused`, and `machine.exec` was refused: `wrong-phase`, with `phase: 'paused'`. With a point every few seconds, a program that looks into its machines from time to time met that sooner or later. We did in [this run](https://github.com/devprashant19/TwinCut/actions/runs/53080212032). Nothing of the command had been done then, and the answer said so well enough to ask again.
 
 *What TwinCut does:* the keeper needs no command in the machine that it protects, except to halt it when a gate [steps in](how-it-works.md#stepping-in-front-of-a-machine-in-use) or goes away again. It asks again for five seconds then. Its tests wait 200 ms and ask again.
 
-*What would help:* `exec` that waits for the end of such a moment by itself, since the machine was not paused by anyone who would end it.
+*Since 0.1.30* a call into the machine waits for the end of that moment and is carried.
 
 ## 13. The address of a machine that is gone is soon given to another
 

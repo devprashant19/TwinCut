@@ -44,6 +44,11 @@ jobs:
           set -- ${{ matrix.test }}
           name=$1; shift
           pnpm tsx "live/$name.ts" "$@"
+      - name: What Virtax said
+        if: failure()
+        run: |
+          df -h / | tail -1
+          sudo journalctl --no-pager --since "15 min ago" | grep -i virtax | grep -iE "warn|error|room|pool|point" | tail -150 | cut -c1-500
       - uses: actions/upload-artifact@v4
         if: always()
         with:
