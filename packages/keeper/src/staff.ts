@@ -39,6 +39,8 @@ export interface StaffOptions {
   /** How many there are, on different workers. Two, unless it says otherwise. */
   readonly count?: number;
   readonly image?: string;
+  /** How many milliseconds it may take to make one or to move it. The client itself would wait for ever. */
+  readonly patience?: number;
 }
 
 export type StaffEvent =
@@ -55,6 +57,8 @@ export class Staff {
   /** Since when each of them was seen without its program. */
   private readonly unfinished = new Map<string, number>();
   private readonly leaving = new Set<string>();
+  /** The one that is being made. */
+  private half: OciMachine["id"] | undefined;
   private readonly count: number;
 
   constructor(
@@ -79,11 +83,13 @@ export class Staff {
         const { well, lost } = await this.look();
         for (const { id } of lost) this.remove(id);
         const others = [...(machine ? [machine] : []), gate];
-        if (well.length < this.count) await this.hire(gate, [...well, ...others].map((m) => m.on));
+        if (well.length < this.count) await this.within("to make a keeper", (signal) => this.hire(gate, [...well, ...others].map((m) => m.on), signal));
         else if (!well.every(isWhole)) return;
         else if (!(await this.spread(gate, well, others))) return say({ what: "staffed", on: well.map((m) => m.on).sort() });
       }
     } catch (error) {
+      if (this.half) this.remove(this.half);
+      this.half = undefined;
       this.next = Date.now() + AGAIN_MS;
       say({ what: "short-staffed", why: error instanceof Error ? error.message : String(error) });
     }
@@ -102,12 +108,20 @@ export class Staff {
         const on = await place(this.client, { needs: gate.needs, memory: MEMORY, apart: [...well.filter((m) => m !== one), ...others].map((m) => m.on) });
         if (!on || well.some((m) => m.on === on)) return false;
         // One that cannot move is made again elsewhere.
-        await this.client.machine.move(one, { to: on, wait: true }).catch(() => this.remove(one.id));
+        await this.within("to move a keeper", (signal) => this.client.machine.move(one, { to: on, wait: true, signal })).catch(() => this.remove(one.id));
         return true;
       }
       settled.push(one);
     }
     return false;
+  }
+
+  /** What is asked for may be on a worker that has just gone, and then nobody answers. */
+  private async within<T>(what: string, ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const patience = this.options.patience ?? 60_000;
+    const signal = AbortSignal.timeout(patience);
+    const over = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error(`it took longer than ${patience / 1000} s ${what}`)), { once: true }));
+    return Promise.race([over, ask(signal)]);
   }
 
   /** On a worker that is gone, it takes a while. */
@@ -133,14 +147,14 @@ export class Staff {
     return { well, lost: machines.filter((m) => !well.includes(m)) };
   }
 
-  private async hire(gate: OciMachine, apart: readonly NodeName[]): Promise<void> {
+  private async hire(gate: OciMachine, apart: readonly NodeName[], signal: AbortSignal): Promise<void> {
     const { client, name, options } = this;
     const { fs, device } = client.machine;
     const labels = { [KEEPER_FOR]: name };
     const from = await client.image.oci(options.image ?? IMAGE, { name: `${name}-keeper`, labels });
     const on = await place(client, { needs: gate.needs, memory: MEMORY, apart });
     const env: Environment["env"] = { VIRTAX_API: options.api, VIRTAX_API_KEY: await theKey(client, name, options.key), [AS]: randomUUID().slice(0, 8) };
-    const made = await client.machine.create(
+    const { id } = await client.machine.create(
       {
         name: `${name}-keeper`,
         labels,
@@ -154,15 +168,15 @@ export class Staff {
         args: [`until [ -e ${PROGRAM} ]; do sleep 0.1; done; exec node ${PROGRAM} "$@"`, "keeper", ...options.words],
         devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: only(options.api) })],
       },
-      { wait: true },
     );
-    if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the keeper's machine did not start");
-    const machine = made.arrived;
-    await fs.mkdir(machine, HOME);
-    for (const [file, bytes] of Object.entries(options.files ?? {})) await fs.write(machine, `${HOME}/${file}`, bytes, { mode: 0o755 });
-    await fs.write(machine, `${PROGRAM}.new`, options.program);
-    await fs.rename(machine, `${PROGRAM}.new`, PROGRAM);
-    await client.machine.update(machine, { labels: { ...labels, [WHOLE]: "yes" } });
+    this.half = id;
+    await client.machine.until(id, "running", { signal });
+    await fs.mkdir(id, HOME);
+    for (const [file, bytes] of Object.entries(options.files ?? {})) await fs.write(id, `${HOME}/${file}`, bytes, { mode: 0o755 });
+    await fs.write(id, `${PROGRAM}.new`, options.program);
+    await fs.rename(id, `${PROGRAM}.new`, PROGRAM);
+    await client.machine.update(id, { labels: { ...labels, [WHOLE]: "yes" } });
+    this.half = undefined;
   }
 }
 

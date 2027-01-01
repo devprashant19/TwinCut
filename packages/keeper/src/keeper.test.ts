@@ -1382,14 +1382,32 @@ describe("keeper", () => {
       });
     }, 20_000);
 
+    it("does not wait for ever for one that is to be made, or to move", async () => {
+      const [, second] = cloud.state["members"];
+      const never = () => new Promise<never>(() => undefined);
+      const keeper = await Keeper.protect(client, "redis", program, staffed({ patience: 300 }));
+      vi.spyOn(client.machine.fs, "mkdir").mockImplementationOnce(never);
+      second.health = "HEALTH_DEAD";
+      await during(keeper, async () => {
+        // It is made again after five seconds.
+        await until(isStaffed()).catch(() => until(isStaffed()));
+        expect(named("short-staffed")).toMatchObject([{ why: "it took longer than 0.3 s to make a keeper" }]);
+        const before = (await staff()).map((m) => m.id);
+        vi.spyOn(client.machine, "move").mockImplementationOnce(never);
+        second.health = "HEALTH_ALIVE";
+        await until(async () => (await places()).join() === "worker-1,worker-2" && !(await staff()).every((m) => before.includes(m.id)));
+      });
+    }, 20_000);
+
     it("takes away one whose maker died before it had its program", async () => {
       const keeper = await Keeper.protect(client, "redis", program, staffed({ count: 1 }));
-      vi.spyOn(client.machine.fs, "rename").mockRejectedValueOnce(new Error("the keeper died"));
+      vi.spyOn(client.machine.fs, "rename").mockImplementationOnce(() => new Promise(() => undefined));
+      void staffed({ count: 1 }).staff.tend((await client.machine.list({ name: "redis-gate" }))[0] as OciMachine, undefined, () => undefined);
+      await until(async () => (await staff()).length === 1);
+      const [half] = await staff();
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         await during(keeper, async () => {
-          await until(async () => named("short-staffed").length === 1);
-          const [half] = await staff();
           // It is seen once more before its time is up.
           for (let n = 0; n < 200 && named("staffed").length === 0; n++) {
             vi.advanceTimersByTime(6_000);

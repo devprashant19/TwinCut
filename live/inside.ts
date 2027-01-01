@@ -73,9 +73,22 @@ try {
     }
     return events.sort((a, b) => a.at - b.at);
   };
+  /** Everything that can be found out about the keepers, for when they do not do what they should. */
+  const keepersNow = async () => {
+    const about: string[] = [];
+    for (const { id, on, phase, labels, env } of (await machine.list()).filter((m) => m.kind === "oci").filter((m) => m.name?.includes("keeper"))) {
+      const said: string[] = [];
+      const reads = (async () => {
+        for await (const { line } of machine.logs(id, { tail: 12 })) said.push(line);
+      })();
+      const how = await Promise.race([reads.then(() => "all", String), sleep(5000).then(() => "no end")]);
+      about.push(`${id} ${String(env.TWINCUT_KEEPER)} on ${on}: ${phase} ${JSON.stringify(labels)}; its log (${how}):\n  ${said.join("\n  ")}`);
+    }
+    return [...about, JSON.stringify((await node.list({ kind: "worker" })).map((w) => [w.name, w.health]))].join("\n");
+  };
   const until = async (what: string, is: () => Promise<boolean>, patience = 180_000) => {
     for (const end = Date.now() + patience; !(await is().catch(() => false)); await sleep(200))
-      if (Date.now() > end) throw new Error(`${what}: not within ${patience} ms. ${JSON.stringify((await ask())?.status)}\n${(await told()).map((e) => JSON.stringify(e)).slice(-30).join("\n")}`);
+      if (Date.now() > end) throw new Error(`${what}: not within ${patience} ms. ${JSON.stringify((await ask())?.status)}\n${await keepersNow()}`);
   };
   const whole = async () => {
     const now = await ask();
