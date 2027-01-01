@@ -763,6 +763,12 @@ def redrawn(l):
         time.sleep(.3); silent(s); l.point(); told.append(value(s)); w = talk("LRANGE", "k", 0); time.sleep(.1); l.point(); there = hear(w, told[-1].encode() + b"\r\n").split(b"\r\n")[2::2]
         assert [x.decode() for x in there] == told, (moments[how], i, told[-2:], there[-2:])
     talk("INCR", "a", s=s); time.sleep(.1); l.point(); assert hear(s) == b":2\r\n"; return f"{len(told)} answers, each as the machine has it"
+def said_after(l):
+    "a request is half done when a point is taken, and the machine answers it before the point is ready: it is not taken for an answer that the copy has given already, and the copy is not refused"
+    s = talk("INCR", "a"); hear(s)
+    for n in range(2, 6):
+        talk("LATER", "a", 300, s=s); p = l.point(.2); assert hear(s) == b":%d\r\n" % n; l.die(); r = l.recover(p); assert r["state"] == "live", r
+    assert hear(talk("INCR", "a", s=s)) == b":6\r\n"; return "4 answers"
 def recalled(l):
     "the same for a call to a service with a number that was made up on the spot: the service hears each call once, and the client of that one"
     told, s = [], talk("INCR", "a"); hear(s); l.point()
@@ -822,7 +828,7 @@ TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--pat
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
-             held=["--cover", "6379"], redrawn=["--cover", "6379"], soon=["--cover", "6379"], soon_slow=["--cover", "6379", "--turns", "free"], soon_called=["--cover", "9001", "--turns", "free"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
+             held=["--cover", "6379"], redrawn=["--cover", "6379"], said_after=[], soon=["--cover", "6379"], soon_slow=["--cover", "6379", "--turns", "free"], soon_called=["--cover", "9001", "--turns", "free"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()
