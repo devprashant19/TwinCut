@@ -227,24 +227,27 @@ export class Staff {
     const { client, name, options } = this;
     const { fs, device } = client.machine;
     const labels = { [KEEPER_FOR]: name };
-    const from = await diskFor(client, name, options.image ?? IMAGE, { name: `${name}-keeper`, labels });
-    const on = await place(client, { needs: gate.needs, memory: MEMORY, apart });
-    const env: Environment["env"] = { VIRTAX_API: options.api, VIRTAX_API_KEY: await theKey(client, name, options.key), [AS]: randomUUID().slice(0, 8) };
-    const { id } = await client.machine.create(
-      {
-        name: `${name}-keeper`,
-        labels,
-        ...(on ? { on } : {}),
-        from,
-        cpus: 1,
-        memory: MEMORY,
-        env,
-        whenItEnds: "restart",
-        command: ["sh", "-c"],
-        args: [`until [ -e ${PROGRAM} ]; do sleep 0.1; done; exec node ${PROGRAM} "$@"`, "keeper", ...options.words],
-        devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: this.rules() })],
-      },
-    ).catch(async (error: unknown) => {
+    const make = async () => {
+      const from = await diskFor(client, name, options.image ?? IMAGE, { name: `${name}-keeper`, labels });
+      const on = await place(client, { needs: gate.needs, memory: MEMORY, apart });
+      const env: Environment["env"] = { VIRTAX_API: options.api, VIRTAX_API_KEY: await theKey(client, name, options.key), [AS]: randomUUID().slice(0, 8) };
+      return await client.machine.create(
+        {
+          name: `${name}-keeper`,
+          labels,
+          ...(on ? { on } : {}),
+          from,
+          cpus: 1,
+          memory: MEMORY,
+          env,
+          whenItEnds: "restart",
+          command: ["sh", "-c"],
+          args: [`until [ -e ${PROGRAM} ]; do sleep 0.1; done; exec node ${PROGRAM} "$@"`, "keeper", ...options.words],
+          devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: this.rules() })],
+        },
+      );
+    };
+    const { id } = await make().catch(async (error: unknown) => {
       // The next try makes a disk of its own.
       await sweepDisks(client, labels).catch(() => undefined);
       throw error;

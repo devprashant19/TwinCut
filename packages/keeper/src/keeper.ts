@@ -360,8 +360,10 @@ export class Keeper {
    * In the cluster it stays there for what somebody asks next, as it would only be started again.
    */
   async run(): Promise<"stopped" | "given-up"> {
-    void this.listen();
-    void this.follow();
+    const over = new AbortController();
+    const signal = AbortSignal.any([this.stopping.signal, over.signal]);
+    void this.listen(signal);
+    void this.follow(signal);
     this.running = true;
     try {
       while (!this.stopping.signal.aborted) {
@@ -380,6 +382,7 @@ export class Keeper {
       return "stopped";
     } finally {
       this.running = false;
+      over.abort();
       await this.release();
     }
   }
@@ -490,8 +493,8 @@ export class Keeper {
     if (status.keeper !== this.id || this.tending) return;
     const tending = this.mirror
       .tend(this.gate, status, this.id)
-      // What is due stays so, and is tried again.
-      .catch(() => undefined)
+      // What is due stays so, and is tried again. Clients may wait for it, so somebody should know.
+      .catch((error: unknown) => void (this.stopping.signal.aborted || this.mirror.complain(reason(error))))
       .finally(() => {
         if (this.tending === tending) this.tending = undefined;
       });
@@ -579,10 +582,10 @@ export class Keeper {
   }
 
   /** The gate notices first: it sees the machine's kernel ten times a second. */
-  private async listen(): Promise<void> {
-    while (!this.stopping.signal.aborted) {
+  private async listen(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
       try {
-        for await (const status of this.gate.changes(AbortSignal.any([this.stopping.signal, this.watching.signal]))) {
+        for await (const status of this.gate.changes(AbortSignal.any([signal, this.watching.signal]))) {
           if (status.state !== "live" || status.held > 0) this.raise();
         }
       } catch {
@@ -592,10 +595,10 @@ export class Keeper {
     }
   }
 
-  private async follow(): Promise<void> {
-    while (!this.stopping.signal.aborted) {
+  private async follow(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
       try {
-        for await (const event of this.client.events.watch({ signal: this.stopping.signal })) {
+        for await (const event of this.client.events.watch({ signal })) {
           if (event.what === "machine-phase" || event.what === "machine-removed" || event.what === "node-health") this.raise();
         }
       } catch {
@@ -1348,6 +1351,9 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   if (machine && kept && isInPlace(kept)) await giveBack(client, kept, evenIfLost);
   // They would bring back what goes here.
   await dismiss(client, name);
+  const gate = evenIfLost ? undefined : await Gate.find(client, name);
+  const keeper = gate && (await atWorkStill(gate));
+  if (keeper) throw new Error(`keeper ${keeper} is at work: stop it first`);
   await forgetGate(client, name);
   await sweepDisks(client, { [SPARE_FOR]: name });
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
@@ -1422,13 +1428,20 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
   const old = await Gate.find(client, name);
   const point = await newest(client, name);
   if (!point) throw new Error(`${name} has no point`);
-  // They may still try to bring back what is given up here.
-  await dismiss(client, name);
   const kept = fromLabels(point.labels) ?? (await old?.kept());
   if (!kept) throw new Error(`${name} has no gate, and its point does not say how the machine was made`);
-  if (old && (await answers(old))) await (await Keeper.resume(client, name, options)).replace(point);
-  else {
+  const isUp = old !== undefined && (await answers(old));
+  const mayGo = async () => {
     if (await runs(client, name)) throw new Error(`${name} runs, and only its gate is gone: ${old && !(await old.gone()) ? "take that away, and " : ""}keep it again, and it gets a new one at the same address`);
+  };
+  if (!isUp) await mayGo();
+  // They may still try to bring back what is given up here.
+  await dismiss(client, name);
+  if (isUp) {
+    await atWorkStill(old);
+    await (await Keeper.resume(client, name, options)).replace(point);
+  } else {
+    await mayGo();
     const seat = new Seat(client, kept);
     const copies = await seat.copies(point);
     const rather = await seat.clear();
@@ -1440,6 +1453,14 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
     return await Keeper.protect(client, name, { ...(kept.gate ? { address: kept.gate } : {}), ...gate }, options);
   } catch (error) {
     throw new Error(`${name} runs again, but without a gate: ${reason(error)}. Keep it once more, and the gate gets its old address`, { cause: error });
+  }
+}
+
+/** Which keeper is at work even after those in the cluster are gone. The gate goes on counting on one for some seconds. */
+async function atWorkStill(gate: Gate): Promise<string | undefined> {
+  for (const end = Date.now() + NOTICED_MS; ; await new Promise((r) => setTimeout(r, 100))) {
+    const keeper = (await gate.up(GATE_ANSWERS_MS).catch(() => undefined))?.keeper ?? undefined;
+    if (!keeper || Date.now() > end) return keeper;
   }
 }
 

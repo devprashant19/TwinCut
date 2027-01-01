@@ -1,5 +1,5 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { diskFor, Gate, GATE_FOR, hasEnded, HOME, IMAGE, KEY, netOf, reason, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
+import { diskFor, FOR, Gate, GATE_FOR, hasEnded, HOME, IMAGE, KEY, netOf, reason, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
 import { place } from "./place.js";
 import { makeCopy, removeMachine, sweepDisks, type Choose } from "./seat.js";
 
@@ -38,6 +38,11 @@ async function theMirror(client: Client, name: string): Promise<OciMachine | und
 }
 
 const addressOf = (machine: OciMachine) => `${netOf(machine).ip}:${PORT}`;
+
+/** The machine's worker. The loss of one should not take two of the three. */
+async function runsOn(client: Client, name: string): Promise<NodeName[]> {
+  return (await client.machine.list({ labels: { [FOR]: name } })).flatMap((m) => (m.kind === "oci" && m.on && !hasEnded(m) ? [m.on] : []));
+}
 
 /** Sees to it that the gate has a mirror on another worker, and goes on without one as long as there is none. */
 export class Mirror {
@@ -89,7 +94,7 @@ export class Mirror {
     return false;
   }
 
-  private complain(why: string): void {
+  complain(why: string): void {
     if (why !== this.why) this.tell({ what: "no-mirror", why });
     this.why = why;
   }
@@ -115,7 +120,7 @@ export class Mirror {
 
   /** A worker that is not lost together with the gate's. */
   private async elsewhere(gate: Gate): Promise<NodeName | undefined> {
-    const on = await place(this.client, { needs: gate.machine.needs, memory: MEMORY, apart: [gate.machine.on] });
+    const on = await place(this.client, { needs: gate.machine.needs, memory: MEMORY, apart: [gate.machine.on, ...(await runsOn(this.client, this.name))] });
     return on === gate.machine.on ? undefined : on;
   }
 
@@ -223,7 +228,7 @@ async function findNext(client: Client, name: string): Promise<Gate> {
 }
 
 async function make(client: Client, name: string, seed: OciPoint, mirror: OciMachine): Promise<Gate> {
-  const choose: Choose = (full) => place(client, { needs: seed.needs, memory: seed.shape.memory, apart: [mirror.on], full });
+  const choose: Choose = async (full) => place(client, { needs: seed.needs, memory: seed.shape.memory, apart: [mirror.on, ...(await runsOn(client, name))], full });
   let other: Gate | undefined;
   const enough = async () => (other = await Gate.find(client, name)) !== undefined;
   try {

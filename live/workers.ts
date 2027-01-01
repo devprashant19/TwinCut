@@ -23,6 +23,7 @@ const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s
 const lost: { how: string; from: string; to: string | undefined; back_ms: number; point_age_ms: number; refused_first: number; worker_dead_ms?: number }[] = [];
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 let code = 1;
+let away: string | undefined;
 try {
   const { node, machine } = cloud.client;
   const alive = async (worker: string) => (await node.list({ kind: "worker" })).some((w) => w.name === worker && w.health === "alive");
@@ -52,6 +53,7 @@ try {
     if (from === gate) throw new Error(`the machine is on ${gate}, and so is its gate`);
     const at = Date.now();
     console.log(`--- ${i + 1} of ${rounds}: ${how} ${from}`);
+    away = from;
     cluster(how, from);
     const seen = await kept.next("lost", at, 120_000);
     const back = await kept.next("recovered", at, 300_000);
@@ -59,10 +61,12 @@ try {
     if (standby && !back.recovery.second) throw new Error("the second machine did not take over");
     const round = { how: LOST[how], why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, refused_first: kept.refused(at), too_far_first: kept.events.filter((e) => e.what === "too-far" && e.at >= at).length, ...figures, took };
     lost.push(round);
-    const far = kept.events.find((e) => e.what === "too-far" && e.at >= at);
+    // What was too far away once is not tried again for a while.
+    const far = kept.events.find((e) => e.what === "too-far" && e.worker !== from && e.worker !== gate);
     if ((to === gate && !far) || to === from) throw new Error(`the machine came back on ${to}`);
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
+    away = undefined;
     // It counts as alive for a while whatever happens. It is back once it has let go of the old machine.
     const holds = async () => (await machine.list({ name: "redis" })).some((m) => m.on === from && m.id === old.id);
     for (const end = Date.now() + 180_000; (await holds()) || !(await alive(from)); await sleep(200)) {
@@ -117,6 +121,8 @@ ${verdictTable(verdict)}
   console.error(error);
   save(name, { ...about, rounds: lost, ...(await cloud.remains()) }, error);
   if (apart) show(`# The test did not get to its end\n\n\`\`\`\n${String(error)}\n\`\`\`\n`);
+  // The next test needs all of them.
+  if (away) cluster("join", away);
 } finally {
   calls.stop();
   await cloud.close();

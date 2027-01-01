@@ -123,7 +123,11 @@ export class Past {
     private readonly ahead: number,
     private readonly signal: AbortSignal | undefined,
   ) {
-    this.beat = setInterval(() => void this.pin(this.held).catch(() => undefined), (HELD_S * 1000) / 4);
+    this.beat = setInterval(() => {
+      void this.pin(this.held).catch(() => undefined);
+      // It is still wanted.
+      if (this.frozen) void this.client.machine.exec(this.gate.machine, ["touch", this.log]).catch(() => undefined);
+    }, (HELD_S * 1000) / 4);
     this.beat.unref();
   }
 
@@ -132,6 +136,7 @@ export class Past {
     const gate = await Gate.find(client, name);
     if (!gate) throw new Error(`${name} has no gate`);
     const [{ now }, kept, words] = await Promise.all([gate.up(), gate.kept(), gate.words()]);
+    await tidy(client, gate, 2 * (HELD_S / 60));
     const past = new Past(client, gate, kept, words, now - Date.now(), signal);
     await past.hold();
     return past;
@@ -364,8 +369,16 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Takes away every machine that shows the past of this one. */
-export function closeScenes(client: Client, name: string): Promise<number> {
+/** Removes the copies of the log from the gate's disk that somebody left there who was ended in the middle of it. */
+async function tidy(client: Client, gate: Gate, minutes = 0): Promise<void> {
+  const old = minutes > 0 ? ["-mmin", `+${minutes}`] : [];
+  await client.machine.exec(gate.machine, ["find", HOME, "-maxdepth", "1", "(", "-name", "past-*", "-o", "-name", "slice-*", ")", ...old, "-exec", "rm", "-f", "{}", "+"], { timeout: 20 }).catch(() => undefined);
+}
+
+/** Takes away every machine that shows the past of this one, and what it takes to make them. */
+export async function closeScenes(client: Client, name: string): Promise<number> {
+  const gate = await Gate.find(client, name);
+  if (gate) await tidy(client, gate);
   return clear(client, { [SCENE_FOR]: name });
 }
 

@@ -70,9 +70,11 @@ jobs:
         run: ./live/servers.sh up
       - if: steps.cluster.outcome == 'success'
         name: Lose the server that the machine is on
+        timeout-minutes: 30
         run: pnpm tsx live/workers.ts 12 servers
       - if: "!cancelled() && steps.cluster.outcome == 'success'"
         name: Lose the server that the gate is on
+        timeout-minutes: 30
         run: pnpm tsx live/gates.ts 9 servers
       - if: failure() && steps.role.outputs.name == 'ctl'
         name: What Virtax said on each server

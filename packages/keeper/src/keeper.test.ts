@@ -72,6 +72,10 @@ class FakeGate {
 
   async exec({ command, machine }: FakeExec): Promise<FakeRan> {
     const words = command.slice(2);
+    if (command[0] === "find" || command[0] === "touch") {
+      this.tidied.push(command.join(" "));
+      return { code: 0 };
+    }
     if (command[1] === "mask") {
       if (!this.expected.has(words[3]!)) return { errors: "the gate was not told of it", code: 1 };
       this.masks.push(words.filter((w) => !w.startsWith("--") || w === "--open").slice(0, 2).join(" as ") + (words.includes("--open") ? " open" : ""));
@@ -87,6 +91,8 @@ class FakeGate {
     return error ? { output: JSON.stringify({ error }), code: 1 } : { output: this.status() };
   }
 
+  /** What was looked after among the files next to the log. */
+  readonly tidied: string[] = [];
   /** What came in, one a second. */
   inputs: string[] = [];
   /** How many of them each copy was told. */
@@ -945,6 +951,28 @@ describe("keeper", () => {
     expect((await client.point.list()).map((p) => p.name)).toEqual(gate.points);
   });
 
+  it("takes nothing away while a keeper is at work elsewhere, and does once that one is gone", async () => {
+    await protect();
+    await during(await resume(), async () => {
+      await until(() => gate.keeper !== null);
+      const at = gate.keeper;
+      await expect(unprotect(client, "redis")).rejects.toThrow(`keeper ${at} is at work: stop it first`);
+      expect([await theGate(), (await client.point.list()).length]).toEqual([expect.anything(), gate.points.length]);
+    });
+    await unprotect(client, "redis");
+    expect((await client.machine.list()).map((m) => m.name)).toEqual(["redis"]);
+  }, 20_000);
+
+  it("hears nothing of the gate and the cluster any more once it has ended by itself", async () => {
+    const keeper = await protect();
+    const signals: AbortSignal[] = [];
+    const watch = client.events.watch.bind(client.events);
+    vi.spyOn(client.events, "watch").mockImplementation((how) => (signals.push(how!.signal!), watch(how)));
+    vi.spyOn(keeper as never, "look").mockRejectedValue(new Error("no more"));
+    await keeper.run().catch(() => undefined);
+    expect(signals.map((s) => s.aborted)).toEqual([true]);
+  });
+
   it("keeps the points and the address when a new gate cannot be made after starting over", async () => {
     await protect();
     const door = async () => (await client.machine.list({ labels: { [GATE_FOR]: "redis" } }))[0]?.devices.find((d) => d.kind === "net")?.ip;
@@ -1648,7 +1676,11 @@ describe("keeper", () => {
       await nothingLeft();
       await looking((past) => past.open("now"));
       await looking((past) => past.open("now"));
+      // Somebody who was ended in the middle left a copy of the log on the gate's disk. Another one may just be at work.
+      expect(gate.tidied.filter((words) => words.startsWith("find") && words.includes("-mmin +"))).toHaveLength(4);
+      gate.tidied.length = 0;
       expect(await closeScenes(client, "redis")).toBe(2);
+      expect(gate.tidied).toEqual([expect.stringMatching(/^find \/twincut -maxdepth 1 \( -name past-\* -o -name slice-\* \) -exec rm -f/)]);
       await nothingLeft();
       await looking((past) => past.open("now"));
       await unprotect(client, "redis");
@@ -2422,7 +2454,7 @@ describe("keeper", () => {
         Object.defineProperty(cloud.state["machines"].get(m.id), "phase", { get: () => "PHASE_STOPPED", set: () => undefined });
         if (m.labels?.[MIRROR_FOR]) gate.mirror = "away";
       }
-      cloud.state["members"].find((w: FakeWorker) => w.node.worker.name === name).health = "HEALTH_DEAD";
+      cloud.state["members"].find((w: FakeWorker) => w.node.worker?.name === name).health = "HEALTH_DEAD";
     };
     const anotherWorker = (name: string) => void cloud.state["members"].push({ ...cloud.state["members"][0], node: { worker: { name, at: "10.0.0.13" } } });
 
@@ -2484,6 +2516,19 @@ describe("keeper", () => {
       });
       expect(named("no-mirror")[0]!.why).toMatch(/^the key for the mirror is not on the gate's machine: /);
       expect([await theMirror(), gate.mirror]).toEqual([undefined, "alone"]);
+    });
+
+    it("puts the mirror where neither the gate nor the machine is, if there is such a worker", async () => {
+      anotherWorker("worker-3");
+      await during(await protect(), () => until(() => named("mirrored").length === 1));
+      expect([(await kept())!.on, (await theGate())!.on, (await theMirror())!.on].sort()).toEqual(["worker-1", "worker-2", "worker-3"]);
+    });
+
+    it("says why when it cannot look after the mirror, once", async () => {
+      const keeper = await protect();
+      const tend = vi.spyOn(keeper["mirror"], "tend").mockRejectedValue(new Error("the cluster does not answer"));
+      await during(keeper, () => until(() => tend.mock.calls.length > 2));
+      expect(named("no-mirror")).toMatchObject([{ why: "the cluster does not answer" }]);
     });
 
     it("has another mirror when somebody took the log and no other gate is there", async () => {
@@ -2731,6 +2776,24 @@ describe("keeper", () => {
       await new Promise((r) => setTimeout(r, 50));
       expect(await client.disk.list({ labels: { [KEEPER_FOR]: "redis" } })).toEqual([]);
       spy.mockRestore();
+    });
+
+    it("leaves no disk behind when the key cannot be written down", async () => {
+      const keeper = await Keeper.protect(client, "redis", program, staffed());
+      const stores = vi.spyOn(client.secret, "listStores").mockRejectedValue(new Error("no secrets today"));
+      await during(keeper, () => until(() => named("short-staffed").length > 0));
+      expect(stores).toHaveBeenCalled();
+      expect(await client.disk.list({ labels: { [KEEPER_FOR]: "redis" } })).toEqual([]);
+      stores.mockRestore();
+    });
+
+    it("leaves them at work when there is nothing to start over", async () => {
+      await during(await Keeper.protect(client, "redis", program, staffed()), () => until(isStaffed()));
+      const door = (await theGate())!;
+      await client.machine.stop(door, { force: true, wait: true });
+      await client.machine.remove(door);
+      await expect(startOver(client, "redis", program, options)).rejects.toThrow(/only its gate is gone/);
+      expect(await staff()).toHaveLength(2);
     });
 
     describe("when the API is a name", () => {
