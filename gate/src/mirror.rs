@@ -797,7 +797,10 @@ mod tests {
 
     impl Place {
         fn new(name: &str) -> Self {
-            let at = std::env::temp_dir().join(format!("twincut-mirror-{name}-{}", std::process::id()));
+            // In memory, if that is possible: how long a disk takes is not what is tested here.
+            let memory = PathBuf::from("/dev/shm");
+            let under = if memory.is_dir() { memory } else { std::env::temp_dir() };
+            let at = under.join(format!("twincut-mirror-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&at).unwrap();
             Self(at)
         }
