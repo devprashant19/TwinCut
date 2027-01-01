@@ -137,9 +137,9 @@ def is_meant(file, claim):
     """An ordinary restore, and a gate without one of its safeguards, are there to show what goes wrong then."""
     return file == "plain.json" or claim.get("on") is False
 
-def may_stop(file, name):
+def may_stop(file, name, doc):
     """Here two requests raced before the loss, and it may take a copy in which the other one won. That copy is refused, and clients wait."""
-    return file == "controls.json" and name.startswith("compare-nothing")
+    return file == "controls.json" and name.startswith("compare-nothing") or doc.get("turns") == "free" and bool(doc.get("refused"))
 
 def claims(x, name=""):
     """Everything in an evidence file that says what clients were told."""
@@ -204,7 +204,7 @@ def evidence(folder):
             if shows and harm(shows):
                 if is_meant(file, claim): meant += 1
                 else: harmed.append(f"{file},{name.rstrip()} {harm(shows)}")
-            elif shows and not well(shows) and not is_meant(file, claim) and not may_stop(file, plain): stopped.append(f"{file},{name.rstrip()} {in_words(shows)}")
+            elif shows and not well(shows) and not is_meant(file, claim) and not may_stop(file, plain, doc): stopped.append(f"{file},{name.rstrip()} {in_words(shows)}")
             print(name + ("NOT THE SAME: " + "; ".join(faults) if faults else f"the same again from {claim['history']['file']}: {in_words(shows)}"))
     orphans = [f for f in files if f.endswith(".history.json.gz") and f not in named]
     for f in orphans: print(f"{f}: no verdict names this history")

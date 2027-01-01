@@ -174,6 +174,10 @@ class Evidence(unittest.TestCase):
         self.assertEqual((bad["ok"], bad["forgotten"], check.harm(bad)), (False, None, {}))
         self.put("rounds", bad, h); ok, said = self.look()
         self.assertFalse(ok); self.assertIn("nobody could ask how many are gone", said); self.assertIn("In 1 clients were left without an answer", said)
+        # With free turns a copy may be refused, and the run says so. In any other way it is a fault all the same.
+        self.put("rounds", bad, h, turns="free"); self.assertFalse(self.look()[0])
+        self.put("rounds", bad, h, turns="strict", refused="it says 7"); self.assertFalse(self.look()[0])
+        self.put("rounds", bad, h, turns="free", refused="it says 7"); ok, said = self.look(); self.assertTrue(ok, said)
 
     def test_a_run_may_say_why_it_has_no_history(self):
         self.save("full", verdict=dict(ok=True, acknowledged_writes=5), history=dict(none="it has 9.0 MB even when it is packed, and up to 8 are kept"))

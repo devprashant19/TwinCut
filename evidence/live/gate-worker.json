@@ -1,21 +1,21 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-  "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+  "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
   "about": {
-    "date": "2027-01-01T18:08:13.917Z",
-    "run": "53177046775.1",
+    "date": "2027-01-01T19:12:18.394Z",
+    "run": "53184993698.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
       "changed": false,
-      "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+      "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
     },
     "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
     "processors": 4,
-    "memory_mib": 15983
+    "memory_mib": 15982
   },
   "software": "redis 7.4, nothing on disk",
   "workers": 3,
@@ -24,14 +24,14 @@
   "gate_on": "one",
   "clients_on": "three",
   "new_gate_on": "three",
-  "worker_dead_ms": 26949,
-  "new_gate_ms": 36335,
-  "new_point_ms": 36436,
+  "worker_dead_ms": 27949,
+  "new_gate_ms": 36135,
+  "new_point_ms": 36269,
   "verdict": {
     "ok": true,
-    "answers": 14196,
-    "acknowledged_writes": 12898,
-    "counted": 5864,
+    "answers": 11721,
+    "acknowledged_writes": 10644,
+    "counted": 4841,
     "lost": 0,
     "forgotten": 0,
     "unanswered": 8,
@@ -40,12 +40,12 @@
     "broken": 0,
     "breaks": 8,
     "wrong": {},
-    "longest_wait_s": 36.297,
-    "answers_per_second": 307
+    "longest_wait_s": 36.2,
+    "answers_per_second": 254
   },
   "history": {
     "file": "gate-worker.history.json.gz",
-    "sha256": "afd91df2c8276b0c26efa7a58652dceb16a15f2e3ee5f99f7f1da2f4ac0ee8dc"
+    "sha256": "df99b660e92f78fd2bb86c3405fae7030cd8d67863601f5b9d324f6df9ea2b28"
   },
   "setbacks": []
 }

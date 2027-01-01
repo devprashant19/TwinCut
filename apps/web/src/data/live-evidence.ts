@@ -168,6 +168,7 @@ export const LIVE_EVIDENCE = raw as {
     median_back_ms: number;
     p95_back_ms: number;
     max_back_ms: number;
+    second_tries: number;
     sample_rounds: LiveRound[];
   };
   plain: { verdict: RedisVerdict; roundsCount: number };

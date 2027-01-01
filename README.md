@@ -8,15 +8,15 @@ This is one client that counts in a Redis with nothing on disk, on one connectio
 
 <!-- tried -->
 ```
-37.888  client    114
-37.939  client    115
-37.976  operator  echo c > /proc/sysrq-trigger
-37.990  client    116
-38.465  keeper    LOST: the machine does not answer
-39.032  client    117
-39.049  keeper    BACK from redis-mydax7do-2, 3.3 s old, 563 ms after the loss was noticed: 728 bytes fed again, 292 compared
-39.107  client    118
-39.160  client    119
+41.935  client    112
+41.986  client    113
+42.011  operator  echo c > /proc/sysrq-trigger
+42.038  client    114
+42.563  keeper    LOST: the machine does not answer
+43.258  client    115
+43.263  keeper    BACK from redis-mydd8w57-2, 2.8 s old, 689 ms after the loss was noticed: 598 bytes fed again, 240 compared
+43.345  client    116
+43.397  client    117
 ```
 <!-- /tried -->
 
@@ -29,17 +29,17 @@ Eight clients that never connect again write to Redis while we take something aw
 <!-- summary -->
 | What was lost | Times | Half were back within | Writes told | Gone | Doubled | Connections broken | Longest wait |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [The machine: kernel panic, reset, hypervisor killed, removed](docs/results.md#killed-in-four-ways) | 12 | 1.4 s | 56,426 | 0 | 0 | 0 | 1.9 s |
+| [The machine: kernel panic, reset, hypervisor killed, removed](docs/results.md#killed-in-four-ways) | 12 | 1.4 s | 68,156 | 0 | 0 | 0 | 1.8 s |
 | [The same, 300 times in a row](docs/results.md#killed-in-four-ways) | 300 | 1.0 s | 686,064 | 0 | 0 | 0 | 1.9 s |
-| [The machine, with a second one in step (`--standby`)](docs/results.md#with-a-second-machine) | 12 | 0.2 s | 63,947 | 0 | 0 | 0 | 0.2 s |
-| [The machine, with many requests in it at once (`--turns queued`)](docs/results.md#many-requests-at-once) | 12 | 1.3 s | 73,454 | 0 | 0 | 0 | 1.8 s |
-| [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 2.6 s | 59,420 | 0 | 0 | 0 | 2.7 s |
-| [The same, with a second machine on another worker](docs/results.md#the-whole-worker-gone) | 6 | 0.5 s | 72,500 | 0 | 0 | 0 | 1.6 s |
-| [The worker of the gate, with the log on another one (`--mirror`)](docs/results.md#the-gates-worker-gone) | 6 | 27.7 s | 160,882 | 0 | 0 | 0 | 31.2 s |
+| [The machine, with a second one in step (`--standby`)](docs/results.md#with-a-second-machine) | 12 | 0.2 s | 65,945 | 0 | 0 | 0 | 0.1 s |
+| [The machine, with many requests in it at once (`--turns queued`)](docs/results.md#many-requests-at-once) | 12 | 1.0 s | 21,150 | 0 | 0 | 0 | 1.2 s |
+| [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 2.0 s | 43,637 | 0 | 0 | 0 | 2.0 s |
+| [The same, with a second machine on another worker](docs/results.md#the-whole-worker-gone) | 6 | 0.7 s | 56,677 | 0 | 0 | 0 | 2.5 s |
+| [The worker of the gate, with the log on another one (`--mirror`)](docs/results.md#the-gates-worker-gone) | 6 | 29.9 s | 161,838 | 0 | 0 | 0 | 30.7 s |
 | [The server of the machine, on servers that are really apart](docs/results.md#on-separate-servers) | 12 | 4.8 s | 42,896 | 0 | 0 | 0 | 6.4 s |
 | [The server of the gate, on servers that are really apart (`--mirror`)](docs/results.md#on-separate-servers) | 9 | 29.1 s | 173,216 | 0 | 0 | 0 | 31.5 s |
-| [Either of two workers that all of TwinCut is on (`--in-cluster`)](docs/results.md#nobody-outside) | 6 | 30.4 s | 89,146 | 0 | 0 | 0 | 30.8 s |
-| *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 64,483 | 14,562 | 14,562 | 88 | 3.1 s |
+| [Either of two workers that all of TwinCut is on (`--in-cluster`)](docs/results.md#nobody-outside) | 6 | 31.4 s | 90,430 | 0 | 0 | 0 | 32.2 s |
+| *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 73,223 | 18,609 | 18,609 | 88 | 2.0 s |
 <!-- /summary -->
 
 A worker is a container on one computer here, with an address, a disk and a Virtax of its own. Only on the separate servers each one is a computer.
@@ -141,10 +141,10 @@ What took most of the work:
 <!-- price -->
 | Requests per second, Redis | straight to Redis | through the gate | `--turns queued` | `--turns free` |
 | --- | ---: | ---: | ---: | ---: |
-| 1 connection | 11,274 | 4,405 | 4,528 | 4,220 |
-| 8 connections | 38,685 | 9,470 | 14,493 | 14,567 |
-| 50 connections | 44,543 | 8,554 | 14,094 | 15,432 |
-| 8 connections, 16 requests at a time | 512,821 | 139,860 | 190,476 | 190,476 |
+| 1 connection | 13,643 | 6,406 | 6,450 | 6,406 |
+| 8 connections | 34,783 | 10,400 | 14,881 | 14,728 |
+| 50 connections | 36,832 | 10,582 | 15,723 | 16,420 |
+| 8 connections, 16 requests at a time | 512,821 | 150,376 | 202,020 | 206,186 |
 <!-- /price -->
 
   [All figures](docs/results.md#what-it-costs), also for a server on which it is worse.

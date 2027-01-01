@@ -1,66 +1,56 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-  "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+  "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
   "about": {
-    "date": "2027-01-01T18:06:39.470Z",
-    "run": "53177046775.1",
+    "date": "2027-01-01T19:14:29.780Z",
+    "run": "53184993698.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
       "changed": false,
-      "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+      "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
     },
     "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "AMD EPYC 9V45 96-Core Processor",
+    "processor": "AMD EPYC 7763 64-Core Processor",
     "processors": 4,
     "memory_mib": 15983
   },
   "software": "redis 7.4, nothing on disk",
   "longest_wait_limit_s": 6,
-  "answers_per_second": 2022,
+  "answers_per_second": 1700,
   "rounds": [
     {
-      "points": 7,
-      "looks": 6,
+      "points": 4,
+      "looks": 4,
       "seen": [
         {
-          "since_change_ms": -8186,
+          "since_change_ms": -6164,
           "changed": false,
-          "took_ms": 1477
+          "took_ms": 1949
         },
         {
-          "since_change_ms": -4176,
+          "since_change_ms": -2149,
           "changed": false,
-          "took_ms": 1648
+          "took_ms": 1546
         },
         {
-          "since_change_ms": -163,
-          "changed": false,
-          "took_ms": 1027
-        },
-        {
-          "since_change_ms": 999,
+          "since_change_ms": 1009,
           "changed": true,
-          "took_ms": 1474
+          "took_ms": 1241
         },
         {
-          "since_change_ms": 5036,
+          "since_change_ms": 5039,
           "changed": true,
-          "took_ms": 1260
-        },
-        {
-          "since_change_ms": 9252,
-          "changed": true,
-          "took_ms": 817
+          "took_ms": 1012
         }
       ],
-      "audit_ms": 4537,
-      "between_ms": 1162,
-      "requests_since": 27649,
-      "heal_ms": 7810,
-      "pause_ms": 27,
+      "audit_ms": 4419,
+      "between_ms": 3158,
+      "requests_since": 15330,
+      "heal_ms": 15851,
+      "pause_ms": 66,
       "right": true
     },
     {
@@ -68,78 +58,73 @@
       "looks": 5,
       "seen": [
         {
-          "since_change_ms": -36471,
+          "since_change_ms": -40939,
           "changed": false,
-          "took_ms": 3198
+          "took_ms": 5061
         },
         {
-          "since_change_ms": -10742,
+          "since_change_ms": -10101,
           "changed": false,
-          "took_ms": 2135
+          "took_ms": 3228
         },
         {
-          "since_change_ms": -2525,
+          "since_change_ms": -1764,
           "changed": false,
-          "took_ms": 1708
+          "took_ms": 2844
         },
         {
-          "since_change_ms": 1485,
+          "since_change_ms": 2248,
           "changed": true,
-          "took_ms": 1504
+          "took_ms": 2246
         },
         {
-          "since_change_ms": 7637,
+          "since_change_ms": 8396,
           "changed": true,
-          "took_ms": 1280
+          "took_ms": 1448
         }
       ],
-      "audit_ms": 5669,
-      "between_ms": 4010,
-      "requests_since": 26825,
-      "heal_ms": 8429,
-      "pause_ms": 35,
+      "audit_ms": 8907,
+      "between_ms": 4012,
+      "requests_since": 29063,
+      "heal_ms": 25753,
+      "pause_ms": 50,
       "right": true
     },
     {
-      "points": 8,
-      "looks": 6,
+      "points": 7,
+      "looks": 5,
       "seen": [
         {
-          "since_change_ms": -38014,
+          "since_change_ms": -61312,
           "changed": false,
-          "took_ms": 3316
+          "took_ms": 6819
         },
         {
-          "since_change_ms": -9759,
+          "since_change_ms": -12679,
           "changed": false,
-          "took_ms": 2551
+          "took_ms": 3840
         },
         {
-          "since_change_ms": -5359,
+          "since_change_ms": -1522,
           "changed": false,
-          "took_ms": 2368
+          "took_ms": 3083
         },
         {
-          "since_change_ms": -1347,
-          "changed": false,
-          "took_ms": 1243
-        },
-        {
-          "since_change_ms": 4845,
+          "since_change_ms": 634,
           "changed": true,
-          "took_ms": 1686
+          "took_ms": 2909
         },
         {
-          "since_change_ms": 11009,
+          "since_change_ms": 6813,
           "changed": true,
-          "took_ms": 1125
+          "took_ms": 1940
         }
       ],
-      "audit_ms": 7475,
-      "between_ms": 6192,
-      "requests_since": 38290,
-      "heal_ms": 9404,
-      "pause_ms": 17,
+      "audit_ms": 11251,
+      "between_ms": 2156,
+      "requests_since": 29605,
+      "heal_ms": 27521,
+      "pause_ms": 53,
       "right": true
     },
     {
@@ -147,41 +132,41 @@
       "looks": 6,
       "seen": [
         {
-          "since_change_ms": -43681,
+          "since_change_ms": -65882,
           "changed": false,
-          "took_ms": 3598
+          "took_ms": 6508
         },
         {
-          "since_change_ms": -10449,
+          "since_change_ms": -11996,
           "changed": false,
-          "took_ms": 2519
+          "took_ms": 3623
         },
         {
-          "since_change_ms": -6142,
+          "since_change_ms": -7678,
           "changed": false,
-          "took_ms": 2336
+          "took_ms": 3433
         },
         {
-          "since_change_ms": -2132,
+          "since_change_ms": -3664,
           "changed": false,
-          "took_ms": 2091
+          "took_ms": 2791
         },
         {
-          "since_change_ms": 1882,
+          "since_change_ms": 353,
           "changed": true,
-          "took_ms": 923
+          "took_ms": 1243
         },
         {
-          "since_change_ms": 5897,
+          "since_change_ms": 3503,
           "changed": true,
-          "took_ms": 1511
+          "took_ms": 1498
         }
       ],
-      "audit_ms": 7631,
-      "between_ms": 4014,
-      "requests_since": 26354,
-      "heal_ms": 7843,
-      "pause_ms": 41,
+      "audit_ms": 12013,
+      "between_ms": 4017,
+      "requests_since": 24500,
+      "heal_ms": 24110,
+      "pause_ms": 62,
       "right": true
     }
   ],
@@ -197,9 +182,9 @@
   "left_behind": 0,
   "verdict": {
     "ok": true,
-    "answers": 412348,
-    "acknowledged_writes": 374861,
-    "counted": 170393,
+    "answers": 522901,
+    "acknowledged_writes": 475363,
+    "counted": 216075,
     "lost": 0,
     "forgotten": 0,
     "unanswered": 0,
@@ -208,126 +193,126 @@
     "broken": 0,
     "breaks": 0,
     "wrong": {},
-    "longest_wait_s": 1.172,
-    "answers_per_second": 2022
+    "longest_wait_s": 1.314,
+    "answers_per_second": 1700
   },
   "history": {
     "file": "heal.history.json.gz",
-    "sha256": "88453f9956c12488cf18917c989c536eef1f53aa9c0a7d2912df364764666ad3"
+    "sha256": "638bcefacb2fc97a2752f26811a97816f548ec21aca43d58410215bd35658b82"
   },
   "setbacks": [
     {
       "machine": "redis",
-      "at": 1798826604478,
+      "at": 1798830545149,
       "what": "second",
-      "point": "redis-mydawkbr-2",
+      "point": "redis-mydd93nt-1",
       "address": "10.64.0.6",
       "on": "worker-0",
       "took": {
-        "copied": 6,
-        "started": 158,
-        "masked": 283,
-        "in_step": 293
+        "copied": 13,
+        "started": 259,
+        "masked": 432,
+        "in_step": 448
       }
     },
     {
       "machine": "redis",
-      "at": 1798826611028,
+      "at": 1798830560292,
       "what": "healed",
-      "point": "redis-mydawkbr-2",
-      "pause": 27,
-      "took": 6844
+      "point": "redis-mydd93nt-1",
+      "pause": 66,
+      "took": 15591
     },
     {
       "machine": "redis",
-      "at": 1798826636346,
+      "at": 1798830588807,
       "what": "second",
-      "point": "redis-mydax7fa-13",
+      "point": "redis-mydd9usf-11",
       "address": "10.64.0.2",
       "on": "worker-0",
       "took": {
         "copied": 6,
-        "started": 141,
-        "masked": 261,
-        "in_step": 274
+        "started": 225,
+        "masked": 399,
+        "in_step": 411
       }
     },
     {
       "machine": "redis",
-      "at": 1798826643492,
+      "at": 1798830613243,
       "what": "healed",
-      "point": "redis-mydax7fa-13",
-      "pause": 35,
-      "took": 7420
+      "point": "redis-mydd9usf-11",
+      "pause": 50,
+      "took": 24848
     },
     {
       "machine": "redis",
-      "at": 1798826647164,
+      "at": 1798830619581,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "redis",
-      "at": 1798826672637,
+      "at": 1798830645358,
       "what": "second",
-      "point": "redis-mydaxwmd-23",
+      "point": "redis-myddaznz-26",
       "address": "10.64.0.6",
       "on": "worker-0",
       "took": {
-        "copied": 6,
-        "started": 175,
-        "masked": 319,
-        "in_step": 330
+        "copied": 10,
+        "started": 275,
+        "masked": 508,
+        "in_step": 528
       }
     },
     {
       "machine": "redis",
-      "at": 1798826681119,
+      "at": 1798830671473,
       "what": "healed",
-      "point": "redis-mydaxwmd-23",
-      "pause": 17,
-      "took": 8812
+      "point": "redis-myddaznz-26",
+      "pause": 53,
+      "took": 26643
     },
     {
       "machine": "redis",
-      "at": 1798826705846,
+      "at": 1798830699523,
       "what": "second",
-      "point": "redis-mydaypl4-35",
+      "point": "redis-myddc8kr-43",
       "address": "10.64.0.2",
       "on": "worker-0",
       "took": {
         "copied": 10,
-        "started": 208,
-        "masked": 320,
-        "in_step": 332
+        "started": 273,
+        "masked": 443,
+        "in_step": 458
       }
     },
     {
       "machine": "redis",
-      "at": 1798826712802,
+      "at": 1798830722894,
       "what": "healed",
-      "point": "redis-mydaypl4-35",
-      "pause": 41,
-      "took": 7289
+      "point": "redis-myddc8kr-43",
+      "pause": 62,
+      "took": 23829
     },
     {
       "machine": "redis",
-      "at": 1798826716223,
+      "at": 1798830729335,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "redis",
-      "at": 1798826783796,
+      "at": 1798830832650,
       "what": "second",
-      "point": "redis-mydazdvd-44",
+      "point": "redis-mydddelc-58",
       "address": "10.64.0.6",
       "on": "worker-0",
       "took": {
         "copied": 6,
-        "started": 196,
-        "masked": 318,
-        "in_step": 330
+        "started": 329,
+        "masked": 495,
+        "in_step": 510
       }
     }
   ]

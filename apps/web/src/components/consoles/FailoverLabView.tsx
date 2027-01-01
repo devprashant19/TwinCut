@@ -137,12 +137,13 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
             panic, killed hypervisor, removal and reset: {e.longStrict.verdict.breaks} of {e.longStrict.verdict.connections}{" "}
             connections broken, {e.longStrict.verdict.lost} writes lost, {e.longStrict.verdict.doubled} doubled. The load was
             light, {e.longStrict.verdict.answers_per_second} answers a second in all, with one request at a time and a point
-            every 4 seconds. The first of these losses needed a second try. Run {runNumber(e.longStrict.run)}.
+            every 4 seconds. {e.longStrict.second_tries === 0 ? "None" : e.longStrict.second_tries} of these losses needed a second try. Run {runNumber(e.longStrict.run)}.
           </p>
           <p className="s-body">
             With <code>--turns free</code>, a run planned for {e.longFree.asked_for} losses came back from{" "}
             {e.longFree.recovered}. At the next one the requests had raced another way, every point was refused, and the clients
-            got no more answers. {e.longFree.verdict.lost} of the writes they had been told of were lost.
+            got no more answers. {e.longFree.verdict.lost} of the writes they had been told of were missing in a later
+            answer.
           </p>
         </div>
       )}

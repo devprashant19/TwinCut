@@ -98,6 +98,7 @@ const longStrictStats = {
   median_back_ms: backTimes[Math.floor(backTimes.length / 2)] ?? 0,
   p95_back_ms: backTimes[Math.floor(backTimes.length * 0.95)] ?? 0,
   max_back_ms: backTimes[backTimes.length - 1] ?? 0,
+  second_tries: longStrict.rounds.filter((r) => r.refused_first > 0).length,
   sample_rounds: longStrict.rounds.slice(0, 12),
 };
 

@@ -387,7 +387,7 @@ const cameBack = both.map((f) => {
   const [had] = /(?<=: )the machine said.*/.exec(f.refused ?? "") ?? [];
   return f.refused ? `In a run planned for ${f.asked_for} losses it came back from ${f.recovered}. At the next one the race went another way (${had ? `\`${had}\`` : f.refused}). Every point was refused, and the clients got no more answers.` : `In a run of ${f.asked_for} losses it came back from all.`;
 });
-const refusals = `${cameBack.join(" ")} Of the ${n(sum(both.map((f) => f.verdict.acknowledged_writes)))} writes that clients were told of in both runs, ${sum(both.map((f) => f.verdict.lost))} were lost and ${sum(both.map((f) => f.verdict.doubled))} doubled.`;
+const refusals = `${cameBack.join(" ")} Of the ${n(sum(both.map((f) => f.verdict.acknowledged_writes)))} writes that clients were told of in both runs, ${sum(both.map((f) => f.verdict.lost))} were missing in a later answer and ${sum(both.map((f) => f.verdict.doubled))} doubled.${both.some((f) => f.refused) ? " Where no copy was let in, nobody could count them at the end." : ""}`;
 
 const needed = controls
   ? `The same losses, once with the gate as it is and once with one that was built without the safeguard ([\`live/controls.ts\`](../live/controls.ts), and the patches in [\`gate/tests/broken\`](../gate/tests/broken)). Where one is missing, clients are told something wrong, or another safeguard stands in for it: then copies are refused that were good, and clients wait for longer or for ever, but hear nothing wrong. What was to come of each was said before the run, and the run fails if something else did.

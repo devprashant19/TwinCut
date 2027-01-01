@@ -1,21 +1,21 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-  "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+  "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
   "about": {
-    "date": "2027-01-01T18:09:37.827Z",
-    "run": "53177046775.1",
+    "date": "2027-01-01T19:16:54.426Z",
+    "run": "53184993698.1",
     "virtax": "0.1.30",
     "build": "dba406df9d07b3d9",
     "gate": {
-      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
       "changed": false,
-      "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+      "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
     },
     "kernel": "7.0.0-1024-azure",
     "kernel_in_the_machine": "6.18.66",
-    "processor": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+    "processor": "AMD EPYC 7763 64-Core Processor",
     "processors": 4,
-    "memory_mib": 15982
+    "memory_mib": 15983
   },
   "software": "redis 7.4, and proof/server.py where requests are to race",
   "every_ms": 3000,
@@ -26,7 +26,7 @@
       "on": false,
       "gate": {
         "patch": "gate/tests/broken/believe-any-kernel.patch",
-        "sha256": "e0a488845b53bff4080730ad2297372ce091091af8fa7bd09c34cf06ecad1f54"
+        "sha256": "b31731322cc1de91aa688c6f155f05a4ebef7c78743a7a94d6695e6f007404cd"
       },
       "asked_for": 4,
       "losses": [
@@ -37,25 +37,25 @@
       "refusals": 0,
       "verdict": {
         "ok": false,
-        "answers": 5542,
-        "acknowledged_writes": 5188,
-        "counted": 1626,
+        "answers": 4845,
+        "acknowledged_writes": 4540,
+        "counted": 1422,
         "lost": 0,
-        "forgotten": 1626,
+        "forgotten": 1422,
         "unanswered": 8,
         "doubled": 0,
         "connections": 8,
         "broken": 8,
         "breaks": 8,
         "wrong": {
-          "ticket": 1620
+          "ticket": 1416
         },
-        "longest_wait_s": 3.591,
-        "answers_per_second": 738
+        "longest_wait_s": 4.502,
+        "answers_per_second": 659
       },
       "history": {
         "file": "controls.history.json.gz",
-        "sha256": "70d7df784c697a81baa4692f1c995fa472ace5d7867eda20366a3b0f3789d7a3"
+        "sha256": "f368797f7e9fa45d204bf107fe8ad1c7efc630b5ba0a83b8c205ecd3ebbfb054"
       }
     },
     {
@@ -67,38 +67,38 @@
         {
           "how": "started again while the gate stood still",
           "why": "the machine started again and knows nothing of its connections",
-          "noticed_ms": 178,
-          "back_ms": 599,
-          "point_age_ms": 4317
+          "noticed_ms": 164,
+          "back_ms": 1247,
+          "point_age_ms": 6235
         },
         {
           "how": "started again while the gate stood still",
           "why": "the machine started again and knows nothing of its connections",
-          "noticed_ms": 181,
-          "back_ms": 909,
-          "point_age_ms": 5975
-        },
-        {
-          "how": "started again while the gate stood still",
-          "why": "the machine started again and knows nothing of its connections",
-          "noticed_ms": 179,
-          "back_ms": 826,
-          "point_age_ms": 5437
+          "noticed_ms": 184,
+          "back_ms": 680,
+          "point_age_ms": 5447
         },
         {
           "how": "started again while the gate stood still",
           "why": "the machine started again and knows nothing of its connections",
           "noticed_ms": 187,
-          "back_ms": 1084,
-          "point_age_ms": 5416
+          "back_ms": 1142,
+          "point_age_ms": 5492
+        },
+        {
+          "how": "started again while the gate stood still",
+          "why": "the machine started again and knows nothing of its connections",
+          "noticed_ms": 198,
+          "back_ms": 1347,
+          "point_age_ms": 5456
         }
       ],
       "refusals": 0,
       "verdict": {
         "ok": true,
-        "answers": 13546,
-        "acknowledged_writes": 12676,
-        "counted": 3962,
+        "answers": 21413,
+        "acknowledged_writes": 20034,
+        "counted": 6261,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -107,12 +107,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 4.535,
-        "answers_per_second": 516
+        "longest_wait_s": 5.655,
+        "answers_per_second": 678
       },
       "history": {
         "file": "controls-2.history.json.gz",
-        "sha256": "2f853b9c608d02c3145b6174957cc8bbfb92a98b06c9b0f9e5cdc8c5da49df5c"
+        "sha256": "514db2509d4b943c1c04fe90b90c92b9b4f443ea48eb30b64b89d048c603646e"
       }
     },
     {
@@ -121,46 +121,46 @@
       "on": false,
       "gate": {
         "patch": "gate/tests/broken/trust-the-log.patch",
-        "sha256": "ab290e4e3caf969b56ae4caee15487c9f8aa6e8fbe5fa697f0fc0f8de4166114"
+        "sha256": "c295d3a7e65f21468d7978b7176f6dec526a991df65085c789588709e1c32038"
       },
       "asked_for": 4,
       "losses": [
         {
           "how": "kernel panic",
           "why": "the machine does not answer",
-          "noticed_ms": 585,
-          "back_ms": 14174,
-          "point_age_ms": 5126
+          "noticed_ms": 596,
+          "back_ms": 13436,
+          "point_age_ms": 4133
         },
         {
           "how": "hypervisor killed",
           "why": "the machine does not answer",
-          "noticed_ms": 505,
-          "back_ms": 25590,
-          "point_age_ms": 21572
+          "noticed_ms": 498,
+          "back_ms": 36571,
+          "point_age_ms": 21342
         },
         {
           "how": "removed",
           "why": "the machine was removed",
-          "noticed_ms": 109,
-          "back_ms": 2428,
-          "point_age_ms": 2259
+          "noticed_ms": 134,
+          "back_ms": 37955,
+          "point_age_ms": 60322
         },
         {
           "how": "reset",
           "why": "the machine does not answer",
-          "noticed_ms": 552,
-          "back_ms": 14370,
-          "point_age_ms": 6672
+          "noticed_ms": 520,
+          "back_ms": 40596,
+          "point_age_ms": 101598
         }
       ],
-      "refusals": 4,
-      "refused": "the machine said nothing for 10000 ms at connection 8, Out { from: 30078, to: 30085 }",
+      "refusals": 10,
+      "refused": "the machine said nothing for 10000 ms at connection 4, Out { from: 16185, to: 16191 }",
       "verdict": {
         "ok": true,
-        "answers": 52288,
-        "acknowledged_writes": 48920,
-        "counted": 15288,
+        "answers": 48825,
+        "acknowledged_writes": 45684,
+        "counted": 14277,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -169,12 +169,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 25.554,
-        "answers_per_second": 785
+        "longest_wait_s": 40.566,
+        "answers_per_second": 346
       },
       "history": {
         "file": "controls-3.history.json.gz",
-        "sha256": "8b7369c843253080fe92ffa6d84eda3461529ab2a68db803f55fff296e5cbe83"
+        "sha256": "2ec3f8e0751e438acebecdfa4d112f9e0afa3cf5d217f2d1a0106c6ee3b9506d"
       }
     },
     {
@@ -186,38 +186,38 @@
         {
           "how": "kernel panic",
           "why": "the machine does not answer",
-          "noticed_ms": 571,
-          "back_ms": 2240,
-          "point_age_ms": 1803
+          "noticed_ms": 551,
+          "back_ms": 3571,
+          "point_age_ms": 3465
         },
         {
           "how": "hypervisor killed",
           "why": "the machine does not answer",
-          "noticed_ms": 513,
-          "back_ms": 1313,
-          "point_age_ms": 1213
+          "noticed_ms": 525,
+          "back_ms": 2512,
+          "point_age_ms": 2957
         },
         {
           "how": "removed",
           "why": "the machine was removed",
-          "noticed_ms": 132,
-          "back_ms": 2184,
-          "point_age_ms": 2730
+          "noticed_ms": 116,
+          "back_ms": 397,
+          "point_age_ms": 261
         },
         {
           "how": "reset",
           "why": "the machine does not answer",
-          "noticed_ms": 607,
-          "back_ms": 1698,
-          "point_age_ms": 1131
+          "noticed_ms": 517,
+          "back_ms": 3512,
+          "point_age_ms": 3500
         }
       ],
       "refusals": 0,
       "verdict": {
         "ok": true,
-        "answers": 70888,
-        "acknowledged_writes": 66328,
-        "counted": 20728,
+        "answers": 53520,
+        "acknowledged_writes": 50072,
+        "counted": 15648,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -226,12 +226,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 2.172,
-        "answers_per_second": 3366
+        "longest_wait_s": 3.493,
+        "answers_per_second": 2248
       },
       "history": {
         "file": "controls-4.history.json.gz",
-        "sha256": "1f93612b07809966e8af8882394440f5ff0ba1bafd24870f5dd84a750fd660aa"
+        "sha256": "067fcfb3e92d174892a13e6d9486f78c2cc9674e962fe84e548cb99e14790121"
       }
     },
     {
@@ -240,23 +240,23 @@
       "on": false,
       "gate": {
         "patch": "gate/tests/broken/let-two-in.patch",
-        "sha256": "43a076513938d380e244eb601bc23bb7960aa506c72b9e3d27f9d1e16cfe4f46"
+        "sha256": "54b4c2c7262aacf28db5e0b7afefe70fc9de492516f40dee8d7f0e9fc66fc73b"
       },
       "asked_for": 4,
       "losses": [
         {
           "how": "kernel panic",
           "why": "the machine does not answer",
-          "noticed_ms": 597
+          "noticed_ms": 579
         }
       ],
       "refusals": 4,
-      "refused": "connection 7, output byte 3890: the machine said \"4\\r\\n:135\\r\\n:1074\\r\\n+OK\\r\\n$5\\r\" before and now says \"1\\r\\n\"",
+      "refused": "connection 8, output byte 3964: the machine said \"6\\r\\n:138\\r\\n:1106\\r\\n:1114\\r\\n:\" before and now says \"4\\r\\n\"",
       "verdict": {
         "ok": false,
-        "answers": 4297,
-        "acknowledged_writes": 4025,
-        "counted": 1261,
+        "answers": 3969,
+        "acknowledged_writes": 3721,
+        "counted": 1163,
         "lost": 0,
         "forgotten": null,
         "unanswered": 8,
@@ -265,12 +265,12 @@
         "broken": 8,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 0.065,
-        "answers_per_second": 133
+        "longest_wait_s": 0.063,
+        "answers_per_second": 126
       },
       "history": {
         "file": "controls-5.history.json.gz",
-        "sha256": "bc21c231c880aa20339eb5ae0a3987fb7ae9e7082b1cd6e795f875bfbd39fe47"
+        "sha256": "638d31c6342545c84283ef6773043f988cd9c435851362bbc1ce378e76840181"
       }
     },
     {
@@ -282,38 +282,38 @@
         {
           "how": "kernel panic",
           "why": "the machine does not answer",
-          "noticed_ms": 558,
-          "back_ms": 1349,
-          "point_age_ms": 808
+          "noticed_ms": 611,
+          "back_ms": 1865,
+          "point_age_ms": 1423
         },
         {
           "how": "hypervisor killed",
           "why": "the machine does not answer",
-          "noticed_ms": 551,
-          "back_ms": 1260,
-          "point_age_ms": 1330
+          "noticed_ms": 560,
+          "back_ms": 1909,
+          "point_age_ms": 2254
         },
         {
           "how": "removed",
           "why": "the machine was removed",
-          "noticed_ms": 125,
-          "back_ms": 1494,
-          "point_age_ms": 2060
+          "noticed_ms": 119,
+          "back_ms": 612,
+          "point_age_ms": 522
         },
         {
           "how": "reset",
           "why": "the machine does not answer",
-          "noticed_ms": 517,
-          "back_ms": 1499,
-          "point_age_ms": 1032
+          "noticed_ms": 535,
+          "back_ms": 1769,
+          "point_age_ms": 1328
         }
       ],
       "refusals": 0,
       "verdict": {
         "ok": true,
-        "answers": 7380,
-        "acknowledged_writes": 6903,
-        "counted": 2158,
+        "answers": 7926,
+        "acknowledged_writes": 7416,
+        "counted": 2318,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -322,12 +322,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 1.49,
-        "answers_per_second": 311
+        "longest_wait_s": 1.841,
+        "answers_per_second": 326
       },
       "history": {
         "file": "controls-6.history.json.gz",
-        "sha256": "d26de09d1fa53464a98c75d6d4fe32df440422215dbe234f97e151e218fdd18b"
+        "sha256": "f7b7109767f6ef8c36723451e3c7f9b7407d6d90d079a249262f0318ecdb1707"
       }
     },
     {
@@ -336,45 +336,45 @@
       "on": false,
       "gate": {
         "patch": "gate/tests/broken/compare-nothing.patch",
-        "sha256": "0a7a8d6e7a881cbdfb79c4be65491e3c7656f01d86dcf7ca1e27be6b61f3ad98"
+        "sha256": "127a9d200ad233e4d2304efb69ff08318c18bb36c3d0e941539657bafcba7144"
       },
       "asked_for": 4,
       "losses": [
         {
           "how": "kernel panic",
           "why": "the machine does not answer",
-          "noticed_ms": 535,
-          "back_ms": 1268,
-          "point_age_ms": 1016
+          "noticed_ms": 521,
+          "back_ms": 1615,
+          "point_age_ms": 1717
         },
         {
           "how": "hypervisor killed",
           "why": "the machine does not answer",
-          "noticed_ms": 506,
-          "back_ms": 856,
-          "point_age_ms": 809
+          "noticed_ms": 489,
+          "back_ms": 908,
+          "point_age_ms": 815
         },
         {
           "how": "removed",
           "why": "the machine was removed",
-          "noticed_ms": 112,
-          "back_ms": 1185,
-          "point_age_ms": 2098
+          "noticed_ms": 127,
+          "back_ms": 1045,
+          "point_age_ms": 2339
         },
         {
           "how": "reset",
           "why": "the machine does not answer",
-          "noticed_ms": 552,
-          "back_ms": 1800,
-          "point_age_ms": 2457
+          "noticed_ms": 572,
+          "back_ms": 1450,
+          "point_age_ms": 1020
         }
       ],
       "refusals": 0,
       "verdict": {
         "ok": false,
-        "answers": 7108,
-        "acknowledged_writes": 6647,
-        "counted": 2078,
+        "answers": 8596,
+        "acknowledged_writes": 8041,
+        "counted": 2514,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -383,14 +383,14 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {
-          "ticket": 168
+          "ticket": 150
         },
-        "longest_wait_s": 1.767,
-        "answers_per_second": 334
+        "longest_wait_s": 1.519,
+        "answers_per_second": 364
       },
       "history": {
         "file": "controls-7.history.json.gz",
-        "sha256": "371b0f2603394a997b3432ed61a91e27301089ad5a9075f4affab2b89d690b01"
+        "sha256": "ff92ec2ae74b635349401c435eb7d34cd0a6f417f2e145c556842226c2ef0c09"
       }
     },
     {
@@ -402,16 +402,16 @@
         {
           "how": "kernel panic",
           "why": "the machine does not answer",
-          "noticed_ms": 525
+          "noticed_ms": 499
         }
       ],
       "refusals": 4,
-      "refused": "connection 6, output byte 6278: the machine said \"5\\r\\n:184\\r\\n:1471\\r\\n:1481\\r\\n:\" before and now says \"0\\r\\n\"",
+      "refused": "connection 6, output byte 4006: the machine said \"5\\r\\n:140\\r\\n:1116\\r\\n+OK\\r\\n$5\\r\" before and now says \"6\\r\\n\"",
       "verdict": {
         "ok": false,
-        "answers": 5089,
-        "acknowledged_writes": 4769,
-        "counted": 1491,
+        "answers": 4705,
+        "acknowledged_writes": 4409,
+        "counted": 1379,
         "lost": 0,
         "forgotten": null,
         "unanswered": 8,
@@ -420,279 +420,345 @@
         "broken": 8,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 0.069,
-        "answers_per_second": 150
+        "longest_wait_s": 0.071,
+        "answers_per_second": 143
       },
       "history": {
         "file": "controls-8.history.json.gz",
-        "sha256": "af0eae73497489a95df81d7c89d4dba32a079ddae4019512ee104701a00266c9"
+        "sha256": "d3f37c6be77fbe9982db9bf30071f9a1713f524d4ec3a8a79adf8ebe7e2dc11a"
       }
     }
   ],
   "setbacks": [
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826690359,
+      "at": 1798830637357,
       "what": "no-point",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826690374,
+      "at": 1798830637380,
       "what": "lost",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826696774,
+      "at": 1798830646916,
       "what": "no-point",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826696789,
+      "at": 1798830646942,
       "what": "lost",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826702953,
+      "at": 1798830652941,
       "what": "no-point",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826702977,
+      "at": 1798830652962,
       "what": "lost",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826709035,
+      "at": 1798830659374,
       "what": "no-point",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "believe-any-kernel-with",
-      "at": 1798826709064,
+      "at": 1798830659397,
       "what": "lost",
       "why": "the machine started again and knows nothing of its connections"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826724193,
+      "at": 1798830675418,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826734806,
+      "at": 1798830686060,
       "what": "refused",
-      "point": "trust-the-log-without-mydazhus-2",
+      "point": "trust-the-log-without-myddc7em-2",
       "paced": false,
-      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 30078, to: 30085 }"
+      "why": "the machine said nothing for 10000 ms at connection 4, Out { from: 16185, to: 16191 }"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826740640,
+      "at": 1798830692627,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826750919,
+      "at": 1798830702912,
       "what": "refused",
-      "point": "trust-the-log-without-mydaztzm-3",
+      "point": "trust-the-log-without-myddckiy-4",
       "paced": false,
-      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 70647, to: 70653 }"
+      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 86727, to: 86734 }"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826761216,
+      "at": 1798830713259,
       "what": "refused",
-      "point": "trust-the-log-without-mydazhus-2",
+      "point": "trust-the-log-without-myddci75-3",
       "paced": false,
-      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 30078, to: 30085 }"
+      "why": "the machine said nothing for 10000 ms at connection 7, Out { from: 24663, to: 24669 }"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826768033,
+      "at": 1798830723607,
+      "what": "refused",
+      "point": "trust-the-log-without-myddc7em-2",
+      "paced": false,
+      "why": "the machine said nothing for 10000 ms at connection 4, Out { from: 16185, to: 16191 }"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830731607,
       "what": "lost",
       "why": "the machine was removed"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826772446,
+      "at": 1798830741845,
+      "what": "refused",
+      "point": "trust-the-log-without-myddddfn-5",
+      "paced": false,
+      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 106203, to: 106209 }"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830752201,
+      "what": "refused",
+      "point": "trust-the-log-without-myddckiy-4",
+      "paced": false,
+      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 86727, to: 86734 }"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830762555,
+      "what": "refused",
+      "point": "trust-the-log-without-myddci75-3",
+      "paced": false,
+      "why": "the machine said nothing for 10000 ms at connection 7, Out { from: 24663, to: 24669 }"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830772864,
+      "what": "no-point",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830772883,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "trust-the-log-without",
-      "at": 1798826783020,
+      "at": 1798830783523,
       "what": "refused",
-      "point": "trust-the-log-without-mydb0j4e-5",
+      "point": "trust-the-log-without-mydde8uv-6",
       "paced": false,
-      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 253577, to: 253585 }"
+      "why": "the machine said nothing for 10000 ms at connection 2, Out { from: 188941, to: 188949 }"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830793771,
+      "what": "refused",
+      "point": "trust-the-log-without-myddddfn-5",
+      "paced": false,
+      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 106203, to: 106209 }"
+    },
+    {
+      "machine": "trust-the-log-without",
+      "at": 1798830804127,
+      "what": "refused",
+      "point": "trust-the-log-without-myddckiy-4",
+      "paced": false,
+      "why": "the machine said nothing for 10000 ms at connection 8, Out { from: 86727, to: 86734 }"
     },
     {
       "machine": "trust-the-log-with",
-      "at": 1798826801857,
+      "at": 1798830831660,
+      "what": "no-point",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "trust-the-log-with",
+      "at": 1798830831685,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "trust-the-log-with",
-      "at": 1798826807769,
+      "at": 1798830837678,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "trust-the-log-with",
-      "at": 1798826811322,
+      "at": 1798830842980,
       "what": "lost",
       "why": "the machine was removed"
     },
     {
       "machine": "trust-the-log-with",
-      "at": 1798826817546,
+      "at": 1798830846768,
+      "what": "no-point",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "trust-the-log-with",
+      "at": 1798830846789,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "let-two-in-without",
-      "at": 1798826842969,
+      "at": 1798830873550,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "let-two-in-without",
-      "at": 1798826843582,
+      "at": 1798830874240,
       "what": "refused",
-      "point": "let-two-in-without-mydb21kg-4",
+      "point": "let-two-in-without-myddggdb-4",
       "paced": false,
-      "why": "connection 7, output byte 3890: the machine said \"4\\r\\n:135\\r\\n:1074\\r\\n+OK\\r\\n$5\\r\" before and now says \"1\\r\\n\""
+      "why": "connection 8, output byte 3964: the machine said \"6\\r\\n:138\\r\\n:1106\\r\\n:1114\\r\\n:\" before and now says \"4\\r\\n\""
     },
     {
       "machine": "let-two-in-without",
-      "at": 1798826844208,
+      "at": 1798830874904,
       "what": "refused",
-      "point": "let-two-in-without-mydb1z8v-3",
+      "point": "let-two-in-without-myddge1p-3",
       "paced": false,
-      "why": "connection 3, output byte 2029: the machine said \"80\\r\\n:85\\r\\n:678\\r\\n+OK\\r\\n$4\\r\\n\" before and now says \"76\\r\\n\""
+      "why": "connection 2, output byte 2096: the machine said \"3\\r\\n:88\\r\\n:693\\r\\n:703\\r\\n:89\\r\" before and now says \"2\\r\\n\""
     },
     {
       "machine": "let-two-in-without",
-      "at": 1798826844458,
+      "at": 1798830875258,
       "what": "refused",
-      "point": "let-two-in-without-mydb1wx8-2",
+      "point": "let-two-in-without-myddgbq1-2",
       "paced": false,
-      "why": "connection 8, output byte 678: the machine said \"3\\r\\n:292\\r\\n:37\\r\\n:295\\r\\n:303\" before and now says \"2\\r\\n\""
+      "why": "connection 1, output byte 675: the machine said \"6\\r\\n:294\\r\\n:37\\r\\n:294\\r\\n:302\" before and now says \"5\\r\\n\""
     },
     {
       "machine": "let-two-in-without",
-      "at": 1798826844834,
+      "at": 1798830875672,
       "what": "refused",
-      "point": "let-two-in-without-mydb21kg-4",
+      "point": "let-two-in-without-myddggdb-4",
       "paced": true,
-      "why": "connection 3, output byte 3889: the machine said \"6\\r\\n:135\\r\\n:1077\\r\\n+OK\\r\\n$5\\r\" before and now says \"5\\r\\n\""
+      "why": "connection 2, output byte 4003: the machine said \"7\\r\\n:140\\r\\n:1107\\r\\n+OK\\r\\n$5\\r\" before and now says \"6\\r\\n\""
     },
     {
       "machine": "let-two-in-without",
-      "at": 1798826844978,
+      "at": 1798830875815,
       "what": "given-up",
-      "why": "connection 3, output byte 3889: the machine said \"6\\r\\n:135\\r\\n:1077\\r\\n+OK\\r\\n$5\\r\" before and now says \"5\\r\\n\""
+      "why": "connection 2, output byte 4003: the machine said \"7\\r\\n:140\\r\\n:1107\\r\\n+OK\\r\\n$5\\r\" before and now says \"6\\r\\n\""
     },
     {
       "machine": "let-two-in-with",
-      "at": 1798826886539,
+      "at": 1798830918945,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "let-two-in-with",
-      "at": 1798826891689,
+      "at": 1798830922467,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "let-two-in-with",
-      "at": 1798826894482,
+      "at": 1798830927370,
       "what": "lost",
       "why": "the machine was removed"
     },
     {
       "machine": "let-two-in-with",
-      "at": 1798826899926,
+      "at": 1798830932222,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "compare-nothing-without",
-      "at": 1798826918143,
+      "at": 1798830952692,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "compare-nothing-without",
-      "at": 1798826922712,
+      "at": 1798830957633,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "compare-nothing-without",
-      "at": 1798826925180,
+      "at": 1798830960410,
       "what": "lost",
       "why": "the machine was removed"
     },
     {
       "machine": "compare-nothing-without",
-      "at": 1798826928730,
+      "at": 1798830965382,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "compare-nothing-with",
-      "at": 1798826949853,
+      "at": 1798830986099,
       "what": "lost",
       "why": "the machine does not answer"
     },
     {
       "machine": "compare-nothing-with",
-      "at": 1798826950468,
+      "at": 1798830986870,
       "what": "refused",
-      "point": "compare-nothing-with-mydb4d2c-5",
+      "point": "compare-nothing-with-myddiu4c-4",
       "paced": false,
-      "why": "connection 6, output byte 6278: the machine said \"5\\r\\n:184\\r\\n:1471\\r\\n:1481\\r\\n:\" before and now says \"0\\r\\n\""
+      "why": "connection 6, output byte 4006: the machine said \"5\\r\\n:140\\r\\n:1116\\r\\n+OK\\r\\n$5\\r\" before and now says \"6\\r\\n\""
     },
     {
       "machine": "compare-nothing-with",
-      "at": 1798826951087,
+      "at": 1798830987571,
       "what": "refused",
-      "point": "compare-nothing-with-mydb4aqo-4",
+      "point": "compare-nothing-with-myddirsl-3",
       "paced": false,
-      "why": "connection 8, output byte 3873: the machine said \"7\\r\\n:134\\r\\n:1078\\r\\n:1084\\r\\n:\" before and now says \"5\\r\\n\""
+      "why": "connection 3, output byte 2093: the machine said \"705\\r\\n:88\\r\\n:706\\r\\n:713\\r\\n:8\" before and now says \"699\\r\\n\""
     },
     {
       "machine": "compare-nothing-with",
-      "at": 1798826951346,
+      "at": 1798830987918,
       "what": "refused",
-      "point": "compare-nothing-with-mydb48f2-3",
+      "point": "compare-nothing-with-myddipgv-2",
       "paced": false,
-      "why": "connection 1, output byte 2061: the machine said \"6\\r\\n:86\\r\\n:685\\r\\n:690\\r\\n:87\\r\" before and now says \"5\\r\\n\""
+      "why": "connection 4, output byte 682: the machine said \"5\\r\\n:37\\r\\n:287\\r\\n:295\\r\\n:38\\r\" before and now says \"7\\r\\n\""
     },
     {
       "machine": "compare-nothing-with",
-      "at": 1798826951686,
+      "at": 1798830988322,
       "what": "refused",
-      "point": "compare-nothing-with-mydb4d2c-5",
+      "point": "compare-nothing-with-myddiu4c-4",
       "paced": true,
-      "why": "connection 8, output byte 6261: the machine said \"4\\r\\n:183\\r\\n:1472\\r\\n:1479\\r\\n:\" before and now says \"0\\r\\n\""
+      "why": "connection 6, output byte 4006: the machine said \"5\\r\\n:140\\r\\n:1116\\r\\n+OK\\r\\n$5\\r\" before and now says \"6\\r\\n\""
     },
     {
       "machine": "compare-nothing-with",
-      "at": 1798826951822,
+      "at": 1798830988461,
       "what": "given-up",
-      "why": "connection 8, output byte 6261: the machine said \"4\\r\\n:183\\r\\n:1472\\r\\n:1479\\r\\n:\" before and now says \"0\\r\\n\""
+      "why": "connection 6, output byte 4006: the machine said \"5\\r\\n:140\\r\\n:1116\\r\\n+OK\\r\\n$5\\r\" before and now says \"6\\r\\n\""
     }
   ]
 }

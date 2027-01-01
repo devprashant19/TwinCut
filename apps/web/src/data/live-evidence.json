@@ -1,21 +1,21 @@
 {
-  "generatedAt": "2027-01-01T18:21:55.859Z",
+  "generatedAt": "2027-01-01T19:35:39.630Z",
   "fullStrict": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:05:54.111Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:10:46.889Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "AMD EPYC 9V45 96-Core Processor",
+      "processor": "AMD EPYC 7763 64-Core Processor",
       "processors": 4,
       "memory_mib": 15983
     },
@@ -25,153 +25,153 @@
     "software": "redis 7.4, nothing on disk",
     "asked_for": 6,
     "longest_wait_limit_s": 24,
-    "answers_per_second": 7268,
+    "answers_per_second": 3442,
     "recovered": 6,
     "rounds": [
       {
         "how": "kernel panic",
         "why": "the machine does not answer",
         "second": false,
-        "noticed_ms": 527,
-        "back_ms": 5579,
-        "point_age_ms": 6404,
+        "noticed_ms": 573,
+        "back_ms": 3260,
+        "point_age_ms": 3326,
         "refused_first": 0,
-        "fed_again": 1595887,
-        "compared": 4974839,
+        "fed_again": 333581,
+        "compared": 962119,
         "excused": 0,
-        "probe_ms": 1,
-        "replay_ms": 4464,
-        "down_ms": 5040,
+        "probe_ms": 2,
+        "replay_ms": 2033,
+        "down_ms": 2664,
         "round_trip_us": null,
         "took": {
-          "told": 7,
-          "cleared": 275,
-          "copied": 275,
-          "started": 577,
-          "caught_up": 5052
+          "told": 6,
+          "cleared": 276,
+          "copied": 276,
+          "started": 628,
+          "caught_up": 2686
         }
       },
       {
         "how": "hypervisor killed",
         "why": "the machine does not answer",
         "second": false,
-        "noticed_ms": 533,
-        "back_ms": 2618,
-        "point_age_ms": 3058,
+        "noticed_ms": 531,
+        "back_ms": 2370,
+        "point_age_ms": 2725,
         "refused_first": 0,
-        "fed_again": 668387,
-        "compared": 2117090,
+        "fed_again": 265568,
+        "compared": 785321,
         "excused": 0,
-        "probe_ms": 2,
-        "replay_ms": 1813,
-        "down_ms": 2055,
+        "probe_ms": 5,
+        "replay_ms": 1535,
+        "down_ms": 1811,
         "round_trip_us": null,
         "took": {
-          "told": 6,
-          "cleared": 60,
-          "copied": 60,
-          "started": 241,
-          "caught_up": 2085
+          "told": 9,
+          "cleared": 61,
+          "copied": 61,
+          "started": 274,
+          "caught_up": 1839
         }
       },
       {
         "how": "removed",
         "why": "the machine was removed",
         "second": false,
-        "noticed_ms": 122,
-        "back_ms": 1089,
-        "point_age_ms": 1222,
+        "noticed_ms": 143,
+        "back_ms": 1567,
+        "point_age_ms": 1770,
         "refused_first": 0,
-        "fed_again": 276221,
-        "compared": 954813,
+        "fed_again": 197608,
+        "compared": 581530,
         "excused": 0,
-        "probe_ms": 2,
-        "replay_ms": 777,
-        "down_ms": 955,
+        "probe_ms": 4,
+        "replay_ms": 1134,
+        "down_ms": 1400,
         "round_trip_us": null,
         "took": {
-          "told": 8,
-          "cleared": 20,
-          "copied": 20,
-          "started": 177,
-          "caught_up": 967
+          "told": 9,
+          "cleared": 24,
+          "copied": 24,
+          "started": 265,
+          "caught_up": 1423
         }
       },
       {
         "how": "reset",
         "why": "the machine does not answer",
         "second": false,
-        "noticed_ms": 568,
-        "back_ms": 3104,
-        "point_age_ms": 3162,
+        "noticed_ms": 686,
+        "back_ms": 4961,
+        "point_age_ms": 5691,
         "refused_first": 0,
-        "fed_again": 653886,
-        "compared": 2025188,
+        "fed_again": 631497,
+        "compared": 1931136,
         "excused": 0,
         "probe_ms": 1,
-        "replay_ms": 1974,
-        "down_ms": 2521,
+        "replay_ms": 3624,
+        "down_ms": 4260,
         "round_trip_us": null,
         "took": {
-          "told": 6,
-          "cleared": 272,
-          "copied": 272,
-          "started": 548,
-          "caught_up": 2536
+          "told": 8,
+          "cleared": 277,
+          "copied": 277,
+          "started": 638,
+          "caught_up": 4275
         }
       },
       {
         "how": "kernel panic",
         "why": "the machine does not answer",
         "second": false,
-        "noticed_ms": 553,
-        "back_ms": 2451,
-        "point_age_ms": 2163,
+        "noticed_ms": 565,
+        "back_ms": 4439,
+        "point_age_ms": 5030,
         "refused_first": 0,
-        "fed_again": 415911,
-        "compared": 1344668,
+        "fed_again": 545191,
+        "compared": 1731715,
         "excused": 0,
-        "probe_ms": 5,
-        "replay_ms": 1311,
-        "down_ms": 1868,
+        "probe_ms": 3,
+        "replay_ms": 3219,
+        "down_ms": 3853,
         "round_trip_us": null,
         "took": {
           "told": 7,
-          "cleared": 269,
-          "copied": 269,
-          "started": 552,
-          "caught_up": 1898
+          "cleared": 272,
+          "copied": 272,
+          "started": 633,
+          "caught_up": 3874
         }
       },
       {
         "how": "hypervisor killed",
         "why": "the machine does not answer",
         "second": false,
-        "noticed_ms": 554,
-        "back_ms": 2526,
-        "point_age_ms": 2752,
+        "noticed_ms": 531,
+        "back_ms": 1577,
+        "point_age_ms": 1510,
         "refused_first": 0,
-        "fed_again": 595398,
-        "compared": 1921300,
+        "fed_again": 118153,
+        "compared": 384032,
         "excused": 0,
-        "probe_ms": 1,
-        "replay_ms": 1635,
-        "down_ms": 1953,
+        "probe_ms": 3,
+        "replay_ms": 688,
+        "down_ms": 1026,
         "round_trip_us": null,
         "took": {
-          "told": 6,
-          "cleared": 82,
-          "copied": 82,
-          "started": 318,
-          "caught_up": 1972
+          "told": 7,
+          "cleared": 88,
+          "copied": 88,
+          "started": 335,
+          "caught_up": 1046
         }
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 998814,
-      "acknowledged_writes": 908014,
-      "counted": 412735,
+      "answers": 504316,
+      "acknowledged_writes": 458468,
+      "counted": 208396,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -180,53 +180,53 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 5.518,
-      "answers_per_second": 7268
+      "longest_wait_s": 4.853,
+      "answers_per_second": 3442
     },
     "history": {
       "file": "full-strict.history.json.gz",
-      "sha256": "0bd4f91d625c683e3b086bbb886dff33c0c7a8fb914dbd724096d4d827c314af"
+      "sha256": "1f2af6c7f4d690130fa49c6efc904f31b0f734489d39b34e09d6206af7a2e0e0"
     },
     "setbacks": [
       {
         "machine": "redis",
-        "at": 1798826621077,
-        "what": "no-point",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "redis",
-        "at": 1798826621095,
+        "at": 1798830491167,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826639792,
+        "at": 1798830517443,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826658817,
+        "at": 1798830545913,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "redis",
-        "at": 1798826678646,
+        "at": 1798830573873,
+        "what": "no-point",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830573892,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826699190,
+        "at": 1798830598854,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826724895,
+        "at": 1798830619831,
         "what": "lost",
         "why": "the machine does not answer"
       }
@@ -256,6 +256,7 @@
     "median_back_ms": 1002,
     "p95_back_ms": 1295,
     "max_back_ms": 2004,
+    "second_tries": 0,
     "sample_rounds": [
       {
         "how": "kernel panic",
@@ -526,39 +527,39 @@
   "plain": {
     "verdict": {
       "ok": false,
-      "answers": 71018,
-      "acknowledged_writes": 64483,
-      "counted": 29321,
+      "answers": 80631,
+      "acknowledged_writes": 73223,
+      "counted": 33293,
       "lost": 0,
-      "forgotten": 14562,
+      "forgotten": 18609,
       "unanswered": 88,
-      "doubled": 14562,
+      "doubled": 18609,
       "connections": 8,
       "broken": 0,
       "breaks": 88,
       "wrong": {
         "list": 88,
-        "back in time": 14562
+        "back in time": 18609
       },
-      "longest_wait_s": 3.119,
-      "answers_per_second": 1479
+      "longest_wait_s": 2.034,
+      "answers_per_second": 1497
     },
     "roundsCount": 12
   },
   "roundsStrict": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "every_ms": 4000,
     "rate": 150,
     "asked_for": 12,
     "recovered": 12,
-    "min_back_ms": 582,
-    "max_back_ms": 1908,
+    "min_back_ms": 541,
+    "max_back_ms": 1791,
     "verdict": {
       "ok": true,
-      "answers": 62072,
-      "acknowledged_writes": 56426,
-      "counted": 25650,
+      "answers": 74976,
+      "acknowledged_writes": 68156,
+      "counted": 30980,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -567,24 +568,24 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 1.853,
-      "answers_per_second": 1044
+      "longest_wait_s": 1.767,
+      "answers_per_second": 1473
     }
   },
   "roundsStandby": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "every_ms": 4000,
     "rate": 150,
     "asked_for": 12,
     "recovered": 12,
-    "min_back_ms": 154,
-    "max_back_ms": 338,
+    "min_back_ms": 126,
+    "max_back_ms": 239,
     "verdict": {
       "ok": true,
-      "answers": 70344,
-      "acknowledged_writes": 63947,
-      "counted": 29067,
+      "answers": 72541,
+      "acknowledged_writes": 65945,
+      "counted": 29976,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -593,24 +594,24 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 0.153,
-      "answers_per_second": 1366
+      "longest_wait_s": 0.14,
+      "answers_per_second": 1438
     }
   },
   "roundsQueued": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "every_ms": 4000,
     "rate": 150,
     "asked_for": 12,
     "recovered": 12,
-    "min_back_ms": 378,
-    "max_back_ms": 1836,
+    "min_back_ms": 343,
+    "max_back_ms": 1203,
     "verdict": {
       "ok": true,
-      "answers": 80798,
-      "acknowledged_writes": 73454,
-      "counted": 33391,
+      "answers": 23266,
+      "acknowledged_writes": 21150,
+      "counted": 9615,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -619,24 +620,24 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 1.801,
-      "answers_per_second": 1381
+      "longest_wait_s": 1.2,
+      "answers_per_second": 523
     }
   },
   "fullQueued": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "every_ms": 30000,
     "rate": 0,
     "asked_for": 6,
     "recovered": 6,
-    "min_back_ms": 2952,
-    "max_back_ms": 4298,
+    "min_back_ms": 1791,
+    "max_back_ms": 4835,
     "verdict": {
       "ok": true,
-      "answers": 785053,
-      "acknowledged_writes": 713682,
-      "counted": 324402,
+      "answers": 1367736,
+      "acknowledged_writes": 1243394,
+      "counted": 565180,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -645,13 +646,13 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 4.222,
-      "answers_per_second": 5407
+      "longest_wait_s": 4.793,
+      "answers_per_second": 8728
     }
   },
   "gates": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "dead_after_s": 30,
     "rounds": [
       {
@@ -659,115 +660,115 @@
         "both": false,
         "from": "one",
         "to": "two",
-        "noticed_ms": 29752,
-        "gate_ms": 444,
-        "back_ms": 31268,
-        "point_age_ms": 32891,
-        "fed_again": 163871,
-        "compared": 301767,
-        "excused": 0,
-        "probe_ms": 2,
-        "replay_ms": 482,
-        "down_ms": 994,
-        "round_trip_us": null,
-        "worker_dead_ms": 29329
-      },
-      {
-        "how": "cut off from the network",
-        "both": true,
-        "from": "two",
-        "to": "one",
-        "noticed_ms": 22738,
-        "gate_ms": 518,
-        "back_ms": 23917,
-        "point_age_ms": 25223,
-        "fed_again": 118002,
-        "compared": 349041,
-        "excused": 0,
-        "probe_ms": 1,
-        "replay_ms": 362,
-        "down_ms": 576,
-        "round_trip_us": null,
-        "worker_dead_ms": 21968
-      },
-      {
-        "how": "killed",
-        "both": true,
-        "from": "one",
-        "to": "two",
-        "noticed_ms": 25455,
-        "gate_ms": 576,
-        "back_ms": 26921,
-        "point_age_ms": 29598,
-        "fed_again": 224145,
-        "compared": 615158,
-        "excused": 0,
-        "probe_ms": 1,
-        "replay_ms": 615,
-        "down_ms": 812,
-        "round_trip_us": null,
-        "worker_dead_ms": 25444
-      },
-      {
-        "how": "cut off from the network",
-        "both": true,
-        "from": "two",
-        "to": "one",
-        "noticed_ms": 25839,
-        "gate_ms": 577,
-        "back_ms": 27177,
-        "point_age_ms": 28855,
-        "fed_again": 153941,
-        "compared": 437884,
-        "excused": 0,
-        "probe_ms": 3,
-        "replay_ms": 470,
-        "down_ms": 712,
-        "round_trip_us": null,
-        "worker_dead_ms": 24958
-      },
-      {
-        "how": "killed",
-        "both": true,
-        "from": "one",
-        "to": "two",
-        "noticed_ms": 26580,
-        "gate_ms": 602,
-        "back_ms": 27724,
-        "point_age_ms": 28402,
-        "fed_again": 72927,
-        "compared": 197951,
+        "noticed_ms": 29761,
+        "gate_ms": 434,
+        "back_ms": 30814,
+        "point_age_ms": 30527,
+        "fed_again": 14567,
+        "compared": 57385,
         "excused": 0,
         "probe_ms": 4,
-        "replay_ms": 224,
-        "down_ms": 474,
+        "replay_ms": 61,
+        "down_ms": 536,
         "round_trip_us": null,
-        "worker_dead_ms": 25493
+        "worker_dead_ms": 29504
       },
       {
         "how": "cut off from the network",
         "both": true,
         "from": "two",
         "to": "one",
-        "noticed_ms": 30042,
-        "gate_ms": 588,
-        "back_ms": 31135,
-        "point_age_ms": 31736,
-        "fed_again": 67188,
-        "compared": 186531,
+        "noticed_ms": 22734,
+        "gate_ms": 511,
+        "back_ms": 23646,
+        "point_age_ms": 24115,
+        "fed_again": 51476,
+        "compared": 92693,
+        "excused": 0,
+        "probe_ms": 1,
+        "replay_ms": 154,
+        "down_ms": 345,
+        "round_trip_us": null,
+        "worker_dead_ms": 22681
+      },
+      {
+        "how": "killed",
+        "both": true,
+        "from": "one",
+        "to": "two",
+        "noticed_ms": 24448,
+        "gate_ms": 540,
+        "back_ms": 25589,
+        "point_age_ms": 26818,
+        "fed_again": 112980,
+        "compared": 347794,
+        "excused": 0,
+        "probe_ms": 5,
+        "replay_ms": 333,
+        "down_ms": 527,
+        "round_trip_us": null,
+        "worker_dead_ms": 24163
+      },
+      {
+        "how": "cut off from the network",
+        "both": true,
+        "from": "two",
+        "to": "one",
+        "noticed_ms": 26934,
+        "gate_ms": 552,
+        "back_ms": 27964,
+        "point_age_ms": 28679,
+        "fed_again": 69941,
+        "compared": 187204,
         "excused": 0,
         "probe_ms": 2,
-        "replay_ms": 200,
-        "down_ms": 412,
+        "replay_ms": 212,
+        "down_ms": 395,
         "round_trip_us": null,
-        "worker_dead_ms": 29564
+        "worker_dead_ms": 26284
+      },
+      {
+        "how": "killed",
+        "both": true,
+        "from": "one",
+        "to": "two",
+        "noticed_ms": 28677,
+        "gate_ms": 605,
+        "back_ms": 30221,
+        "point_age_ms": 32810,
+        "fed_again": 223684,
+        "compared": 625054,
+        "excused": 0,
+        "probe_ms": 2,
+        "replay_ms": 624,
+        "down_ms": 867,
+        "round_trip_us": null,
+        "worker_dead_ms": 27742
+      },
+      {
+        "how": "cut off from the network",
+        "both": true,
+        "from": "two",
+        "to": "one",
+        "noticed_ms": 29042,
+        "gate_ms": 582,
+        "back_ms": 29936,
+        "point_age_ms": 30074,
+        "fed_again": 23973,
+        "compared": 85882,
+        "excused": 0,
+        "probe_ms": 4,
+        "replay_ms": 75,
+        "down_ms": 261,
+        "round_trip_us": null,
+        "worker_dead_ms": 28921
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 176971,
-      "acknowledged_writes": 160882,
-      "counted": 73129,
+      "answers": 178022,
+      "acknowledged_writes": 161838,
+      "counted": 73564,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -776,13 +777,13 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 31.198,
-      "answers_per_second": 677
+      "longest_wait_s": 30.741,
+      "answers_per_second": 682
     }
   },
   "inside": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "dead_after_s": 30,
     "rounds": [
       {
@@ -793,7 +794,7 @@
           "the gate's mirror",
           "the other keeper"
         ],
-        "back_ms": 4425,
+        "back_ms": 4445,
         "another_keeper": false
       },
       {
@@ -804,7 +805,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 30899,
+        "back_ms": 31374,
         "another_keeper": true
       },
       {
@@ -815,7 +816,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 28293,
+        "back_ms": 28397,
         "another_keeper": true
       },
       {
@@ -826,7 +827,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 30385,
+        "back_ms": 31518,
         "another_keeper": true
       },
       {
@@ -837,7 +838,7 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 29138,
+        "back_ms": 27315,
         "another_keeper": true
       },
       {
@@ -848,15 +849,15 @@
           "its gate",
           "the keeper at work"
         ],
-        "back_ms": 30661,
+        "back_ms": 32290,
         "another_keeper": true
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 98064,
-      "acknowledged_writes": 89146,
-      "counted": 40522,
+      "answers": 99470,
+      "acknowledged_writes": 90430,
+      "counted": 41107,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -865,44 +866,44 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 30.816,
-      "answers_per_second": 389
+      "longest_wait_s": 32.193,
+      "answers_per_second": 392
     }
   },
   "stepIn": [
     {
-      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
       "turns": "strict",
       "mirror": false,
       "stepped_in": {
         "met": 9,
         "passing": 0,
         "called": 0,
-        "pause_ms": 1493,
+        "pause_ms": 1330,
         "took": {
-          "prepared": 4212,
-          "halted": 121,
-          "taken": 871,
-          "copied": 919,
-          "cleared": 1030,
-          "started": 1036,
-          "masked": 1166,
-          "gate": 1239,
-          "asked": 1490
+          "prepared": 4132,
+          "halted": 120,
+          "taken": 880,
+          "copied": 921,
+          "cleared": 1011,
+          "started": 1032,
+          "masked": 1139,
+          "gate": 1199,
+          "asked": 1327
         },
         "watched": {
-          "answers": 3806,
-          "longest_wait_ms": 1435,
-          "half_within_ms": 0.15
+          "answers": 4268,
+          "longest_wait_ms": 1272,
+          "half_within_ms": 0.12
         }
       },
       "recovered": 6,
       "verdict": {
         "ok": true,
-        "answers": 59886,
-        "acknowledged_writes": 54443,
-        "counted": 24749,
+        "answers": 72136,
+        "acknowledged_writes": 65578,
+        "counted": 29810,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -911,43 +912,43 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 1.907,
-        "answers_per_second": 1376
+        "longest_wait_s": 1.961,
+        "answers_per_second": 1676
       }
     },
     {
-      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
       "turns": "queued",
       "mirror": false,
       "stepped_in": {
         "met": 9,
         "passing": 0,
         "called": 0,
-        "pause_ms": 1527,
+        "pause_ms": 1299,
         "took": {
-          "prepared": 3966,
-          "halted": 112,
-          "taken": 1026,
-          "copied": 1065,
-          "cleared": 1178,
-          "started": 1207,
-          "masked": 1328,
-          "gate": 1394,
-          "asked": 1524
+          "prepared": 4404,
+          "halted": 114,
+          "taken": 830,
+          "copied": 872,
+          "cleared": 981,
+          "started": 1042,
+          "masked": 1129,
+          "gate": 1170,
+          "asked": 1296
         },
         "watched": {
-          "answers": 3942,
-          "longest_wait_ms": 1479,
+          "answers": 4109,
+          "longest_wait_ms": 1248,
           "half_within_ms": 0.16
         }
       },
       "recovered": 6,
       "verdict": {
         "ok": true,
-        "answers": 26066,
-        "acknowledged_writes": 23696,
-        "counted": 10772,
+        "answers": 23894,
+        "acknowledged_writes": 21720,
+        "counted": 9873,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -956,43 +957,43 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 2.013,
-        "answers_per_second": 703
+        "longest_wait_s": 1.355,
+        "answers_per_second": 646
       }
     },
     {
-      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-      "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
       "turns": "strict",
       "mirror": true,
       "stepped_in": {
         "met": 9,
         "passing": 0,
         "called": 0,
-        "pause_ms": 841,
+        "pause_ms": 976,
         "took": {
-          "prepared": 3869,
-          "halted": 112,
-          "taken": 278,
-          "copied": 323,
-          "cleared": 405,
-          "started": 474,
-          "masked": 548,
-          "gate": 650,
-          "asked": 841
+          "prepared": 3917,
+          "halted": 120,
+          "taken": 318,
+          "copied": 370,
+          "cleared": 481,
+          "started": 609,
+          "masked": 693,
+          "gate": 833,
+          "asked": 976
         },
         "watched": {
-          "answers": 3995,
-          "longest_wait_ms": 784,
-          "half_within_ms": 0.15
+          "answers": 3607,
+          "longest_wait_ms": 916,
+          "half_within_ms": 0.25
         }
       },
       "recovered": 4,
       "verdict": {
         "ok": true,
-        "answers": 33738,
-        "acknowledged_writes": 30671,
-        "counted": 13943,
+        "answers": 37384,
+        "acknowledged_writes": 33986,
+        "counted": 15450,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -1001,158 +1002,157 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 1.881,
-        "answers_per_second": 1543
+        "longest_wait_s": 2.346,
+        "answers_per_second": 1279
       }
     }
   ],
   "past": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "beside": 3,
-    "answers_per_second": 1923,
+    "answers_per_second": 1538,
     "rounds": [
       {
-        "inputs": 49386,
-        "looks": 25,
-        "took_ms": 8255,
+        "inputs": 32928,
+        "looks": 24,
+        "took_ms": 11877,
         "right": true,
         "each_ms": [
-          384,
-          491,
-          714,
-          607,
-          606,
-          539,
-          710,
-          540,
-          650,
-          689,
-          633,
-          677,
-          611,
-          595,
-          613,
-          598,
-          670,
-          633,
-          633,
-          614,
-          655,
-          679,
-          602,
-          547,
-          536
+          576,
+          858,
+          1157,
+          1366,
+          1084,
+          895,
+          1203,
+          953,
+          891,
+          741,
+          1027,
+          949,
+          952,
+          834,
+          896,
+          1011,
+          998,
+          865,
+          985,
+          835,
+          910,
+          814,
+          1024,
+          576
         ],
         "scene": {
-          "sliced": 111,
-          "copied": 128,
-          "started": 280,
-          "played": 531,
+          "sliced": 103,
+          "copied": 113,
+          "started": 296,
+          "played": 746,
           "connections": 9,
-          "fed_again": 259702,
-          "compared": 665583,
-          "replay_ms": 90
+          "fed_again": 101818,
+          "compared": 170134,
+          "replay_ms": 148
         },
-        "place": 57797
+        "place": 23881
       },
       {
-        "inputs": 102678,
+        "inputs": 76113,
         "looks": 26,
-        "took_ms": 7857,
+        "took_ms": 12721,
         "right": true,
         "each_ms": [
-          372,
-          495,
-          593,
-          636,
-          681,
-          598,
-          517,
-          662,
-          477,
-          538,
-          595,
-          459,
-          506,
-          531,
-          478,
-          500,
           491,
-          486,
-          434,
-          478,
-          462,
-          487,
-          481,
-          484,
-          478,
-          506
+          1016,
+          819,
+          935,
+          623,
+          1102,
+          1404,
+          1146,
+          803,
+          874,
+          1086,
+          807,
+          835,
+          749,
+          695,
+          788,
+          836,
+          723,
+          887,
+          928,
+          816,
+          824,
+          787,
+          928,
+          744,
+          993
         ],
         "scene": {
-          "sliced": 135,
-          "copied": 141,
-          "started": 288,
-          "played": 444,
+          "sliced": 222,
+          "copied": 234,
+          "started": 452,
+          "played": 724,
           "connections": 9,
-          "fed_again": 9574,
-          "compared": 62328,
-          "replay_ms": 11
+          "fed_again": 32336,
+          "compared": 87960,
+          "replay_ms": 56
         },
-        "place": 157277
+        "place": 115742
       },
       {
-        "inputs": 136665,
+        "inputs": 117338,
         "looks": 27,
-        "took_ms": 10264,
+        "took_ms": 17601,
         "right": true,
         "each_ms": [
-          407,
-          538,
-          708,
-          680,
-          633,
-          621,
-          584,
-          520,
-          666,
-          733,
-          531,
-          649,
-          655,
-          572,
-          631,
-          619,
-          584,
-          601,
-          583,
-          590,
-          597,
-          684,
-          527,
-          555,
-          599,
-          607,
-          397
+          704,
+          888,
+          1435,
+          1474,
+          917,
+          829,
+          1357,
+          1155,
+          1059,
+          1281,
+          1201,
+          1190,
+          1045,
+          1278,
+          1247,
+          1015,
+          1267,
+          1202,
+          1186,
+          946,
+          1178,
+          1037,
+          1382,
+          1245,
+          1048,
+          1197,
+          779
         ],
         "scene": {
-          "sliced": 157,
-          "copied": 166,
-          "started": 315,
-          "played": 558,
+          "sliced": 242,
+          "copied": 250,
+          "started": 486,
+          "played": 944,
           "connections": 9,
-          "fed_again": 196375,
-          "compared": 558321,
-          "replay_ms": 67
+          "fed_again": 166371,
+          "compared": 440954,
+          "replay_ms": 205
         },
-        "place": 264869
+        "place": 198990
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 172093,
-      "acknowledged_writes": 156447,
-      "counted": 71114,
+      "answers": 137518,
+      "acknowledged_writes": 125011,
+      "counted": 56824,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -1161,54 +1161,44 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 0.129,
-      "answers_per_second": 1923
+      "longest_wait_s": 0.212,
+      "answers_per_second": 1538
     }
   },
   "heal": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "rounds": [
       {
-        "points": 7,
-        "looks": 6,
+        "points": 4,
+        "looks": 4,
         "seen": [
           {
-            "since_change_ms": -8186,
+            "since_change_ms": -6164,
             "changed": false,
-            "took_ms": 1477
+            "took_ms": 1949
           },
           {
-            "since_change_ms": -4176,
+            "since_change_ms": -2149,
             "changed": false,
-            "took_ms": 1648
+            "took_ms": 1546
           },
           {
-            "since_change_ms": -163,
-            "changed": false,
-            "took_ms": 1027
-          },
-          {
-            "since_change_ms": 999,
+            "since_change_ms": 1009,
             "changed": true,
-            "took_ms": 1474
+            "took_ms": 1241
           },
           {
-            "since_change_ms": 5036,
+            "since_change_ms": 5039,
             "changed": true,
-            "took_ms": 1260
-          },
-          {
-            "since_change_ms": 9252,
-            "changed": true,
-            "took_ms": 817
+            "took_ms": 1012
           }
         ],
-        "audit_ms": 4537,
-        "between_ms": 1162,
-        "requests_since": 27649,
-        "heal_ms": 7810,
-        "pause_ms": 27,
+        "audit_ms": 4419,
+        "between_ms": 3158,
+        "requests_since": 15330,
+        "heal_ms": 15851,
+        "pause_ms": 66,
         "right": true
       },
       {
@@ -1216,78 +1206,73 @@
         "looks": 5,
         "seen": [
           {
-            "since_change_ms": -36471,
+            "since_change_ms": -40939,
             "changed": false,
-            "took_ms": 3198
+            "took_ms": 5061
           },
           {
-            "since_change_ms": -10742,
+            "since_change_ms": -10101,
             "changed": false,
-            "took_ms": 2135
+            "took_ms": 3228
           },
           {
-            "since_change_ms": -2525,
+            "since_change_ms": -1764,
             "changed": false,
-            "took_ms": 1708
+            "took_ms": 2844
           },
           {
-            "since_change_ms": 1485,
+            "since_change_ms": 2248,
             "changed": true,
-            "took_ms": 1504
+            "took_ms": 2246
           },
           {
-            "since_change_ms": 7637,
+            "since_change_ms": 8396,
             "changed": true,
-            "took_ms": 1280
+            "took_ms": 1448
           }
         ],
-        "audit_ms": 5669,
-        "between_ms": 4010,
-        "requests_since": 26825,
-        "heal_ms": 8429,
-        "pause_ms": 35,
+        "audit_ms": 8907,
+        "between_ms": 4012,
+        "requests_since": 29063,
+        "heal_ms": 25753,
+        "pause_ms": 50,
         "right": true
       },
       {
-        "points": 8,
-        "looks": 6,
+        "points": 7,
+        "looks": 5,
         "seen": [
           {
-            "since_change_ms": -38014,
+            "since_change_ms": -61312,
             "changed": false,
-            "took_ms": 3316
+            "took_ms": 6819
           },
           {
-            "since_change_ms": -9759,
+            "since_change_ms": -12679,
             "changed": false,
-            "took_ms": 2551
+            "took_ms": 3840
           },
           {
-            "since_change_ms": -5359,
+            "since_change_ms": -1522,
             "changed": false,
-            "took_ms": 2368
+            "took_ms": 3083
           },
           {
-            "since_change_ms": -1347,
-            "changed": false,
-            "took_ms": 1243
-          },
-          {
-            "since_change_ms": 4845,
+            "since_change_ms": 634,
             "changed": true,
-            "took_ms": 1686
+            "took_ms": 2909
           },
           {
-            "since_change_ms": 11009,
+            "since_change_ms": 6813,
             "changed": true,
-            "took_ms": 1125
+            "took_ms": 1940
           }
         ],
-        "audit_ms": 7475,
-        "between_ms": 6192,
-        "requests_since": 38290,
-        "heal_ms": 9404,
-        "pause_ms": 17,
+        "audit_ms": 11251,
+        "between_ms": 2156,
+        "requests_since": 29605,
+        "heal_ms": 27521,
+        "pause_ms": 53,
         "right": true
       },
       {
@@ -1295,49 +1280,49 @@
         "looks": 6,
         "seen": [
           {
-            "since_change_ms": -43681,
+            "since_change_ms": -65882,
             "changed": false,
-            "took_ms": 3598
+            "took_ms": 6508
           },
           {
-            "since_change_ms": -10449,
+            "since_change_ms": -11996,
             "changed": false,
-            "took_ms": 2519
+            "took_ms": 3623
           },
           {
-            "since_change_ms": -6142,
+            "since_change_ms": -7678,
             "changed": false,
-            "took_ms": 2336
+            "took_ms": 3433
           },
           {
-            "since_change_ms": -2132,
+            "since_change_ms": -3664,
             "changed": false,
-            "took_ms": 2091
+            "took_ms": 2791
           },
           {
-            "since_change_ms": 1882,
+            "since_change_ms": 353,
             "changed": true,
-            "took_ms": 923
+            "took_ms": 1243
           },
           {
-            "since_change_ms": 5897,
+            "since_change_ms": 3503,
             "changed": true,
-            "took_ms": 1511
+            "took_ms": 1498
           }
         ],
-        "audit_ms": 7631,
-        "between_ms": 4014,
-        "requests_since": 26354,
-        "heal_ms": 7843,
-        "pause_ms": 41,
+        "audit_ms": 12013,
+        "between_ms": 4017,
+        "requests_since": 24500,
+        "heal_ms": 24110,
+        "pause_ms": 62,
         "right": true
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 412348,
-      "acknowledged_writes": 374861,
-      "counted": 170393,
+      "answers": 522901,
+      "acknowledged_writes": 475363,
+      "counted": 216075,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -1346,8 +1331,8 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 1.172,
-      "answers_per_second": 2022
+      "longest_wait_s": 1.314,
+      "answers_per_second": 1700
     }
   },
   "roundsFree": {
@@ -1355,9 +1340,9 @@
     "recovered": 8,
     "verdict": {
       "ok": true,
-      "answers": 60400,
-      "acknowledged_writes": 54908,
-      "counted": 24960,
+      "answers": 53260,
+      "acknowledged_writes": 48414,
+      "counted": 22007,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -1366,112 +1351,112 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 1.648,
-      "answers_per_second": 1534
+      "longest_wait_s": 2.02,
+      "answers_per_second": 1410
     }
   },
   "longFree": {
     "asked_for": 100,
-    "recovered": 100,
+    "recovered": 28,
     "verdict": {
-      "ok": true,
-      "answers": 224511,
-      "acknowledged_writes": 204101,
-      "counted": 92774,
+      "ok": false,
+      "answers": 66364,
+      "acknowledged_writes": 60337,
+      "counted": 27427,
       "lost": 0,
-      "forgotten": 0,
-      "unanswered": 0,
+      "forgotten": null,
+      "unanswered": 8,
       "doubled": 0,
       "connections": 8,
-      "broken": 0,
+      "broken": 8,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 1.236,
-      "answers_per_second": 545
+      "longest_wait_s": 1.789,
+      "answers_per_second": 355
     }
   },
   "pgStrict": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:05:10.446Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:09:12.994Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
-      "kernel": "7.0.0-1024-azure",
+      "kernel": "7.0.0-1021-aws",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "AMD EPYC 9V74 80-Core Processor",
+      "processor": "Intel(R) Xeon(R) 6975P-C",
       "processors": 4,
-      "memory_mib": 15983
+      "memory_mib": 15701
     },
     "software": "postgres 17, pgbench -N -M prepared -c 8",
     "turns": "strict",
     "transactions_per_second": {
-      "direct": 1774.809873,
-      "gated": 425.311237
+      "direct": 3223.012654,
+      "gated": 865.126902
     },
     "rounds": [
       {
         "how": "kernel panic",
         "why": "the machine does not answer",
-        "back_ms": 5026,
-        "point_age_ms": 4642,
-        "fed_again": 396572,
-        "compared": 297071,
-        "excused": 9,
-        "probe_ms": 3,
-        "replay_ms": 3718,
-        "down_ms": 4347,
+        "back_ms": 3806,
+        "point_age_ms": 3278,
+        "fed_again": 570769,
+        "compared": 425206,
+        "excused": 0,
+        "probe_ms": 1,
+        "replay_ms": 2703,
+        "down_ms": 3271,
         "round_trip_us": null
       },
       {
         "how": "hypervisor killed",
         "why": "the machine does not answer",
-        "back_ms": 2738,
-        "point_age_ms": 2333,
-        "fed_again": 129900,
-        "compared": 96712,
+        "back_ms": 1347,
+        "point_age_ms": 861,
+        "fed_again": 28349,
+        "compared": 21065,
         "excused": 0,
-        "probe_ms": 4,
-        "replay_ms": 1594,
-        "down_ms": 2189,
+        "probe_ms": 2,
+        "replay_ms": 216,
+        "down_ms": 805,
         "round_trip_us": null
       },
       {
         "how": "removed",
-        "why": "the machine does not answer",
-        "back_ms": 4398,
-        "point_age_ms": 4765,
-        "fed_again": 433969,
-        "compared": 323269,
+        "why": "the machine was removed",
+        "back_ms": 840,
+        "point_age_ms": 518,
+        "fed_again": 34923,
+        "compared": 25983,
         "excused": 0,
-        "probe_ms": 3,
-        "replay_ms": 3488,
-        "down_ms": 3808,
+        "probe_ms": 1,
+        "replay_ms": 250,
+        "down_ms": 676,
         "round_trip_us": null
       },
       {
         "how": "reset",
         "why": "the machine does not answer",
-        "back_ms": 4985,
-        "point_age_ms": 3936,
-        "fed_again": 277914,
-        "compared": 206988,
+        "back_ms": 4122,
+        "point_age_ms": 3435,
+        "fed_again": 614003,
+        "compared": 457479,
         "excused": 0,
-        "probe_ms": 4,
-        "replay_ms": 3206,
-        "down_ms": 4315,
+        "probe_ms": 1,
+        "replay_ms": 3032,
+        "down_ms": 3621,
         "round_trip_us": null
       }
     ],
     "verdict": {
-      "pgbench_counted": 6766,
-      "history_holds": 6766,
+      "pgbench_counted": 20772,
+      "history_holds": 20772,
       "failed": 0,
       "clients_aborted": 0,
       "accounts_match_history": true,
@@ -1482,59 +1467,47 @@
     },
     "history": {
       "file": "postgres-strict.history.json.gz",
-      "sha256": "f1286d6d9209516644040ac10751006c0c1757d5a048db4733ac4b0b0bb7128e"
+      "sha256": "44504d32eef7d706b88faae1268a7d2eccb0706e6eec77d62288795923187277"
     },
     "setbacks": [
       {
         "machine": "postgres",
-        "at": 1798826674377,
-        "what": "no-point",
-        "why": "gate ctl mark-end: the machine does not answer"
-      },
-      {
-        "machine": "postgres",
-        "at": 1798826674389,
+        "at": 1798830521542,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "postgres",
-        "at": 1798826681099,
+        "at": 1798830529713,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "postgres",
-        "at": 1798826688137,
-        "what": "no-point",
-        "why": "gate ctl mark-end: the machine does not answer"
-      },
-      {
-        "machine": "postgres",
-        "at": 1798826688148,
+        "at": 1798830535088,
         "what": "lost",
-        "why": "the machine does not answer"
+        "why": "the machine was removed"
       },
       {
         "machine": "postgres",
-        "at": 1798826695939,
+        "at": 1798830539235,
         "what": "lost",
         "why": "the machine does not answer"
       }
     ]
   },
   "pgFree": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:05:47.362Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:10:02.749Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
@@ -1545,66 +1518,66 @@
     "software": "postgres 17, pgbench -N -M prepared -c 8",
     "turns": "free",
     "transactions_per_second": {
-      "direct": 2548.318913,
-      "gated": 760.636109
+      "direct": 2694.893849,
+      "gated": 816.710225
     },
     "rounds": [
       {
         "how": "kernel panic",
         "why": "the machine does not answer",
-        "back_ms": 5288,
-        "point_age_ms": 4653,
-        "fed_again": 598342,
-        "compared": 447191,
-        "excused": 9,
+        "back_ms": 3264,
+        "point_age_ms": 2475,
+        "fed_again": 323493,
+        "compared": 240749,
+        "excused": 0,
         "probe_ms": 2,
-        "replay_ms": 3801,
-        "down_ms": 4447,
+        "replay_ms": 1840,
+        "down_ms": 2523,
         "round_trip_us": null
       },
       {
         "how": "hypervisor killed",
         "why": "the machine does not answer",
-        "back_ms": 3522,
-        "point_age_ms": 3656,
-        "fed_again": 396259,
-        "compared": 295168,
+        "back_ms": 2746,
+        "point_age_ms": 2810,
+        "fed_again": 274780,
+        "compared": 204456,
         "excused": 0,
         "probe_ms": 3,
-        "replay_ms": 2438,
-        "down_ms": 2905,
+        "replay_ms": 1572,
+        "down_ms": 2135,
         "round_trip_us": null
       },
       {
         "how": "removed",
         "why": "the machine was removed",
-        "back_ms": 2314,
-        "point_age_ms": 2408,
-        "fed_again": 267334,
-        "compared": 198916,
+        "back_ms": 1691,
+        "point_age_ms": 1848,
+        "fed_again": 186984,
+        "compared": 139037,
         "excused": 0,
-        "probe_ms": 2,
-        "replay_ms": 1750,
-        "down_ms": 2109,
+        "probe_ms": 3,
+        "replay_ms": 1170,
+        "down_ms": 1493,
         "round_trip_us": null
       },
       {
         "how": "reset",
         "why": "the machine does not answer",
-        "back_ms": 2966,
-        "point_age_ms": 2520,
-        "fed_again": 225147,
-        "compared": 167462,
+        "back_ms": 3648,
+        "point_age_ms": 3177,
+        "fed_again": 366993,
+        "compared": 273035,
         "excused": 0,
         "probe_ms": 2,
-        "replay_ms": 1620,
-        "down_ms": 2351,
+        "replay_ms": 2307,
+        "down_ms": 3017,
         "round_trip_us": null
       }
     ],
     "verdict": {
-      "pgbench_counted": 12260,
-      "history_holds": 12260,
+      "pgbench_counted": 15195,
+      "history_holds": 15195,
       "failed": 0,
       "clients_aborted": 0,
       "accounts_match_history": true,
@@ -1615,59 +1588,47 @@
     },
     "history": {
       "file": "postgres-free.history.json.gz",
-      "sha256": "35123b128874bd82206f318bfd40eb23afd102e9847c32edaf2adaacf5418a63"
+      "sha256": "b3ffa9787fc4d6e550bb5a5617ca9b95b13736dabd023595d59f1c2427d97051"
     },
     "setbacks": [
       {
         "machine": "postgres",
-        "at": 1798826711291,
-        "what": "no-point",
-        "why": "gate ctl mark-end: the machine does not answer"
-      },
-      {
-        "machine": "postgres",
-        "at": 1798826711304,
+        "at": 1798830567852,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "postgres",
-        "at": 1798826719436,
-        "what": "no-point",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "postgres",
-        "at": 1798826719454,
+        "at": 1798830573216,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "postgres",
-        "at": 1798826724823,
+        "at": 1798830577252,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "postgres",
-        "at": 1798826729498,
+        "at": 1798830581968,
         "what": "lost",
         "why": "the machine does not answer"
       }
     ]
   },
   "orders": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:05:14.014Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:10:21.488Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
@@ -1680,165 +1641,159 @@
       {
         "how": "kernel panic",
         "why": "the machine does not answer",
-        "back_ms": 1448,
-        "point_age_ms": 3978,
-        "fed_again": 53668,
-        "compared": 71663,
-        "excused": 181,
+        "back_ms": 1483,
+        "point_age_ms": 2900,
+        "fed_again": 34379,
+        "compared": 45802,
+        "excused": 84,
         "probe_ms": 5,
-        "replay_ms": 310,
-        "down_ms": 924,
+        "replay_ms": 283,
+        "down_ms": 935,
         "round_trip_us": null
       },
       {
         "how": "hypervisor killed",
         "why": "the machine does not answer",
-        "back_ms": 1063,
-        "point_age_ms": 2056,
-        "fed_again": 20520,
-        "compared": 27170,
-        "excused": 129,
+        "back_ms": 1055,
+        "point_age_ms": 1478,
+        "fed_again": 12558,
+        "compared": 16538,
+        "excused": 1,
         "probe_ms": 5,
-        "replay_ms": 203,
-        "down_ms": 505,
+        "replay_ms": 148,
+        "down_ms": 479,
         "round_trip_us": null
       },
       {
         "how": "removed",
         "why": "the machine was removed",
-        "back_ms": 644,
-        "point_age_ms": 2832,
-        "fed_again": 38924,
-        "compared": 51975,
-        "excused": 112,
-        "probe_ms": 4,
-        "replay_ms": 254,
-        "down_ms": 509,
+        "back_ms": 593,
+        "point_age_ms": 1034,
+        "fed_again": 12385,
+        "compared": 16270,
+        "excused": 1,
+        "probe_ms": 3,
+        "replay_ms": 143,
+        "down_ms": 448,
         "round_trip_us": null
       },
       {
         "how": "reset",
         "why": "the machine does not answer",
-        "back_ms": 1428,
-        "point_age_ms": 3028,
-        "fed_again": 35680,
-        "compared": 47376,
-        "excused": 120,
-        "probe_ms": 2,
-        "replay_ms": 231,
-        "down_ms": 840,
+        "back_ms": 1480,
+        "point_age_ms": 2940,
+        "fed_again": 34159,
+        "compared": 45364,
+        "excused": 100,
+        "probe_ms": 4,
+        "replay_ms": 265,
+        "down_ms": 966,
         "round_trip_us": null
       },
       {
         "how": "kernel panic",
         "why": "the machine does not answer",
-        "back_ms": 1248,
-        "point_age_ms": 953,
-        "fed_again": 5501,
-        "compared": 7110,
-        "excused": 18,
-        "probe_ms": 4,
-        "replay_ms": 96,
-        "down_ms": 697,
+        "back_ms": 1439,
+        "point_age_ms": 2414,
+        "fed_again": 25629,
+        "compared": 33970,
+        "excused": 78,
+        "probe_ms": 3,
+        "replay_ms": 198,
+        "down_ms": 873,
         "round_trip_us": null
       },
       {
         "how": "hypervisor killed",
         "why": "the machine stopped",
-        "back_ms": 766,
-        "point_age_ms": 4201,
-        "fed_again": 60976,
-        "compared": 81440,
-        "excused": 183,
-        "probe_ms": 6,
-        "replay_ms": 312,
-        "down_ms": 556,
+        "back_ms": 524,
+        "point_age_ms": 414,
+        "fed_again": 3133,
+        "compared": 3970,
+        "excused": 1,
+        "probe_ms": 4,
+        "replay_ms": 98,
+        "down_ms": 388,
         "round_trip_us": null
       }
     ],
     "verdict": {
-      "confirmed": 2429,
-      "stored": 2429,
-      "charges": 2429,
+      "confirmed": 2356,
+      "stored": 2356,
+      "charges": 2356,
       "charged_twice": 0,
       "confirmed_and_not_charged": 0,
       "confirmed_twice": 0,
       "wrong_receipt": 0,
       "confirmed_and_not_stored": 0,
       "broken_connections": 0,
-      "longest_wait_ms": 1641
+      "longest_wait_ms": 1728
     },
     "history": {
       "file": "orders.history.json.gz",
-      "sha256": "a06e0818bb0215a41577bdbe9c470829758a35ef8bd7d5057885b2ea3da3946f"
+      "sha256": "10108a47ebe6866e2d24862fa253f79edf436ab6d30c3d9342c41bd56f24585e"
     },
     "setbacks": [
       {
         "machine": "shop",
-        "at": 1798826654868,
+        "at": 1798830562178,
         "what": "no-point",
         "why": "gate ctl mark-end: no answer, and code 128"
       },
       {
         "machine": "shop",
-        "at": 1798826666893,
+        "at": 1798830573131,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "shop",
-        "at": 1798826669906,
+        "at": 1798830579598,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "shop",
-        "at": 1798826673278,
+        "at": 1798830585171,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "shop",
-        "at": 1798826676851,
+        "at": 1798830588615,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "shop",
-        "at": 1798826682716,
+        "at": 1798830592032,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "shop",
-        "at": 1798826687629,
-        "what": "no-point",
-        "why": "the point could not be kept, and never becomes ready"
-      },
-      {
-        "machine": "shop",
-        "at": 1798826687642,
+        "at": 1798830597376,
         "what": "lost",
         "why": "the machine stopped"
       }
     ]
   },
   "over": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:03:44.508Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:07:35.818Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "AMD EPYC 7763 64-Core Processor",
+      "processor": "AMD EPYC 9V45 96-Core Processor",
       "processors": 4,
       "memory_mib": 15983
     },
@@ -1850,26 +1805,26 @@
       "writes": "OK",
       "address_kept": true,
       "unkeep_refused": true,
-      "took_ms": 2508
+      "took_ms": 2024
     },
     "setbacks": []
   },
   "rewind": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:04:13.393Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:08:50.789Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "AMD EPYC 9V74 80-Core Processor",
+      "processor": "AMD EPYC 9V45 96-Core Processor",
       "processors": 4,
       "memory_mib": 15983
     },
@@ -1880,35 +1835,35 @@
       "keys_after_rewind": 3000,
       "last_key": "3000",
       "written_after_flushall": "0",
-      "took_ms": 1549,
-      "newest_point": "redis-mydaxyl5-2",
-      "came_back_from": "redis-mydaxyl5-2"
+      "took_ms": 406,
+      "newest_point": "redis-mydd93o4-2",
+      "came_back_from": "redis-mydd93o4-2"
     },
     "setbacks": [
       {
         "machine": "redis",
-        "at": 1798826651842,
+        "at": 1798830530349,
         "what": "lost",
         "why": "it goes back to before \"flushall\""
       }
     ]
   },
   "faults": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:09:42.020Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:14:38.351Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "AMD EPYC 9V74 80-Core Processor",
+      "processor": "AMD EPYC 7763 64-Core Processor",
       "processors": 4,
       "memory_mib": 15983
     },
@@ -1919,9 +1874,9 @@
         "clients": "never connect again",
         "verdict": {
           "ok": true,
-          "answers": 35312,
-          "acknowledged_writes": 32100,
-          "counted": 14592,
+          "answers": 33750,
+          "acknowledged_writes": 30685,
+          "counted": 13950,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 0,
@@ -1930,12 +1885,12 @@
           "broken": 0,
           "breaks": 0,
           "wrong": {},
-          "longest_wait_s": 1.119,
-          "answers_per_second": 1410
+          "longest_wait_s": 1.528,
+          "answers_per_second": 1347
         },
         "history": {
           "file": "faults.history.json.gz",
-          "sha256": "71633b18695140d57a3a2ccb95c93d8470d4319c2ee1d0301987432d64ea139b"
+          "sha256": "58926b492a11f83163a89fc77d92f5051dd2106db744e5fc68a3f9e3e5e05dd0"
         }
       },
       {
@@ -1943,9 +1898,9 @@
         "clients": "never connect again",
         "verdict": {
           "ok": true,
-          "answers": 32282,
-          "acknowledged_writes": 29344,
-          "counted": 13339,
+          "answers": 31458,
+          "acknowledged_writes": 28598,
+          "counted": 13001,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 0,
@@ -1954,12 +1909,12 @@
           "broken": 0,
           "breaks": 0,
           "wrong": {},
-          "longest_wait_s": 3.04,
-          "answers_per_second": 1289
+          "longest_wait_s": 3.313,
+          "answers_per_second": 1256
         },
         "history": {
           "file": "faults-2.history.json.gz",
-          "sha256": "9f27298a0a511eee883d111b72bb8882424499203cbf56323544be34efafbb3e"
+          "sha256": "641d8c39bdb53b8b021c6788a04f73b282335383b4acf55a9e41ddd9d3686aa6"
         }
       },
       {
@@ -1967,9 +1922,9 @@
         "clients": "never connect again",
         "verdict": {
           "ok": true,
-          "answers": 30944,
-          "acknowledged_writes": 28132,
-          "counted": 12789,
+          "answers": 28412,
+          "acknowledged_writes": 25826,
+          "counted": 11740,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 0,
@@ -1978,12 +1933,12 @@
           "broken": 0,
           "breaks": 0,
           "wrong": {},
-          "longest_wait_s": 4.05,
-          "answers_per_second": 1236
+          "longest_wait_s": 4.939,
+          "answers_per_second": 1134
         },
         "history": {
           "file": "faults-3.history.json.gz",
-          "sha256": "ac0d184b50e740393d1933d34b5f164f292f213296522319a84150b157724fab"
+          "sha256": "0d721e48e9e3e5c3332befca2a2f5362e94600d84861555ee63e49b2628585bd"
         }
       },
       {
@@ -1991,9 +1946,9 @@
         "clients": "never connect again",
         "verdict": {
           "ok": true,
-          "answers": 32974,
-          "acknowledged_writes": 29971,
-          "counted": 13624,
+          "answers": 32017,
+          "acknowledged_writes": 29105,
+          "counted": 13232,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 0,
@@ -2002,12 +1957,12 @@
           "broken": 0,
           "breaks": 0,
           "wrong": {},
-          "longest_wait_s": 2.679,
-          "answers_per_second": 1317
+          "longest_wait_s": 2.914,
+          "answers_per_second": 1278
         },
         "history": {
           "file": "faults-4.history.json.gz",
-          "sha256": "f79f5c0fc43ae42e033d661efc87bbb44ad2e9e448b69df8cad164b9d04695a1"
+          "sha256": "0016b6ff019da71401af173c92e3601749c38fc33793933e5da64ee05c7e0499"
         }
       },
       {
@@ -2015,9 +1970,9 @@
         "clients": "never connect again",
         "verdict": {
           "ok": true,
-          "answers": 36302,
-          "acknowledged_writes": 33000,
-          "counted": 15001,
+          "answers": 35328,
+          "acknowledged_writes": 32116,
+          "counted": 14600,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 0,
@@ -2026,12 +1981,12 @@
           "broken": 0,
           "breaks": 0,
           "wrong": {},
-          "longest_wait_s": 0.609,
-          "answers_per_second": 1449
+          "longest_wait_s": 0.364,
+          "answers_per_second": 1410
         },
         "history": {
           "file": "faults-5.history.json.gz",
-          "sha256": "39e3140cb21217f25f47f3d5983bef068db67bb5a496b15431b85bc06bff5278"
+          "sha256": "88719a52739ba5e0c4cad46da8b1cb3bc4ef68d355c982d59d66fd1877c87575"
         }
       },
       {
@@ -2039,9 +1994,9 @@
         "clients": "never connect again",
         "verdict": {
           "ok": true,
-          "answers": 36270,
-          "acknowledged_writes": 32971,
-          "counted": 14988,
+          "answers": 34104,
+          "acknowledged_writes": 31000,
+          "counted": 14092,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 0,
@@ -2050,12 +2005,12 @@
           "broken": 0,
           "breaks": 0,
           "wrong": {},
-          "longest_wait_s": 0.429,
-          "answers_per_second": 1448
+          "longest_wait_s": 1.103,
+          "answers_per_second": 1361
         },
         "history": {
           "file": "faults-6.history.json.gz",
-          "sha256": "af46384dd5c1f1fe7c3b7a686ea61c3f1a0e0c364bfa168b26cb66282468e169"
+          "sha256": "0cb83bb457d59fd58b88a4dc63329be25507af25de35be33a457c90e2cc03d32"
         }
       },
       {
@@ -2063,9 +2018,9 @@
         "clients": "connect again",
         "verdict": {
           "ok": true,
-          "answers": 35052,
-          "acknowledged_writes": 31856,
-          "counted": 14482,
+          "answers": 34246,
+          "acknowledged_writes": 31122,
+          "counted": 14148,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 8,
@@ -2074,12 +2029,12 @@
           "broken": 0,
           "breaks": 8,
           "wrong": {},
-          "longest_wait_s": 1.007,
-          "answers_per_second": 1400
+          "longest_wait_s": 0.807,
+          "answers_per_second": 1367
         },
         "history": {
           "file": "faults-7.history.json.gz",
-          "sha256": "b597b9ea566d45aec159c2a206d2f6bc30c56018e601ca26122058dbfc3ccdfa"
+          "sha256": "404462eae25dbeb24e359622538b62fe13c53d059e36a105cd2ea4a32845f968"
         }
       },
       {
@@ -2087,9 +2042,9 @@
         "clients": "connect again",
         "verdict": {
           "ok": true,
-          "answers": 34111,
-          "acknowledged_writes": 31005,
-          "counted": 14096,
+          "answers": 27785,
+          "acknowledged_writes": 25254,
+          "counted": 11481,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 8,
@@ -2098,12 +2053,12 @@
           "broken": 0,
           "breaks": 8,
           "wrong": {},
-          "longest_wait_s": 1.696,
-          "answers_per_second": 1363
+          "longest_wait_s": 5.334,
+          "answers_per_second": 1110
         },
         "history": {
           "file": "faults-8.history.json.gz",
-          "sha256": "769cd04fb459565fa8da69f70a58b7ac37625f48ed5ccaaedc9caaf6baa42547"
+          "sha256": "b987502202fd92698d34cfc6e27b5b3b062cfce173feb3ebc9cfd2767511c58b"
         }
       },
       {
@@ -2111,9 +2066,9 @@
         "clients": "connect again",
         "verdict": {
           "ok": true,
-          "answers": 22763,
-          "acknowledged_writes": 20686,
-          "counted": 9406,
+          "answers": 23017,
+          "acknowledged_writes": 20920,
+          "counted": 9512,
           "lost": 0,
           "forgotten": 0,
           "unanswered": 8,
@@ -2122,127 +2077,121 @@
           "broken": 0,
           "breaks": 8,
           "wrong": {},
-          "longest_wait_s": 2.852,
-          "answers_per_second": 909
+          "longest_wait_s": 3.152,
+          "answers_per_second": 919
         },
         "history": {
           "file": "faults-9.history.json.gz",
-          "sha256": "bb5e3bc0db33b2ca799ebd9bff1553a2cc7aa2762ad501363c06867cb792028b"
+          "sha256": "cd2712df987d2c8bcf20670addc023eb1c7dddadc234222b71dbeb8e1659a3d9"
         }
       }
     ],
     "setbacks": [
       {
         "machine": "redis-f0",
-        "at": 1798826654348,
+        "at": 1798830555881,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "redis-f0",
-        "at": 1798826654628,
+        "at": 1798830556259,
         "what": "refused",
-        "point": "redis-f0-myday1b1-3",
+        "point": "redis-f0-mydd9nvl-3",
         "paced": false,
         "why": "the copy was lost before it caught up"
       },
       {
         "machine": "redis-f1",
-        "at": 1798826692636,
+        "at": 1798830593447,
         "what": "lost",
         "why": "nothing listens on port 6379 of the machine any more"
       },
       {
         "machine": "redis-f1",
-        "at": 1798826693209,
+        "at": 1798830594164,
         "what": "lost",
         "why": "nothing listens on port 6379 of the machine any more"
       },
       {
         "machine": "redis-f1",
-        "at": 1798826693213,
+        "at": 1798830594170,
         "what": "cut",
-        "why": "the machine died each time it had the request from 10.64.0.3:40310 that begins \"DEBUG SEGFAULT\\r\\n\""
+        "why": "the machine died each time it had the request from 10.64.0.3:33872 that begins \"DEBUG SEGFAULT\\r\\n\""
       },
       {
         "machine": "redis-f2",
-        "at": 1798826735876,
+        "at": 1798830637151,
         "what": "standing-by",
-        "keeper": "29b61f48"
+        "keeper": "a630a9b5"
       },
       {
         "machine": "redis-f2",
-        "at": 1798826737908,
+        "at": 1798830639193,
         "what": "lost",
         "why": "it was lost before this keeper looked"
       },
       {
         "machine": "redis-f3",
-        "at": 1798826769762,
+        "at": 1798830669222,
         "what": "standing-by",
-        "keeper": "44aba20b"
+        "keeper": "5d08cfba"
       },
       {
         "machine": "redis-f3",
-        "at": 1798826773834,
+        "at": 1798830673318,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis-f4",
-        "at": 1798826806882,
+        "at": 1798830705211,
         "what": "lost",
         "why": "it was lost before this keeper looked"
       },
       {
         "machine": "redis-f5",
-        "at": 1798826843853,
+        "at": 1798830742397,
         "what": "lost",
         "why": "it was lost before this keeper looked"
       },
       {
         "machine": "redis-f6",
-        "at": 1798826881941,
-        "what": "no-point",
-        "why": "gate ctl mark-end: /run/twincut-gate.sock: Connection refused (os error 111)"
-      },
-      {
-        "machine": "redis-f6",
-        "at": 1798826882059,
+        "at": 1798830781391,
         "what": "lost",
         "why": "it was lost before this keeper looked"
       },
       {
         "machine": "redis-f7",
-        "at": 1798826921724,
+        "at": 1798830822300,
         "what": "new-log"
       },
       {
         "machine": "redis-f8",
-        "at": 1798826961823,
+        "at": 1798830857592,
         "what": "lost",
         "why": "it was lost before this keeper looked"
       }
     ]
   },
   "software": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:11:02.699Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:14:45.107Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
-      "kernel": "7.0.0-1024-azure",
+      "kernel": "7.0.0-1021-aws",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz",
+      "processor": "Intel(R) Xeon(R) 6975P-C",
       "processors": 4,
-      "memory_mib": 15982
+      "memory_mib": 15701
     },
     "losses_each": 3,
     "clients": 4,
@@ -2254,28 +2203,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1311,
-            "fed_again": 23562,
-            "compared": 6420
+            "back_ms": 1106,
+            "fed_again": 13398,
+            "compared": 3648
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 852,
-            "fed_again": 14960,
-            "compared": 4074
+            "back_ms": 695,
+            "fed_again": 32120,
+            "compared": 8754
           },
           {
             "how": "removed",
-            "back_ms": 490,
-            "fed_again": 30932,
-            "compared": 9091
+            "back_ms": 341,
+            "fed_again": 9108,
+            "compared": 2492
           }
         ],
-        "answers": 10727,
+        "answers": 11001,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 1.261,
+        "longest_wait_s": 1.057,
         "ok": true
       },
       {
@@ -2285,28 +2234,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1134,
-            "fed_again": 9878,
-            "compared": 2688
+            "back_ms": 1083,
+            "fed_again": 14234,
+            "compared": 3876
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 802,
-            "fed_again": 13200,
-            "compared": 3594
+            "back_ms": 882,
+            "fed_again": 28754,
+            "compared": 7836
           },
           {
             "how": "removed",
-            "back_ms": 448,
-            "fed_again": 23474,
-            "compared": 6396
+            "back_ms": 353,
+            "fed_again": 15664,
+            "compared": 4476
           }
         ],
-        "answers": 10798,
+        "answers": 10976,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 1.073,
+        "longest_wait_s": 1.024,
         "ok": true
       },
       {
@@ -2321,28 +2270,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1254,
-            "fed_again": 15488,
-            "compared": 9828
+            "back_ms": 1112,
+            "fed_again": 1100,
+            "compared": 672
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 953,
-            "fed_again": 65868,
-            "compared": 41888
+            "back_ms": 852,
+            "fed_again": 50908,
+            "compared": 32368
           },
           {
             "how": "removed",
-            "back_ms": 491,
-            "fed_again": 54912,
-            "compared": 35650
+            "back_ms": 428,
+            "fed_again": 59840,
+            "compared": 38237
           }
         ],
-        "answers": 10504,
+        "answers": 10780,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 1.155,
+        "longest_wait_s": 1.051,
         "ok": true
       },
       {
@@ -2352,28 +2301,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1181,
-            "fed_again": 3531,
-            "compared": 1600
+            "back_ms": 1086,
+            "fed_again": 2112,
+            "compared": 955
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 845,
-            "fed_again": 8206,
-            "compared": 3725
+            "back_ms": 760,
+            "fed_again": 7040,
+            "compared": 3195
           },
           {
             "how": "removed",
-            "back_ms": 481,
-            "fed_again": 15499,
-            "compared": 7040
+            "back_ms": 386,
+            "fed_again": 14762,
+            "compared": 6705
           }
         ],
-        "answers": 10788,
+        "answers": 10961,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 1.11,
+        "longest_wait_s": 1.045,
         "ok": true
       },
       {
@@ -2387,28 +2336,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 4700,
-            "fed_again": 364,
-            "compared": 176
-          },
-          {
-            "how": "hypervisor killed",
-            "back_ms": 688,
+            "back_ms": 1189,
             "fed_again": 182,
             "compared": 0
           },
           {
+            "how": "hypervisor killed",
+            "back_ms": 687,
+            "fed_again": 546,
+            "compared": 0
+          },
+          {
             "how": "removed",
-            "back_ms": 664,
-            "fed_again": 0,
+            "back_ms": 602,
+            "fed_again": 182,
             "compared": 0
           }
         ],
-        "answers": 264,
+        "answers": 524,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 4.559,
+        "longest_wait_s": 1.416,
         "ok": true
       },
       {
@@ -2423,28 +2372,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1591,
-            "fed_again": 32148,
-            "compared": 15035
+            "back_ms": 1401,
+            "fed_again": 46892,
+            "compared": 21987
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 2613,
-            "fed_again": 253720,
-            "compared": 118637
+            "back_ms": 1249,
+            "fed_again": 106328,
+            "compared": 49583
           },
           {
             "how": "removed",
-            "back_ms": 1560,
-            "fed_again": 122200,
-            "compared": 57200
+            "back_ms": 1354,
+            "fed_again": 263200,
+            "compared": 123125
           }
         ],
-        "answers": 8492,
+        "answers": 9997,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 2.589,
+        "longest_wait_s": 1.355,
         "ok": true
       },
       {
@@ -2459,28 +2408,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1598,
-            "fed_again": 336,
-            "compared": 101
+            "back_ms": 1341,
+            "fed_again": 16248,
+            "compared": 7705
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 3276,
-            "fed_again": 122724,
-            "compared": 57376
+            "back_ms": 2007,
+            "fed_again": 110128,
+            "compared": 51480
           },
           {
             "how": "removed",
-            "back_ms": 1522,
-            "fed_again": 36096,
-            "compared": 16883
+            "back_ms": 1978,
+            "fed_again": 172208,
+            "compared": 80608
           }
         ],
-        "answers": 5757,
+        "answers": 9245,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 3.251,
+        "longest_wait_s": 1.967,
         "ok": true
       },
       {
@@ -2490,28 +2439,28 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 1591,
-            "fed_again": 94112,
-            "compared": 80272
+            "back_ms": 1292,
+            "fed_again": 80104,
+            "compared": 68208
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 1310,
-            "fed_again": 155040,
-            "compared": 132124
+            "back_ms": 1037,
+            "fed_again": 86496,
+            "compared": 73660
           },
           {
             "how": "removed",
-            "back_ms": 784,
-            "fed_again": 54672,
-            "compared": 46632
+            "back_ms": 793,
+            "fed_again": 112200,
+            "compared": 95700
           }
         ],
-        "answers": 10013,
+        "answers": 10513,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 1.495,
+        "longest_wait_s": 1.245,
         "ok": true
       },
       {
@@ -2525,279 +2474,258 @@
         "losses": [
           {
             "how": "kernel panic",
-            "back_ms": 4640,
-            "fed_again": 267,
-            "compared": 171
+            "back_ms": 1159,
+            "fed_again": 356,
+            "compared": 0
           },
           {
             "how": "hypervisor killed",
-            "back_ms": 809,
+            "back_ms": 670,
             "fed_again": 356,
             "compared": 0
           },
           {
             "how": "removed",
-            "back_ms": 342,
+            "back_ms": 721,
             "fed_again": 89,
             "compared": 0
           }
         ],
-        "answers": 798,
+        "answers": 1230,
         "broken": [],
         "wrong": [],
         "there": true,
-        "longest_wait_s": 4.632,
+        "longest_wait_s": 1.235,
         "ok": true
       }
     ],
     "setbacks": [
       {
         "machine": "redis",
-        "at": 1798826635631,
+        "at": 1798830490987,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826638702,
-        "what": "lost",
-        "why": "the machine does not answer"
+        "at": 1798830495700,
+        "what": "no-point",
+        "why": "the point could not be kept, and never becomes ready"
       },
       {
         "machine": "redis",
-        "at": 1798826642818,
+        "at": 1798830495708,
+        "what": "lost",
+        "why": "the machine stopped"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830497251,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "valkey",
-        "at": 1798826673540,
+        "at": 1798830528266,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "valkey",
-        "at": 1798826676270,
+        "at": 1798830532736,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "valkey",
-        "at": 1798826679484,
+        "at": 1798830535007,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "redis-tls",
-        "at": 1798826709272,
+        "at": 1798830561940,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis-tls",
-        "at": 1798826714367,
-        "what": "no-point",
-        "why": "the point could not be kept, and never becomes ready"
-      },
-      {
-        "machine": "redis-tls",
-        "at": 1798826714382,
+        "at": 1798830565958,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis-tls",
-        "at": 1798826718192,
+        "at": 1798830569953,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "memcached",
-        "at": 1798826747151,
+        "at": 1798830598404,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "memcached",
-        "at": 1798826750274,
+        "at": 1798830601102,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "memcached",
-        "at": 1798826754376,
+        "at": 1798830604914,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
         "machine": "postgres",
-        "at": 1798826796100,
+        "at": 1798830643509,
         "what": "no-point",
         "why": "the machine does not answer"
       },
       {
         "machine": "postgres",
-        "at": 1798826796119,
+        "at": 1798830643524,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "postgres",
-        "at": 1798826796606,
-        "what": "waiting",
-        "why": "the machine's worker, or init in the machine, does not answer"
-      },
-      {
-        "machine": "postgres",
-        "at": 1798826799192,
-        "what": "refused",
-        "point": "postgres-mydb12gz-47",
-        "paced": false,
-        "why": "connection 1 was open, and the point does not know it"
-      },
-      {
-        "machine": "postgres",
-        "at": 1798826802123,
+        "at": 1798830647023,
         "what": "no-point",
-        "why": "the point could not be kept, and never becomes ready"
+        "why": "the machine cannot do this in the phase it is in"
       },
       {
         "machine": "postgres",
-        "at": 1798826802138,
+        "at": 1798830647031,
         "what": "lost",
         "why": "the machine stopped"
       },
       {
         "machine": "postgres",
-        "at": 1798826804696,
+        "at": 1798830649321,
         "what": "no-point",
         "why": "no such machine"
       },
       {
         "machine": "postgres",
-        "at": 1798826804705,
+        "at": 1798830649328,
         "what": "lost",
         "why": "the machine was removed"
       },
       {
+        "machine": "postgres",
+        "at": 1798830668711,
+        "what": "little-room",
+        "left": 9261023232,
+        "every": 7743
+      },
+      {
         "machine": "mariadb",
-        "at": 1798826851390,
+        "at": 1798830693961,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "mariadb",
-        "at": 1798826856598,
+        "at": 1798830696856,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "mariadb",
+        "at": 1798830701412,
+        "what": "lost",
+        "why": "the machine was removed"
+      },
+      {
+        "machine": "mysql",
+        "at": 1798830762201,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "mysql",
+        "at": 1798830765270,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "mysql",
+        "at": 1798830769393,
+        "what": "lost",
+        "why": "the machine was removed"
+      },
+      {
+        "machine": "mongo",
+        "at": 1798830820096,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "mongo",
+        "at": 1798830823017,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "mongo",
+        "at": 1798830825876,
+        "what": "lost",
+        "why": "the machine was removed"
+      },
+      {
+        "machine": "node",
+        "at": 1798830859177,
+        "what": "no-point",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "node",
+        "at": 1798830859194,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "node",
+        "at": 1798830863891,
         "what": "no-point",
         "why": "the point could not be kept, and never becomes ready"
       },
       {
-        "machine": "mariadb",
-        "at": 1798826856612,
+        "machine": "node",
+        "at": 1798830863901,
         "what": "lost",
         "why": "the machine stopped"
       },
       {
-        "machine": "mariadb",
-        "at": 1798826861053,
-        "what": "lost",
-        "why": "the machine was removed"
-      },
-      {
-        "machine": "mysql",
-        "at": 1798826930160,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "mysql",
-        "at": 1798826934377,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "mysql",
-        "at": 1798826938541,
-        "what": "lost",
-        "why": "the machine was removed"
-      },
-      {
-        "machine": "mongo",
-        "at": 1798826993810,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "mongo",
-        "at": 1798826998449,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "mongo",
-        "at": 1798827000605,
-        "what": "lost",
-        "why": "the machine was removed"
-      },
-      {
         "machine": "node",
-        "at": 1798827036910,
-        "what": "no-point",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "node",
-        "at": 1798827036925,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "node",
-        "at": 1798827037432,
-        "what": "waiting",
-        "why": "the machine's worker, or init in the machine, does not answer"
-      },
-      {
-        "machine": "node",
-        "at": 1798827040030,
-        "what": "refused",
-        "point": "node-mydb68b0-57",
-        "paced": false,
-        "why": "connection 1 was open, and the point does not know it"
-      },
-      {
-        "machine": "node",
-        "at": 1798827043672,
+        "at": 1798830867281,
         "what": "no-point",
         "why": "gate ctl mark-end: the machine does not answer"
       },
       {
         "machine": "node",
-        "at": 1798827043683,
+        "at": 1798830867289,
         "what": "lost",
         "why": "the machine does not answer"
-      },
-      {
-        "machine": "node",
-        "at": 1798827046130,
-        "what": "lost",
-        "why": "the machine was removed"
       }
     ]
   },
   "safeguards": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "rows": [
       {
         "name": "The gate knows the machine's kernel by its sequence numbers",
         "without": "**Clients were told something wrong**",
-        "with": "1 of 1 not noticed, **8 connections broken**, **1,626 writes gone**, **1,620 tickets in the hands of someone else**"
+        "with": "1 of 1 not noticed, **8 connections broken**, **1,422 writes gone**, **1,416 tickets in the hands of someone else**"
       },
       {
         "name": "The copy's kernel is asked how far each connection is",
         "without": "Good copies were refused",
-        "with": "Back from 4 of 4 after 25.6 s at most, 4 copies refused, nobody was told anything wrong"
+        "with": "Back from 4 of 4 after 40.6 s at most, 10 copies refused, nobody was told anything wrong"
       },
       {
         "name": "One request is in the machine at a time",
@@ -2807,28 +2735,28 @@
       {
         "name": "What a copy says is compared with what the machine said",
         "without": "**Clients were told something wrong**",
-        "with": "Back from 4 of 4 after 1.8 s at most, **168 tickets in the hands of someone else**"
+        "with": "Back from 4 of 4 after 1.6 s at most, **150 tickets in the hands of someone else**"
       }
     ]
   },
   "workers": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:09:21.903Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:13:05.880Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "AMD EPYC 7763 64-Core Processor",
+      "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
       "processors": 4,
-      "memory_mib": 15983
+      "memory_mib": 15982
     },
     "software": "redis 7.4, nothing on disk",
     "workers": 3,
@@ -2842,128 +2770,24 @@
         "second": false,
         "from": "two",
         "to": "three",
-        "noticed_ms": 491,
-        "back_ms": 2616,
-        "point_age_ms": 3153,
+        "noticed_ms": 599,
+        "back_ms": 1952,
+        "point_age_ms": 2933,
         "refused_first": 0,
         "too_far_first": 0,
-        "fed_again": 158907,
-        "compared": 166792,
+        "fed_again": 107462,
+        "compared": 64113,
         "excused": 0,
-        "probe_ms": 5,
-        "replay_ms": 1461,
-        "down_ms": 2099,
+        "probe_ms": 2,
+        "replay_ms": 695,
+        "down_ms": 1324,
         "round_trip_us": null,
         "took": {
           "told": 6,
-          "cleared": 277,
-          "copied": 277,
-          "started": 632,
-          "caught_up": 2124
-        }
-      },
-      {
-        "how": "cut off from the network",
-        "why": "the machine does not answer",
-        "second": false,
-        "from": "three",
-        "to": "two",
-        "noticed_ms": 589,
-        "back_ms": 1518,
-        "point_age_ms": 850,
-        "refused_first": 0,
-        "too_far_first": 0,
-        "fed_again": 13002,
-        "compared": 21426,
-        "excused": 0,
-        "probe_ms": 3,
-        "replay_ms": 179,
-        "down_ms": 910,
-        "round_trip_us": null,
-        "took": {
-          "told": 5,
-          "cleared": 271,
-          "copied": 271,
-          "started": 727,
-          "caught_up": 930
-        }
-      },
-      {
-        "how": "killed",
-        "why": "the machine does not answer",
-        "second": false,
-        "from": "two",
-        "to": "three",
-        "noticed_ms": 501,
-        "back_ms": 2445,
-        "point_age_ms": 3238,
-        "refused_first": 0,
-        "too_far_first": 0,
-        "fed_again": 146157,
-        "compared": 390789,
-        "excused": 0,
-        "probe_ms": 3,
-        "replay_ms": 1313,
-        "down_ms": 1925,
-        "round_trip_us": null,
-        "took": {
-          "told": 5,
-          "cleared": 270,
-          "copied": 270,
-          "started": 609,
-          "caught_up": 1944
-        }
-      },
-      {
-        "how": "cut off from the network",
-        "why": "the machine does not answer",
-        "second": false,
-        "from": "three",
-        "to": "two",
-        "noticed_ms": 559,
-        "back_ms": 2721,
-        "point_age_ms": 3569,
-        "refused_first": 0,
-        "too_far_first": 0,
-        "fed_again": 164776,
-        "compared": 446584,
-        "excused": 0,
-        "probe_ms": 4,
-        "replay_ms": 1472,
-        "down_ms": 2144,
-        "round_trip_us": null,
-        "took": {
-          "told": 5,
-          "cleared": 278,
-          "copied": 278,
-          "started": 668,
-          "caught_up": 2162
-        }
-      },
-      {
-        "how": "killed",
-        "why": "the machine does not answer",
-        "second": false,
-        "from": "two",
-        "to": "three",
-        "noticed_ms": 531,
-        "back_ms": 1490,
-        "point_age_ms": 1148,
-        "refused_first": 0,
-        "too_far_first": 0,
-        "fed_again": 32306,
-        "compared": 87943,
-        "excused": 0,
-        "probe_ms": 2,
-        "replay_ms": 299,
-        "down_ms": 939,
-        "round_trip_us": null,
-        "took": {
-          "told": 5,
-          "cleared": 270,
-          "copied": 270,
-          "started": 638,
-          "caught_up": 958
+          "cleared": 276,
+          "copied": 276,
+          "started": 626,
+          "caught_up": 1352
         }
       },
       {
@@ -2973,31 +2797,135 @@
         "from": "three",
         "to": "two",
         "noticed_ms": 588,
-        "back_ms": 2837,
-        "point_age_ms": 4694,
+        "back_ms": 1445,
+        "point_age_ms": 1185,
         "refused_first": 0,
         "too_far_first": 0,
-        "fed_again": 167067,
-        "compared": 511094,
+        "fed_again": 27832,
+        "compared": 37545,
         "excused": 0,
-        "probe_ms": 4,
-        "replay_ms": 1553,
-        "down_ms": 2223,
+        "probe_ms": 3,
+        "replay_ms": 213,
+        "down_ms": 825,
+        "round_trip_us": null,
+        "took": {
+          "told": 6,
+          "cleared": 273,
+          "copied": 273,
+          "started": 609,
+          "caught_up": 857
+        }
+      },
+      {
+        "how": "killed",
+        "why": "the machine does not answer",
+        "second": false,
+        "from": "two",
+        "to": "three",
+        "noticed_ms": 507,
+        "back_ms": 1940,
+        "point_age_ms": 4040,
+        "refused_first": 0,
+        "too_far_first": 0,
+        "fed_again": 145623,
+        "compared": 342871,
+        "excused": 0,
+        "probe_ms": 2,
+        "replay_ms": 859,
+        "down_ms": 1414,
+        "round_trip_us": null,
+        "took": {
+          "told": 8,
+          "cleared": 274,
+          "copied": 274,
+          "started": 556,
+          "caught_up": 1433
+        }
+      },
+      {
+        "how": "cut off from the network",
+        "why": "the machine does not answer",
+        "second": false,
+        "from": "three",
+        "to": "two",
+        "noticed_ms": 581,
+        "back_ms": 1891,
+        "point_age_ms": 2921,
+        "refused_first": 0,
+        "too_far_first": 0,
+        "fed_again": 99766,
+        "compared": 260912,
+        "excused": 0,
+        "probe_ms": 2,
+        "replay_ms": 664,
+        "down_ms": 1280,
+        "round_trip_us": null,
+        "took": {
+          "told": 6,
+          "cleared": 273,
+          "copied": 273,
+          "started": 613,
+          "caught_up": 1309
+        }
+      },
+      {
+        "how": "killed",
+        "why": "the machine does not answer",
+        "second": false,
+        "from": "two",
+        "to": "three",
+        "noticed_ms": 586,
+        "back_ms": 2095,
+        "point_age_ms": 4389,
+        "refused_first": 0,
+        "too_far_first": 0,
+        "fed_again": 151446,
+        "compared": 434842,
+        "excused": 0,
+        "probe_ms": 2,
+        "replay_ms": 900,
+        "down_ms": 1480,
         "round_trip_us": null,
         "took": {
           "told": 5,
-          "cleared": 271,
-          "copied": 271,
-          "started": 665,
-          "caught_up": 2249
+          "cleared": 272,
+          "copied": 272,
+          "started": 579,
+          "caught_up": 1509
+        }
+      },
+      {
+        "how": "cut off from the network",
+        "why": "the machine does not answer",
+        "second": false,
+        "from": "three",
+        "to": "two",
+        "noticed_ms": 545,
+        "back_ms": 2043,
+        "point_age_ms": 4124,
+        "refused_first": 0,
+        "too_far_first": 0,
+        "fed_again": 135928,
+        "compared": 373080,
+        "excused": 0,
+        "probe_ms": 3,
+        "replay_ms": 890,
+        "down_ms": 1484,
+        "round_trip_us": null,
+        "took": {
+          "told": 5,
+          "cleared": 267,
+          "copied": 267,
+          "started": 591,
+          "caught_up": 1498
         }
       }
     ],
     "verdict": {
       "ok": true,
-      "answers": 65362,
-      "acknowledged_writes": 59420,
-      "counted": 27011,
+      "answers": 48002,
+      "acknowledged_writes": 43637,
+      "counted": 19836,
       "lost": 0,
       "forgotten": 0,
       "unanswered": 0,
@@ -3006,117 +2934,129 @@
       "broken": 0,
       "breaks": 0,
       "wrong": {},
-      "longest_wait_s": 2.707,
-      "answers_per_second": 981
+      "longest_wait_s": 2.019,
+      "answers_per_second": 876
     },
     "history": {
       "file": "workers.history.json.gz",
-      "sha256": "732ed11f8151ec35467b127833e27c4dc0ebf800f14df48ae87009d65bd1e7f8"
+      "sha256": "16686af77082a24279e4488075123787affb47669a38ef5b2e6a1e044cd69033"
     },
     "setbacks": [
       {
         "machine": "redis",
-        "at": 1798826896541,
+        "at": 1798830733022,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826911844,
+        "at": 1798830743797,
         "what": "lost",
         "why": "the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826916189,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "redis",
-        "at": 1798826930030,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "redis",
-        "at": 1798826937508,
-        "what": "lost",
-        "why": "the machine does not answer"
-      },
-      {
-        "machine": "redis",
-        "at": 1798826951499,
+        "at": 1798830748798,
         "what": "no-point",
-        "why": "gate ctl mark-end: the machine does not answer"
+        "why": "gate ctl mark-begin: the machine does not answer"
       },
       {
         "machine": "redis",
-        "at": 1798826951511,
+        "at": 1798830748809,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830761399,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830767201,
+        "what": "no-point",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830767213,
+        "what": "lost",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830777075,
+        "what": "no-point",
+        "why": "the machine does not answer"
+      },
+      {
+        "machine": "redis",
+        "at": 1798830777086,
         "what": "lost",
         "why": "the machine does not answer"
       }
     ]
   },
   "speed": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "about": {
-      "date": "2027-01-01T18:10:37.156Z",
-      "run": "53177046775.1",
+      "date": "2027-01-01T19:12:07.638Z",
+      "run": "53184993698.1",
       "virtax": "0.1.30",
       "build": "dba406df9d07b3d9",
       "gate": {
-        "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+        "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
         "changed": false,
-        "sha256": "baba21559bdab81cf470225f21cf3f632ee9e6cdf2d2968bfabd3ea484ac7583"
+        "sha256": "afd4bfb5ea4a32c010fc50e8452e68a141f2206789c4e64c7049302765462b03"
       },
       "kernel": "7.0.0-1024-azure",
       "kernel_in_the_machine": "6.18.66",
-      "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "processor": "AMD EPYC 9V45 96-Core Processor",
       "processors": 4,
-      "memory_mib": 15982
+      "memory_mib": 15983
     },
     "machine": "one CPU each, all on one worker",
-    "worker": "4 x INTEL(R) XEON(R) PLATINUM 8573C",
+    "worker": "4 x AMD EPYC 9V45 96-Core Processor",
     "rows": [
       {
         "way": "direct",
         "connections": 1,
         "pipeline": 1,
-        "requests_per_second": 11273.96,
-        "p50_ms": 0.079,
-        "p99_ms": 0.191,
+        "requests_per_second": 13642.57,
+        "p50_ms": 0.071,
+        "p99_ms": 0.167,
         "rounds": [
-          11273.96,
-          11396.01,
-          10604.45
+          13633.26,
+          14245.01,
+          13642.57
         ]
       },
       {
         "way": "direct",
         "connections": 8,
         "pipeline": 1,
-        "requests_per_second": 38684.72,
-        "p50_ms": 0.151,
-        "p99_ms": 0.327,
+        "requests_per_second": 34782.61,
+        "p50_ms": 0.167,
+        "p99_ms": 0.303,
         "rounds": [
-          38684.72,
-          36231.89,
-          44642.86
+          34782.61,
+          35778.18,
+          33167.5
         ]
       },
       {
         "way": "direct",
         "connections": 50,
         "pipeline": 1,
-        "requests_per_second": 44543.43,
-        "p50_ms": 0.623,
-        "p99_ms": 1.207,
+        "requests_per_second": 36832.41,
+        "p50_ms": 0.791,
+        "p99_ms": 1.159,
         "rounds": [
-          37105.75,
-          44543.43,
-          44642.86
+          33670.04,
+          36832.41,
+          38684.72
         ]
       },
       {
@@ -3124,220 +3064,220 @@
         "connections": 8,
         "pipeline": 16,
         "requests_per_second": 512820.5,
-        "p50_ms": 0.199,
-        "p99_ms": 0.367,
+        "p50_ms": 0.191,
+        "p99_ms": 0.511,
         "rounds": [
-          476190.47,
-          555555.56,
-          512820.5
+          512820.5,
+          526315.81,
+          500000
         ]
       },
       {
         "way": "strict",
         "connections": 1,
         "pipeline": 1,
-        "requests_per_second": 4405.29,
-        "p50_ms": 0.151,
-        "p99_ms": 1.607,
+        "requests_per_second": 6406.15,
+        "p50_ms": 0.143,
+        "p99_ms": 0.343,
         "rounds": [
-          4004,
-          4405.29,
-          4632.85
+          6406.15,
+          6441.22,
+          6347.19
         ]
       },
       {
         "way": "strict",
         "connections": 8,
         "pipeline": 1,
-        "requests_per_second": 9469.7,
-        "p50_ms": 0.799,
-        "p99_ms": 2.111,
+        "requests_per_second": 10400.42,
+        "p50_ms": 0.711,
+        "p99_ms": 2.007,
         "rounds": [
-          9385.26,
-          9675.86,
-          9469.7
+          10384.22,
+          10400.42,
+          10416.67
         ]
       },
       {
         "way": "strict",
         "connections": 50,
         "pipeline": 1,
-        "requests_per_second": 8554.32,
-        "p50_ms": 5.087,
-        "p99_ms": 23.455,
+        "requests_per_second": 10582.01,
+        "p50_ms": 4.511,
+        "p99_ms": 9.655,
         "rounds": [
-          8140.01,
-          8554.32,
-          8737.44
+          10582.01,
+          9995,
+          10723.86
         ]
       },
       {
         "way": "strict",
         "connections": 8,
         "pipeline": 16,
-        "requests_per_second": 139860.14,
-        "p50_ms": 0.863,
-        "p99_ms": 2.023,
+        "requests_per_second": 150375.94,
+        "p50_ms": 0.815,
+        "p99_ms": 1.359,
         "rounds": [
-          139860.14,
-          116279.06,
-          141843.97
+          151515.16,
+          150375.94,
+          143884.89
         ]
       },
       {
         "way": "queued",
         "connections": 1,
         "pipeline": 1,
-        "requests_per_second": 4527.96,
-        "p50_ms": 0.159,
-        "p99_ms": 1.615,
+        "requests_per_second": 6449.53,
+        "p50_ms": 0.143,
+        "p99_ms": 0.311,
         "rounds": [
-          4692.63,
-          4527.96,
-          3568.24
+          6397.95,
+          6449.53,
+          6598.48
         ]
       },
       {
         "way": "queued",
         "connections": 8,
         "pipeline": 1,
-        "requests_per_second": 14492.75,
-        "p50_ms": 0.503,
-        "p99_ms": 1.783,
-        "rounds": [
-          14492.75,
-          13559.32,
-          14673.51
-        ]
-      },
-      {
-        "way": "queued",
-        "connections": 50,
-        "pipeline": 1,
-        "requests_per_second": 14094.43,
-        "p50_ms": 3.423,
-        "p99_ms": 5.999,
-        "rounds": [
-          15003.75,
-          14094.43,
-          13063.36
-        ]
-      },
-      {
-        "way": "queued",
-        "connections": 8,
-        "pipeline": 16,
-        "requests_per_second": 190476.2,
-        "p50_ms": 0.615,
-        "p99_ms": 1.599,
-        "rounds": [
-          190476.2,
-          190476.2,
-          200000
-        ]
-      },
-      {
-        "way": "free",
-        "connections": 1,
-        "pipeline": 1,
-        "requests_per_second": 4220.3,
-        "p50_ms": 0.159,
-        "p99_ms": 1.607,
-        "rounds": [
-          4220.3,
-          4203.45,
-          4314.06
-        ]
-      },
-      {
-        "way": "free",
-        "connections": 8,
-        "pipeline": 1,
-        "requests_per_second": 14566.64,
+        "requests_per_second": 14880.95,
         "p50_ms": 0.495,
-        "p99_ms": 1.727,
+        "p99_ms": 1.551,
         "rounds": [
-          14255.17,
-          14749.26,
-          14566.64
+          14880.95,
+          15209.12,
+          14836.79
+        ]
+      },
+      {
+        "way": "queued",
+        "connections": 50,
+        "pipeline": 1,
+        "requests_per_second": 15723.27,
+        "p50_ms": 3.071,
+        "p99_ms": 4.543,
+        "rounds": [
+          15723.27,
+          15209.12,
+          15987.21
+        ]
+      },
+      {
+        "way": "queued",
+        "connections": 8,
+        "pipeline": 16,
+        "requests_per_second": 202020.2,
+        "p50_ms": 0.575,
+        "p99_ms": 1.807,
+        "rounds": [
+          185185.19,
+          202020.2,
+          222222.22
+        ]
+      },
+      {
+        "way": "free",
+        "connections": 1,
+        "pipeline": 1,
+        "requests_per_second": 6406.15,
+        "p50_ms": 0.143,
+        "p99_ms": 0.335,
+        "rounds": [
+          6402.05,
+          6406.15,
+          6591.96
+        ]
+      },
+      {
+        "way": "free",
+        "connections": 8,
+        "pipeline": 1,
+        "requests_per_second": 14727.54,
+        "p50_ms": 0.495,
+        "p99_ms": 1.479,
+        "rounds": [
+          14114.33,
+          14771.05,
+          14727.54
         ]
       },
       {
         "way": "free",
         "connections": 50,
         "pipeline": 1,
-        "requests_per_second": 15432.1,
-        "p50_ms": 3.207,
-        "p99_ms": 5.151,
+        "requests_per_second": 16420.36,
+        "p50_ms": 3.015,
+        "p99_ms": 4.215,
         "rounds": [
-          16313.21,
-          15432.1,
-          15432.1
+          15302.22,
+          16597.51,
+          16420.36
         ]
       },
       {
         "way": "free",
         "connections": 8,
         "pipeline": 16,
-        "requests_per_second": 190476.2,
-        "p50_ms": 0.623,
-        "p99_ms": 1.831,
+        "requests_per_second": 206185.56,
+        "p50_ms": 0.519,
+        "p99_ms": 1.543,
         "rounds": [
+          206185.56,
           196078.44,
-          190476.2,
-          188679.25
+          232558.12
         ]
       },
       {
         "way": "strict-sync",
         "connections": 1,
         "pipeline": 1,
-        "requests_per_second": 470.89,
-        "p50_ms": 1.431,
-        "p99_ms": 12.119,
+        "requests_per_second": 811.39,
+        "p50_ms": 0.639,
+        "p99_ms": 3.743,
         "rounds": [
-          450.57,
-          470.89,
-          477.29
+          814.7,
+          787.99,
+          811.39
         ]
       },
       {
         "way": "strict-sync",
         "connections": 8,
         "pipeline": 1,
-        "requests_per_second": 2288.33,
-        "p50_ms": 2.775,
-        "p99_ms": 13.255,
+        "requests_per_second": 3725.78,
+        "p50_ms": 1.511,
+        "p99_ms": 9.735,
         "rounds": [
-          2205.31,
-          2333.18,
-          2288.33
+          3755.87,
+          3725.78,
+          3570.15
         ]
       },
       {
         "way": "strict-sync",
         "connections": 50,
         "pipeline": 1,
-        "requests_per_second": 2271.69,
-        "p50_ms": 20.207,
-        "p99_ms": 55.167,
+        "requests_per_second": 3212.85,
+        "p50_ms": 9.583,
+        "p99_ms": 131.967,
         "rounds": [
-          2374.73,
-          2194.67,
-          2271.69
+          3212.85,
+          3367.57,
+          3162.56
         ]
       },
       {
         "way": "strict-sync",
         "connections": 8,
         "pipeline": 16,
-        "requests_per_second": 30075.19,
-        "p50_ms": 3.751,
-        "p99_ms": 11.575,
+        "requests_per_second": 63291.14,
+        "p50_ms": 1.911,
+        "p99_ms": 4.775,
         "rounds": [
-          28943.56,
-          30959.75,
-          30075.19
+          63291.14,
+          32840.72,
+          75757.58
         ]
       }
     ],
@@ -3679,12 +3619,12 @@
     ]
   },
   "tour": {
-    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53177046775",
-    "commit": "46f18f047d4d570eb1d63abd2cd54a7a4ed9cc36",
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+    "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
     "scenes": [
       {
         "name": "a counter in Redis, one connection, and three ways to lose the machine",
-        "totalLines": 319,
+        "totalLines": 312,
         "lines": [
           {
             "offsetMs": 0,
@@ -3692,385 +3632,380 @@
             "text": "kept: clients connect to 10.64.0.4"
           },
           {
-            "offsetMs": 725,
+            "offsetMs": 207,
             "who": "keeper",
-            "text": "point redis-mydax4ad-1, ready after 721 ms"
+            "text": "point redis-mydd8t1r-1, ready after 204 ms"
           },
           {
-            "offsetMs": 955,
+            "offsetMs": 508,
             "who": "client",
             "text": "1"
           },
           {
-            "offsetMs": 1007,
+            "offsetMs": 559,
             "who": "client",
             "text": "2"
           },
           {
-            "offsetMs": 1362,
+            "offsetMs": 919,
             "who": "client",
             "text": "9"
           },
           {
-            "offsetMs": 1871,
+            "offsetMs": 1430,
             "who": "client",
             "text": "19"
           },
           {
-            "offsetMs": 2378,
+            "offsetMs": 1940,
             "who": "client",
             "text": "29"
           },
           {
-            "offsetMs": 2886,
+            "offsetMs": 2450,
             "who": "client",
             "text": "39"
           },
           {
-            "offsetMs": 3395,
+            "offsetMs": 2960,
             "who": "client",
             "text": "49"
           },
           {
-            "offsetMs": 3902,
+            "offsetMs": 3471,
             "who": "client",
             "text": "59"
           },
           {
-            "offsetMs": 4137,
-            "who": "keeper",
-            "text": "point redis-mydax7do-2, ready after 126 ms"
-          },
-          {
-            "offsetMs": 4364,
+            "offsetMs": 3981,
             "who": "client",
-            "text": "68"
+            "text": "69"
           },
           {
-            "offsetMs": 4872,
+            "offsetMs": 4086,
+            "who": "keeper",
+            "text": "point redis-mydd8w57-2, ready after 72 ms"
+          },
+          {
+            "offsetMs": 4474,
             "who": "client",
             "text": "78"
           },
           {
-            "offsetMs": 5380,
+            "offsetMs": 4985,
             "who": "client",
             "text": "88"
           },
           {
-            "offsetMs": 5888,
+            "offsetMs": 5496,
             "who": "client",
             "text": "98"
           },
           {
-            "offsetMs": 6396,
+            "offsetMs": 6006,
             "who": "client",
             "text": "108"
           },
           {
-            "offsetMs": 6790,
+            "offsetMs": 6286,
             "who": "operator",
             "text": "echo c > /proc/sysrq-trigger"
           },
           {
-            "offsetMs": 7279,
+            "offsetMs": 6838,
             "who": "keeper",
             "text": "LOST: the machine does not answer"
           },
           {
-            "offsetMs": 7863,
+            "offsetMs": 7538,
             "who": "keeper",
-            "text": "BACK from redis-mydax7do-2, 3.3 s old, 563 ms after the loss was noticed: 728 bytes fed again, 292 compared"
+            "text": "BACK from redis-mydd8w57-2, 2.8 s old, 689 ms after the loss was noticed: 598 bytes fed again, 240 compared"
           },
           {
-            "offsetMs": 8043,
+            "offsetMs": 7675,
             "who": "keeper",
-            "text": "point redis-mydaxad0-3, ready after 169 ms"
+            "text": "point redis-mydd8yvn-3, ready after 117 ms"
           },
           {
-            "offsetMs": 8229,
+            "offsetMs": 8037,
             "who": "client",
             "text": "124"
           },
           {
-            "offsetMs": 8743,
+            "offsetMs": 8549,
             "who": "client",
             "text": "134"
           },
           {
-            "offsetMs": 9252,
+            "offsetMs": 9060,
             "who": "client",
             "text": "144"
           },
           {
-            "offsetMs": 9760,
+            "offsetMs": 9572,
             "who": "client",
             "text": "154"
           },
           {
-            "offsetMs": 10267,
+            "offsetMs": 10083,
             "who": "client",
             "text": "164"
           },
           {
-            "offsetMs": 10775,
+            "offsetMs": 10595,
             "who": "client",
             "text": "174"
           },
           {
-            "offsetMs": 11048,
+            "offsetMs": 10679,
             "who": "operator",
             "text": "kill -9 (the process that runs the machine)"
           },
           {
-            "offsetMs": 11593,
+            "offsetMs": 11242,
             "who": "keeper",
             "text": "LOST: the machine does not answer"
           },
           {
-            "offsetMs": 11853,
+            "offsetMs": 11580,
             "who": "keeper",
-            "text": "BACK from redis-mydaxad0-3, 3.7 s old, 245 ms after the loss was noticed: 832 bytes fed again, 378 compared"
+            "text": "BACK from redis-mydd8yvn-3, 3.7 s old, 323 ms after the loss was noticed: 806 bytes fed again, 366 compared"
           },
           {
-            "offsetMs": 11998,
+            "offsetMs": 11703,
             "who": "keeper",
-            "text": "point redis-mydaxdfz-4, ready after 129 ms"
+            "text": "point redis-mydd9201-4, ready after 100 ms"
           },
           {
-            "offsetMs": 12327,
+            "offsetMs": 11814,
+            "who": "client",
+            "text": "180"
+          },
+          {
+            "offsetMs": 12326,
             "who": "client",
             "text": "190"
           },
           {
-            "offsetMs": 12836,
+            "offsetMs": 12837,
             "who": "client",
             "text": "200"
           },
           {
-            "offsetMs": 13343,
+            "offsetMs": 13349,
             "who": "client",
             "text": "210"
           },
           {
-            "offsetMs": 13853,
+            "offsetMs": 13861,
             "who": "client",
             "text": "220"
           },
           {
-            "offsetMs": 14362,
+            "offsetMs": 14372,
             "who": "client",
             "text": "230"
           },
           {
-            "offsetMs": 14869,
-            "who": "client",
-            "text": "240"
-          },
-          {
-            "offsetMs": 15000,
+            "offsetMs": 14709,
             "who": "operator",
             "text": "the machine is stopped by force and removed"
           },
           {
-            "offsetMs": 15107,
+            "offsetMs": 14839,
             "who": "keeper",
             "text": "LOST: the machine was removed"
           },
           {
-            "offsetMs": 15296,
+            "offsetMs": 15068,
             "who": "keeper",
-            "text": "BACK from redis-mydaxdfz-4, 3.2 s old, 178 ms after the loss was noticed: 806 bytes fed again, 366 compared"
+            "text": "BACK from redis-mydd9201-4, 3.2 s old, 210 ms after the loss was noticed: 780 bytes fed again, 354 compared"
           },
           {
-            "offsetMs": 15423,
+            "offsetMs": 15198,
             "who": "keeper",
-            "text": "point redis-mydaxg3n-5, ready after 110 ms"
+            "text": "point redis-mydd94ou-5, ready after 108 ms"
           },
           {
-            "offsetMs": 15466,
+            "offsetMs": 15559,
             "who": "client",
             "text": "246"
           },
           {
-            "offsetMs": 15974,
+            "offsetMs": 16070,
             "who": "client",
             "text": "256"
           },
           {
-            "offsetMs": 16482,
+            "offsetMs": 16580,
             "who": "client",
             "text": "266"
           },
           {
-            "offsetMs": 16988,
+            "offsetMs": 17091,
             "who": "client",
             "text": "276"
           },
           {
-            "offsetMs": 17495,
+            "offsetMs": 17602,
             "who": "client",
             "text": "286"
           },
           {
-            "offsetMs": 18002,
+            "offsetMs": 18062,
+            "who": "client",
+            "text": "295"
+          },
+          {
+            "offsetMs": 18113,
             "who": "client",
             "text": "296"
           },
           {
-            "offsetMs": 18307,
+            "offsetMs": 18164,
             "who": "client",
-            "text": "302"
-          },
-          {
-            "offsetMs": 18358,
-            "who": "client",
-            "text": "303"
-          },
-          {
-            "offsetMs": 18408,
-            "who": "client",
-            "text": "304"
+            "text": "297"
           }
         ]
       },
       {
         "name": "a request that kills Redis, and its copy too",
-        "totalLines": 120,
+        "totalLines": 119,
         "lines": [
           {
             "offsetMs": 0,
             "who": "client",
-            "text": "305"
+            "text": "298"
           },
           {
             "offsetMs": 51,
             "who": "client",
-            "text": "306"
+            "text": "299"
           },
           {
             "offsetMs": 102,
             "who": "client",
-            "text": "307"
+            "text": "300"
           },
           {
-            "offsetMs": 152,
+            "offsetMs": 153,
+            "who": "client",
+            "text": "301"
+          },
+          {
+            "offsetMs": 511,
             "who": "client",
             "text": "308"
           },
           {
-            "offsetMs": 507,
-            "who": "client",
-            "text": "315"
-          },
-          {
-            "offsetMs": 1021,
-            "who": "client",
-            "text": "325"
-          },
-          {
-            "offsetMs": 1078,
+            "offsetMs": 964,
             "who": "keeper",
-            "text": "point redis-mydaxj70-6, ready after 215 ms"
+            "text": "point redis-mydd97sa-6, ready after 78 ms"
           },
           {
-            "offsetMs": 1469,
+            "offsetMs": 994,
+            "who": "client",
+            "text": "317"
+          },
+          {
+            "offsetMs": 1488,
             "who": "stranger",
             "text": "DEBUG SEGFAULT"
           },
           {
-            "offsetMs": 1702,
+            "offsetMs": 1748,
             "who": "keeper",
             "text": "LOST: nothing listens on port 6379 of the machine any more"
           },
           {
-            "offsetMs": 1981,
+            "offsetMs": 2093,
             "who": "keeper",
-            "text": "BACK from redis-mydaxj70-6, 0.8 s old, 254 ms after the loss was noticed: 159 bytes fed again, 66 compared"
+            "text": "BACK from redis-mydd97sa-6, 0.9 s old, 321 ms after the loss was noticed: 172 bytes fed again, 72 compared"
           },
           {
-            "offsetMs": 2151,
+            "offsetMs": 2235,
             "who": "keeper",
-            "text": "point redis-mydaxk2m-7, ready after 149 ms"
+            "text": "point redis-mydd98qm-7, ready after 113 ms"
           },
           {
-            "offsetMs": 2414,
+            "offsetMs": 2571,
             "who": "keeper",
-            "text": "LOST: the machine stopped. Was that you? It comes back all the same: pause it, or unkeep it first"
+            "text": "LOST: nothing listens on port 6379 of the machine any more"
           },
           {
-            "offsetMs": 2418,
+            "offsetMs": 2578,
             "who": "keeper",
-            "text": "TAKEN OUT: the machine died each time it had the request from 10.64.0.3:46694 that begins \"DEBUG SEGFAULT\\r\\n\""
+            "text": "TAKEN OUT: the machine died each time it had the request from 10.64.0.3:46446 that begins \"DEBUG SEGFAULT\\r\\n\""
           },
           {
-            "offsetMs": 4615,
+            "offsetMs": 4893,
             "who": "stranger",
             "text": "Connection reset by peer"
           },
           {
-            "offsetMs": 4629,
+            "offsetMs": 4895,
             "who": "keeper",
-            "text": "BACK from redis-mydaxj70-6, 1.6 s old, 2194 ms after the loss was noticed: 143 bytes fed again, 66 compared"
+            "text": "BACK from redis-mydd97sa-6, 1.7 s old, 2313 ms after the loss was noticed: 156 bytes fed again, 72 compared"
           },
           {
-            "offsetMs": 4690,
+            "offsetMs": 5005,
             "who": "client",
-            "text": "336"
+            "text": "329"
           },
           {
-            "offsetMs": 4780,
+            "offsetMs": 5018,
             "who": "keeper",
-            "text": "point redis-mydaxm44-8, ready after 133 ms"
+            "text": "point redis-mydd9awa-8, ready after 100 ms"
           },
           {
-            "offsetMs": 5150,
+            "offsetMs": 5467,
             "who": "client",
-            "text": "345"
+            "text": "338"
           },
           {
-            "offsetMs": 5660,
+            "offsetMs": 5982,
             "who": "client",
-            "text": "355"
+            "text": "348"
           },
           {
-            "offsetMs": 6168,
+            "offsetMs": 6494,
             "who": "client",
-            "text": "365"
+            "text": "358"
           },
           {
-            "offsetMs": 6676,
+            "offsetMs": 7006,
             "who": "client",
-            "text": "375"
+            "text": "368"
           },
           {
-            "offsetMs": 7184,
+            "offsetMs": 7517,
             "who": "client",
-            "text": "385"
+            "text": "378"
           },
           {
-            "offsetMs": 7692,
+            "offsetMs": 8028,
             "who": "client",
-            "text": "395"
+            "text": "388"
           },
           {
-            "offsetMs": 8200,
+            "offsetMs": 8539,
+            "who": "client",
+            "text": "398"
+          },
+          {
+            "offsetMs": 8845,
+            "who": "client",
+            "text": "404"
+          },
+          {
+            "offsetMs": 8896,
             "who": "client",
             "text": "405"
           },
           {
-            "offsetMs": 8555,
+            "offsetMs": 8900,
             "who": "client",
-            "text": "412"
-          },
-          {
-            "offsetMs": 8606,
-            "who": "client",
-            "text": "413"
-          },
-          {
-            "offsetMs": 8634,
-            "who": "client",
-            "text": "413 numbers on one connection, 0 missing or given twice"
+            "text": "405 numbers on one connection, 0 missing or given twice"
           }
         ]
       },
@@ -4084,92 +4019,92 @@
             "text": "kept: clients connect to 10.64.0.4"
           },
           {
-            "offsetMs": 1165,
+            "offsetMs": 466,
             "who": "keeper",
-            "text": "point postgres-myday2dd-1, ready after 1164 ms"
+            "text": "point postgres-mydd9rsg-1, ready after 465 ms"
           },
           {
-            "offsetMs": 1237,
+            "offsetMs": 553,
             "who": "operator",
             "text": "begin;"
           },
           {
-            "offsetMs": 1308,
+            "offsetMs": 639,
             "who": "psql",
             "text": "BEGIN"
           },
           {
-            "offsetMs": 2022,
+            "offsetMs": 1341,
             "who": "operator",
             "text": "create temp table cart (item text, price int);"
           },
           {
-            "offsetMs": 2084,
+            "offsetMs": 1409,
             "who": "psql",
             "text": "CREATE TABLE"
           },
           {
-            "offsetMs": 2804,
+            "offsetMs": 2124,
             "who": "operator",
             "text": "insert into cart values ('book', 12), ('lamp', 30);"
           },
           {
-            "offsetMs": 2814,
+            "offsetMs": 2139,
             "who": "psql",
             "text": "INSERT 0 2"
           },
           {
-            "offsetMs": 4163,
+            "offsetMs": 4095,
             "who": "keeper",
-            "text": "point postgres-myday5gp-2, ready after 154 ms"
+            "text": "point postgres-mydd9uvu-2, ready after 84 ms"
           },
           {
-            "offsetMs": 4167,
+            "offsetMs": 4099,
             "who": "operator",
             "text": "insert into cart values ('chair', 58);"
           },
           {
-            "offsetMs": 4181,
+            "offsetMs": 4120,
             "who": "psql",
             "text": "INSERT 0 1"
           },
           {
-            "offsetMs": 4900,
+            "offsetMs": 4830,
             "who": "operator",
             "text": "echo c > /proc/sysrq-trigger"
           },
           {
-            "offsetMs": 5399,
+            "offsetMs": 5336,
             "who": "keeper",
             "text": "LOST: the machine does not answer"
           },
           {
-            "offsetMs": 6021,
+            "offsetMs": 6000,
             "who": "keeper",
-            "text": "BACK from postgres-myday5gp-2, 1.4 s old, 603 ms after the loss was noticed: 44 bytes fed again, 22 compared"
+            "text": "BACK from postgres-mydd9uvu-2, 1.3 s old, 644 ms after the loss was noticed: 44 bytes fed again, 22 compared"
           },
           {
-            "offsetMs": 6185,
+            "offsetMs": 6119,
             "who": "keeper",
-            "text": "point postgres-myday70y-3, ready after 150 ms"
+            "text": "point postgres-mydd9wfj-3, ready after 103 ms"
           },
           {
-            "offsetMs": 6722,
+            "offsetMs": 6702,
             "who": "operator",
             "text": "select count(*), sum(price) from cart;"
           },
           {
-            "offsetMs": 6755,
+            "offsetMs": 6744,
             "who": "psql",
             "text": "3|100"
           },
           {
-            "offsetMs": 7477,
+            "offsetMs": 7458,
             "who": "operator",
             "text": "commit;"
           },
           {
-            "offsetMs": 7494,
+            "offsetMs": 7478,
             "who": "psql",
             "text": "COMMIT"
           }
@@ -4185,77 +4120,77 @@
             "text": "kept: clients connect to 10.64.0.4"
           },
           {
-            "offsetMs": 560,
+            "offsetMs": 192,
             "who": "keeper",
-            "text": "point shop-mydayck4-1, ready after 559 ms"
+            "text": "point shop-mydda2ee-1, ready after 190 ms"
           },
           {
-            "offsetMs": 4112,
+            "offsetMs": 4084,
             "who": "keeper",
-            "text": "point shop-mydayfnh-2, ready after 102 ms"
+            "text": "point shop-mydda5hq-2, ready after 74 ms"
           },
           {
-            "offsetMs": 4348,
+            "offsetMs": 4498,
             "who": "operator",
             "text": "redis-cli DBSIZE"
           },
           {
-            "offsetMs": 4356,
+            "offsetMs": 4507,
             "who": "redis",
             "text": "3000"
           },
           {
-            "offsetMs": 5256,
+            "offsetMs": 5407,
             "who": "operator",
             "text": "redis-cli FLUSHALL"
           },
           {
-            "offsetMs": 5268,
+            "offsetMs": 5419,
             "who": "redis",
             "text": "OK"
           },
           {
-            "offsetMs": 6168,
+            "offsetMs": 6320,
             "who": "operator",
             "text": "redis-cli DBSIZE"
           },
           {
-            "offsetMs": 6174,
+            "offsetMs": 6327,
             "who": "redis",
             "text": "0"
           },
           {
-            "offsetMs": 7075,
+            "offsetMs": 7227,
             "who": "operator",
             "text": "twincut rewind shop --before FLUSHALL"
           },
           {
-            "offsetMs": 7095,
+            "offsetMs": 7253,
             "who": "keeper",
             "text": "the gate's own machine started again, and the end of its log may be gone with that. The machine has all that clients were told and goes on. Connections broke, and the next point comes at once"
           },
           {
-            "offsetMs": 7097,
+            "offsetMs": 7257,
             "who": "keeper",
             "text": "LOST: it goes back to before \"FLUSHALL\""
           },
           {
-            "offsetMs": 7477,
+            "offsetMs": 7778,
             "who": "keeper",
-            "text": "BACK from shop-mydayfnh-2, 3.1 s old, 369 ms after the loss was noticed: 43024 bytes fed again, 5007 compared"
+            "text": "BACK from shop-mydda5hq-2, 3.2 s old, 515 ms after the loss was noticed: 43024 bytes fed again, 5007 compared"
           },
           {
-            "offsetMs": 7586,
+            "offsetMs": 7866,
             "who": "keeper",
-            "text": "point shop-mydayic0-3, ready after 101 ms"
+            "text": "point shop-mydda8eq-3, ready after 76 ms"
           },
           {
-            "offsetMs": 8179,
+            "offsetMs": 8482,
             "who": "operator",
             "text": "redis-cli DBSIZE"
           },
           {
-            "offsetMs": 8191,
+            "offsetMs": 8495,
             "who": "redis",
             "text": "3000"
           }
