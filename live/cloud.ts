@@ -220,6 +220,39 @@ export class Calls {
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** Markdown for the page of a workflow's run, or for the terminal if there is none. */
+export const show = (page: string): void => (process.env.GITHUB_STEP_SUMMARY ? fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${page}\n`) : console.log(page));
+export const table = (head: string[], rows: (string | number)[][]): string =>
+  [head, head.map((_, i) => (i && rows.every((r) => /^[\d*]/.test(String(r[i]))) ? "---:" : "---")), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
+
+/** What proof/check.py says. */
+export interface Verdict {
+  readonly ok: boolean;
+  readonly acknowledged_writes: number;
+  readonly counted: number;
+  readonly lost: number;
+  readonly forgotten: number | null;
+  readonly doubled: number;
+  readonly connections: number;
+  readonly broken: number;
+  readonly breaks: number;
+  readonly longest_wait_s: number;
+}
+
+export function verdictTable(v: Verdict): string {
+  const source = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${process.env.GITHUB_REPOSITORY ?? "devprashant19/TwinCut"}/blob/${process.env.GITHUB_SHA ?? "main"}`;
+  const rows = [
+    ["Writes that were acknowledged", v.acknowledged_writes.toLocaleString("en-US")],
+    ["of those, gone afterwards", `**${Math.max(v.lost, v.forgotten ?? 0)}**`],
+    ["Numbers given to two clients", `**${v.doubled}**`],
+    ["Connections broken", `**${v.breaks}**, of ${v.connections} clients`],
+    ["Longest wait for an answer", `${v.longest_wait_s.toFixed(1)} s`],
+  ];
+  return `${table(["What the clients were told", ""], rows)}
+
+**${v.ok ? "Passed" : "Failed"}.** This was judged by [\`proof/check.py\`](${source}/proof/check.py) from what the clients wrote down. It knows nothing of TwinCut, and asks whether one server, asked every question once, could have given these answers.`;
+}
+
 export function save(name: string, evidence: object): void {
   const dir = new URL("../evidence/live/", import.meta.url);
   fs.mkdirSync(dir, { recursive: true });

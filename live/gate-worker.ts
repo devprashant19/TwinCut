@@ -11,7 +11,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { KeeperEvent } from "@twincut/keeper";
-import { Calls, Cloud, MIB, save, sleep, Watched } from "./cloud.js";
+import { Calls, Cloud, MIB, save, show, sleep, verdictTable, Watched, type Verdict } from "./cloud.js";
 
 const apart = process.argv[2] === "servers";
 const script = fileURLToPath(new URL(apart ? "servers.sh" : "cluster.sh", import.meta.url));
@@ -85,7 +85,7 @@ try {
   console.log((await load).out);
   const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
   console.log(checked.out, checked.err);
-  const verdict = JSON.parse(checked.out) as { ok: boolean };
+  const verdict = JSON.parse(checked.out) as Verdict;
   const [gate] = await cloud.client.machine.list({ name: "redis-gate" });
   const dead = calls.first(gateOn, "dead", at);
   save(`${apart ? "servers" : "workers"}-gate`, {
@@ -102,6 +102,12 @@ try {
     new_point_ms: point.at - at,
     verdict,
   });
+  show(`# The worker with the gate was lost as well
+
+The gate was on \`${gateOn}\`, and that server was ${apart ? "reset" : "killed"}. Redis ran on, on \`${machineOn}\`. After ${((put.at - at) / 1000).toFixed(1)} s there was a new gate on \`${gate?.on}\`, at the old address. Here the clients connect again when their connection breaks.
+
+${verdictTable(verdict)}
+`);
   code = verdict.ok ? 0 : 1;
 } catch (error) {
   console.error(error);

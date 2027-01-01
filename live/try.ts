@@ -4,9 +4,8 @@
  *
  *   live/install.sh && tsx live/try.ts [LOSS]     (kernel panic, hypervisor killed, removed, reset; all if none is named)
  */
-import fs from "node:fs";
 import { inWords } from "../apps/cli/src/keep.js";
-import { Cloud, DEATHS, MIB, save, sleep, Watched, type Death } from "./cloud.js";
+import { Cloud, DEATHS, MIB, save, show, sleep, table, verdictTable, Watched, type Death, type Verdict } from "./cloud.js";
 
 const CLIENTS = 8;
 const WAYS: Record<Death, string> = {
@@ -18,10 +17,6 @@ const WAYS: Record<Death, string> = {
 /** What a client wrote down when it was told an answer. Times are in seconds. */
 interface Told { readonly ask: readonly string[]; readonly answer: unknown; readonly told: number }
 interface Loss { readonly how: Death; readonly at: number; readonly point_at: number; readonly back_at: number }
-interface Verdict { ok: boolean; acknowledged_writes: number; counted: number; lost: number; forgotten: number; doubled: number; broken: number; connections: number; longest_wait_s: number; wrong: object }
-
-/** Where this commit is to be read. */
-const source = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${process.env.GITHUB_REPOSITORY ?? "devprashant19/TwinCut"}/blob/${process.env.GITHUB_SHA ?? "main"}`;
 
 const wanted = process.argv[2] ?? "";
 const ways = DEATHS.filter((d) => d === wanted);
@@ -29,8 +24,6 @@ if (ways.length === 0) ways.push(...DEATHS);
 
 const n = (x: number) => x.toLocaleString("en-US");
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 23);
-const table = (head: string[], rows: (string | number)[][]) => [head, head.map((_, i) => (i && rows.every((r) => /^[\d*]/.test(String(r[i]))) ? "---:" : "---")), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
-const show = (page: string) => (process.env.GITHUB_STEP_SUMMARY ? fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, page + "\n") : console.log(page));
 
 /** The longest time around a loss in which no client was told a number, the numbers on both sides, and what had been written since the point. */
 function pause(history: readonly Told[], loss: Loss) {
@@ -54,18 +47,7 @@ ${table(
 
 An ordinary restore of the same points would have forgotten the writes in the last column, after the clients were told that they are stored, and broken every connection. Here is what became of them:
 
-${table(
-  ["What the clients were told", ""],
-  [
-    ["Writes that were acknowledged", n(v.acknowledged_writes)],
-    ["of those, gone afterwards", `**${n(Math.max(v.lost, v.forgotten))}**`],
-    ["Numbers given to two clients", `**${n(v.doubled)}**`],
-    ["Connections broken", `**${v.broken}** of ${v.connections}`],
-    ["Longest wait for an answer", `${v.longest_wait_s.toFixed(1)} s`],
-  ],
-)}
-
-**${v.ok ? "Passed" : "Failed"}.** This was judged by [\`proof/check.py\`](${source}/proof/check.py) from what the clients wrote down. It knows nothing of TwinCut, and asks whether one server, asked every question once, could have given these answers.
+${verdictTable(v)}
 
 ## The first loss, step by step
 

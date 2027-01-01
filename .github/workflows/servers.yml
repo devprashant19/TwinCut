@@ -1,8 +1,9 @@
 name: Separate servers
 
-# Each job here is a server of its own: one has the control node and the storage pool, the others are workers of one
-# Virtax cluster. The job on ctl takes workers away while clients are connected: one is cut off, one is reset, one is
-# powered off, and at last the one with the gate is reset. It needs no secret and no account.
+# Each "server" here is a runner of its own, and four of them become one Virtax cluster: one has the control node and
+# the storage pool, three are workers. Clients are connected to a Redis that TwinCut keeps, and its worker is taken
+# away three times: cut off from the network, reset, powered off. At last the worker with the gate is reset.
+# It needs no secret and no account.
 on:
   workflow_dispatch:
   push:
@@ -15,15 +16,16 @@ permissions:
 
 jobs:
   server:
-    name: ${{ matrix.server }}
+    name: server ${{ matrix.server }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
-    # A worker that loses its power takes its job with it, and GitHub calls that a failure. The job on ctl decides.
-    continue-on-error: ${{ matrix.server != 'ctl' }}
+    timeout-minutes: 20
+    # A server that loses its power takes its job with it, and GitHub calls that a failure. The last job decides.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        server: [ctl, one, two, three]
+        # Two are spare: not every runner can be reached by the others.
+        server: [1, 2, 3, 4, 5, 6]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -35,44 +37,58 @@ jobs:
           name: card-${{ github.run_attempt }}-${{ matrix.server }}
           path: ~/virtax-servers/${{ matrix.server }}.json
           retention-days: 1
+      - name: Read the cards of all, and take a role
+        id: role
+        run: ./live/servers.sh role 6
 
-      - if: matrix.server == 'ctl'
+      - if: steps.role.outputs.name == 'ctl'
         uses: pnpm/action-setup@v4
-      - if: matrix.server == 'ctl'
+      - if: steps.role.outputs.name == 'ctl'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - if: matrix.server == 'ctl'
+      - if: steps.role.outputs.name == 'ctl'
         name: Build TwinCut
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter '@twincut/cli...' build
           pnpm gate
 
-      - name: Join the others
+      - if: steps.role.outputs.name != 'spare'
+        name: Join the others
         run: ./live/servers.sh meet
-      - if: matrix.server != 'ctl'
+      - if: contains(fromJSON('["one", "two", "three"]'), steps.role.outputs.name)
         name: Be a worker until ctl is done, or takes the power away
         run: ./live/servers.sh stay
 
-      - if: matrix.server == 'ctl'
+      - if: steps.role.outputs.name == 'ctl'
         name: Make one cluster of them
         run: ./live/servers.sh up
-      - if: matrix.server == 'ctl'
+      - if: steps.role.outputs.name == 'ctl'
         name: Lose the workers that the machine is on
         run: pnpm tsx live/workers.ts 3 servers
-      - if: matrix.server == 'ctl'
+      - if: steps.role.outputs.name == 'ctl'
         name: Lose the worker that the gate is on
         run: pnpm tsx live/gate-worker.ts servers
-      - if: always() && matrix.server == 'ctl'
+      - if: always() && steps.role.outputs.name == 'ctl'
         name: Let the workers go
         run: ./live/servers.sh done
-      - if: always() && matrix.server == 'ctl'
+      - if: always() && steps.role.outputs.name == 'ctl'
         uses: actions/upload-artifact@v4
         with:
           name: evidence
-          path: |
-            evidence/live/servers.json
-            evidence/live/servers-gate.json
+          path: evidence/live/servers*.json
           if-no-files-found: ignore
+
+  verdict:
+    needs: server
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: evidence
+      - name: Both tests came to their end, and nobody was told anything wrong
+        run: jq -es 'length == 2 and all(.verdict.ok)' servers.json servers-gate.json

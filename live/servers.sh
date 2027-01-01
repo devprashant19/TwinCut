@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # A Virtax cluster of servers that are really apart: one with the control node and the pool, and workers. It is made
 # for the runners of GitHub, which nobody can reach from outside. So they first join an encrypted network of their
-# own, over a way through the firewalls that link.py finds. The servers are changed for good.
+# own, over a way through the firewalls that link.py finds. Not every runner has one, so a few more than it takes are
+# asked, and the first that have get the roles. The servers are changed for good.
 #
 #   on each server:
-#   live/servers.sh card NAME     its keys, and the card by which the others find it (NAME is ctl, one, two or three)
-#   live/servers.sh meet          waits for the cards of the others, and joins the network
+#   live/servers.sh card N        its keys, and the card by which the others find it
+#   live/servers.sh role N        reads the cards of N servers, and says which one this is: ctl, one, two, three or spare
+#   live/servers.sh meet          joins the network, once the others do too
 #   on each worker:
 #   live/servers.sh stay          is there until ctl is done with it
 #   on ctl:
@@ -21,44 +23,57 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/shared.sh"
 work=${VIRTAX_WORK:-$HOME/virtax-servers}
 dead_after=${DEAD_AFTER:-}
-read -ra workers <<< "${WORKERS:-one two three}"
+workers=(one two three)
 servers=(ctl "${workers[@]}")
 
-mkdir -p "$work/cards"; cd "$work"
-me=${2:-}; [ "${1:-}" = card ] || me=$(cat me)
-others=(); for s in "${servers[@]}"; do [ "$s" = "$me" ] || others+=("$s"); done
-on() { local s=$1; shift; ssh "${at[$s]}" "$@"; }
+mkdir -p "$work/all" "$work/cards"; cd "$work"
+on() { local s=$1; shift; ssh -o ConnectTimeout=5 "${at[$s]}" "$@"; }
 
 case ${1:-} in
 card)
-  echo "$me" > me
+  echo "$2" > number
   sudo apt-get install -y -qq wireguard-tools >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq wireguard-tools >/dev/null; }
   (umask 077; wg genkey > key)
   mkdir -p ~/.ssh; chmod 700 ~/.ssh; chmod go-w ~
   [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
   jq -n --arg key "$(wg pubkey < key)" --arg host "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" \
-    --arg ssh "$(cat ~/.ssh/id_ed25519.pub)" '$ARGS.named' > "$me.json"
+    --arg ssh "$(cat ~/.ssh/id_ed25519.pub)" '$ARGS.named' > "$2.json"
   # It goes on in the background, since the way out that it found is closed when nothing is sent there.
-  (python3 "$here/link.py" --me "$me" --card "$me.json" --cards cards "${others[@]}" > ways.new && mv ways.new ways) >/dev/null 2> link.log &
+  (python3 "$here/link.py" --me "$2" --card "$2.json" --cards cards --others ${#workers[@]} > ways.new && mv ways.new ways) >/dev/null 2> link.log &
   echo $! > link.pid
-  timeout 30 sh -c "until grep -q doors $me.json; do sleep 0.1; done" || { cat link.log >&2; exit 1; }
+  timeout 30 sh -c "until grep -q doors $2.json; do sleep 0.1; done" || { cat link.log >&2; exit 1; }
+  ;;
+
+role)
+  # The cards are artifacts of this run. Everyone reads them in the same order, and so comes to the same end.
+  me=$(cat number); mine=spare; free=("${servers[@]}")
+  for n in $(seq "$2"); do
+    for _ in $(seq 60); do
+      [ ! -e "all/$n.json" ] || break
+      id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=card-$GITHUB_RUN_ATTEMPT-$n" --jq '.artifacts[0].id // empty') || true
+      [ -n "$id" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$n.zip" && unzip -qod all "$n.zip" || sleep 3
+    done
+    case $(jq .steady "all/$n.json" 2>/dev/null) in
+    true) ;;
+    false) echo "server $n is seen at another port by everyone it speaks to"; continue ;;
+    *) echo "server $n has left no card"; continue ;;
+    esac
+    name=${free[0]}; free=("${free[@]:1}")
+    echo "server $n is $name"; echo "$name $n" >> roles; cp "all/$n.json" "$name.json"
+    if [ "$n" = "$me" ]; then mine=$name; else cp "all/$n.json" cards/.new; mv cards/.new "cards/$n.json"; fi
+    [ ${#free[@]} -gt 0 ] || break
+  done
+  [ ${#free[@]} = 0 ] || { echo "not enough servers that the others can find: run it again" >&2; exit 1; }
+  echo "$mine" > me; [ -z "${GITHUB_OUTPUT:-}" ] || echo "name=$mine" >> "$GITHUB_OUTPUT"
+  [ "$mine" != spare ] || kill "$(cat link.pid)"
   ;;
 
 meet)
-  # The cards are artifacts of this run.
-  run=repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+  me=$(cat me)
   until [ -e ways ]; do
     kill -0 "$(cat link.pid)" 2>/dev/null || [ -e ways ] || { cat link.log >&2; exit 1; }
-    gh api "$run/artifacts?per_page=100" --jq '.artifacts[] | "\(.name) \(.id)"' > list || true
-    for s in "${others[@]}"; do
-      id=$(awk -v card="card-$GITHUB_RUN_ATTEMPT-$s" '$1 == card {print $2}' list)
-      if [ -n "$id" ] && [ ! -e "cards/$s.json" ]; then
-        gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$s.zip" && unzip -qo "$s.zip" && mv "$s.json" cards/ || true
-      fi
-    done
-    sleep 4
+    sleep 0.5
   done
-  cat link.log
 
   # A packet between two machines has up to 1450 bytes, and Virtax puts 50 around it. That is more than fits in
   # here, so the kernel cuts it in two before it is encrypted, and none is cut on its way through the internet.
@@ -72,10 +87,10 @@ MTU = 1420
 PostUp = sysctl -qw net.ipv4.conf.all.rp_filter=2
 PostUp = iptables -I FORWARD -s 10.64.0.0/10 -j ACCEPT; iptables -I FORWARD -d 10.64.0.0/10 -j ACCEPT
 E
-  while read -r s door; do cat <<E
+  while read -r n door; do s=$(awk -v n="$n" '$2 == n {print $1}' roles); cat <<E
 [Peer]
 # $s
-PublicKey = $(jq -r .key "cards/$s.json")
+PublicKey = $(jq -r .key "$s.json")
 AllowedIPs = ${at[$s]}/32
 Endpoint = $door
 PersistentKeepalive = 5
@@ -85,12 +100,12 @@ E
   sudo systemctl enable -q --now wg-quick@mesh
 
   # Only ctl may log in, and it knows whom to expect.
-  cp "$me.json" cards/
-  jq -r .ssh cards/ctl.json >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys
-  for s in "${servers[@]}"; do echo "${at[$s]} $(jq -r .host "cards/$s.json")"; done >> ~/.ssh/known_hosts
-  printf 'Host 172.30.0.*\n  User %s\n  ConnectTimeout 5\n  ServerAliveInterval 2\n' "$USER" >> ~/.ssh/config; chmod 600 ~/.ssh/config
+  jq -r .ssh ctl.json >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys
+  for s in "${servers[@]}"; do echo "${at[$s]} $(jq -r .host "$s.json")"; done >> ~/.ssh/known_hosts
+  printf 'Host 172.30.0.*\n  User %s\n  ServerAliveInterval 2\n' "$USER" >> ~/.ssh/config; chmod 600 ~/.ssh/config
   sudo systemctl start ssh
-  for s in "${others[@]}"; do
+  for s in "${servers[@]}"; do
+    [ "$s" != "$me" ] || continue
     timeout 60 sh -c "until ping -qc 1 -W 1 ${at[$s]} >/dev/null; do :; done" || { echo "no packet comes back from $s" >&2; exit 1; }
     echo "$me to $s: $(ping -qc 10 -i 0.2 "${at[$s]}" | tail -1)"
   done
@@ -100,7 +115,7 @@ E
 
 stay)
   # When ctl is gone, there is nobody to wait for.
-  ctl=$(jq -r .key cards/ctl.json)
+  ctl=$(jq -r .key ctl.json)
   until [ -e done ]; do
     heard=$(sudo wg show mesh latest-handshakes | awk -v key="$ctl" '$1 == key {print $2}')
     [ $(($(date +%s) - heard)) -lt 400 ] || { echo "ctl has said nothing for a while" >&2; exit 1; }
@@ -140,7 +155,7 @@ kill | off)
   ;;
 
 cut)
-  key=$(jq -r .key "cards/$2.json")
+  key=$(jq -r .key "$2.json")
   for s in "${servers[@]}"; do
     [ "$s" = "$2" ] || on "$s" "sudo sh -c 'umask 077; wg showconf mesh > /run/mesh.before; wg set mesh peer $key remove'" &
   done
@@ -157,5 +172,5 @@ done)
   for s in "${workers[@]}"; do on "$s" "touch $work/done" || echo "$s is gone"; done
   ;;
 
-*) echo "card, meet, stay, up, who, kill, off, cut, join or done?" >&2; exit 2 ;;
+*) echo "card, role, meet, stay, up, who, kill, off, cut, join or done?" >&2; exit 2 ;;
 esac

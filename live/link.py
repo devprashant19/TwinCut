@@ -6,18 +6,20 @@ has the cards of the others, all send to each other at once: each firewall takes
 what went out. WireGuard gets the same port afterwards. What it needs is printed: for each server, its name and
 the address at which it answered.
 
-    link.py --me ctl --card mine.json --cards DIRECTORY one two three
+That takes a firewall that shows a port to everybody under one number. Some give it a new number for each
+destination, which nobody else can know. The card says so ("steady": false), and such a server is of no use here.
+
+    link.py --me 1 --card mine.json --cards DIRECTORY --others 3
 """
-import argparse, json, os, secrets, socket, struct, sys, time
+import argparse, glob, json, os, secrets, socket, struct, sys, time
 
 STUN = [("stun.l.google.com", 19302), ("stun.cloudflare.com", 3478)]
 MAGIC = 0x2112A442
 
 p = argparse.ArgumentParser()
 p.add_argument("--me", required=True); p.add_argument("--port", type=int, default=51820)
-p.add_argument("--card", required=True, help="gets the addresses of this server"); p.add_argument("--cards", required=True, help="where the others' cards come in")
+p.add_argument("--card", required=True, help="gets the addresses of this server"); p.add_argument("--cards", required=True, help="where the others' cards come in, as NAME.json"); p.add_argument("--others", type=int, required=True, help="how many there will be")
 p.add_argument("--patience", type=float, default=420); p.add_argument("--stun", nargs="+", help="HOST:PORT")
-p.add_argument("others", nargs="+")
 a = p.parse_args()
 
 def address(text):
@@ -64,8 +66,8 @@ for _ in range(10):
         if len(outside) == len(servers): break
     if len(outside) == len(servers): break
 if not outside: sys.exit("no STUN server answers")
-if len(set(outside.values())) > 1: print("this server is seen at another port by everyone it speaks to", file=sys.stderr)
-card = {**json.load(open(a.card)), "doors": sorted(set(outside.values())) + [f"{inside()}:{a.port}"]}
+seen = sorted(set(outside.values()))
+card = {**json.load(open(a.card)), "doors": [*seen, f"{inside()}:{a.port}"], "steady": len(seen) == 1 and len(outside) == len(servers)}
 with open(a.card + ".new", "w") as f: json.dump(card, f)
 os.rename(a.card + ".new", a.card)
 
@@ -74,10 +76,10 @@ end, asked, done = time.monotonic() + a.patience, 0, None
 # The others may need a little longer to hear that this one heard them.
 while done is None or time.monotonic() < done + 3:
     now = time.monotonic()
-    if now > end: sys.exit(f"no way to {', '.join(sorted(set(a.others) - met))}. Cards came from {', '.join(cards) or 'nobody'}, packets from {', '.join(way) or 'nobody'}")
-    for name in a.others:
-        if name not in cards and os.path.exists(f"{a.cards}/{name}.json"): cards[name] = json.load(open(f"{a.cards}/{name}.json"))
-        for door in [way[name]] if name in way else cards.get(name, {}).get("doors", []):
+    if now > end: sys.exit(f"{len(met)} of {a.others} were met. Cards came from {', '.join(cards) or 'nobody'}, packets from {', '.join(way) or 'nobody'}")
+    for file in glob.glob(f"{a.cards}/*.json"): cards.setdefault(os.path.basename(file)[:-5], json.load(open(file)))
+    for name in cards:
+        for door in [way[name]] if name in way else cards[name]["doors"]:
             send(s, f"link {a.me} {int(name in way)}".encode(), address(door))
     # A door that nothing goes through is closed after a while.
     if now > asked + 10:
@@ -87,5 +89,5 @@ while done is None or time.monotonic() < done + 3:
         if len(words) != 3 or words[0] != "link" or words[1] not in cards: continue
         way.setdefault(words[1], f"{at[0]}:{at[1]}")
         if words[2] == "1": met.add(words[1])
-    if done is None and met == set(a.others): done = time.monotonic()
-for name in a.others: print(name, way[name])
+    if done is None and len(met) == a.others: done = time.monotonic()
+for name in way: print(name, way[name])

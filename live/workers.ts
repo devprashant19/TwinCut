@@ -9,7 +9,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { NodeName } from "virtax";
-import { Calls, Cloud, MIB, save, sleep, Watched } from "./cloud.js";
+import { Calls, Cloud, MIB, save, show, sleep, table, verdictTable, Watched, type Verdict } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 4);
 const apart = process.argv[3] === "servers";
@@ -19,7 +19,27 @@ const cluster = (what: Loss | "join", worker: NodeName) => execFileSync(script, 
 const LOST: Record<Loss, string> = { kill: apart ? "reset at once" : "killed", cut: "cut off from the network", off: "powered off for good" };
 const loss = (i: number): Loss => (!apart ? (i % 2 ? "cut" : "kill") : i === rounds - 1 ? "off" : i % 2 ? "kill" : "cut");
 /** What tells the servers apart. After a reset, a server has another boot id. */
-const who = (): object => (apart ? (JSON.parse(execFileSync(script, ["who"], { encoding: "utf8" })) as object) : {});
+interface Server { name: string; gone?: true; place: string; hardware: string; boot_id: string; up_since: string; kernel: string; processor: string; processors: number; round_trip_ms: Record<string, number> }
+const who = (): Server[] => (apart ? (JSON.parse(execFileSync(script, ["who"], { encoding: "utf8" })) as Server[]) : []);
+interface Round { how: string; from: NodeName; to: NodeName | undefined; noticed_ms: number; back_ms: number; point_age_ms: number; took: object; worker_dead_ms?: number; worker_alive_ms?: number }
+
+const s = (ms: number | undefined) => (ms === undefined ? "" : `${(ms / 1000).toFixed(1)} s`);
+const page = (servers: Server[], lost: Round[], v: Verdict) => `# ${v.ok ? "Whole servers were taken away under Redis, and its clients saw a pause" : "The clients were told something wrong"}
+
+One Virtax cluster on ${servers.length} servers. \`ctl\` has the control node and the storage pool, the others are workers. Redis runs on one of them with nothing on disk, and its gate and its clients on another:
+
+${table(
+  ["Server", "Where", "Hardware", "Processor", "Round trip to the others"],
+  servers.map((w) => [w.name, w.place, `\`${w.hardware}\``, `${w.processors} x ${w.processor}`, Object.entries(w.round_trip_ms).map(([to, ms]) => `${to} ${ms.toFixed(1)} ms`).join(", ")]),
+)}
+
+${table(
+  ["What happened to the worker", "Redis was on", "It came back on", "after", "from a point that was", "Virtax called the worker dead after", "The worker was back after"],
+  lost.map((l) => [l.how, l.from, l.to ?? "", s(l.back_ms), `${s(l.point_age_ms)} old`, s(l.worker_dead_ms), s(l.worker_alive_ms)]),
+)}
+
+${verdictTable(v)}
+`;
 const cloud = await Cloud.open("workers");
 let code = 1;
 try {
@@ -39,7 +59,7 @@ try {
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(3000);
-  const lost: object[] = [];
+  const lost: Round[] = [];
   for (let i = 0; i < rounds; i++) {
     const how = loss(i);
     await sleep(1000 + Math.random() * 3000);
@@ -53,13 +73,13 @@ try {
     const { gate: figures, age, took, to } = back.recovery;
     // One that was reset may be back before anyone calls it dead.
     const dead = calls.first(from, "dead", at);
-    const round = { how: LOST[how], from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took, ...(dead ? { worker_dead_ms: dead - at } : {}) };
+    const round: Round = { how: LOST[how], from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took, ...(dead ? { worker_dead_ms: dead - at } : {}) };
     lost.push(round);
     if (to === from || to === gate) throw new Error(`the machine came back on ${to}`);
     if (how !== "off") {
       // The one that was cut off still runs the old machine when it returns.
       cluster("join", from);
-      if (dead) Object.assign(round, { worker_alive_ms: (await calls.wait(from, "alive", dead)) - at });
+      if (dead) round.worker_alive_ms = (await calls.wait(from, "alive", dead)) - at;
     }
     await kept.next("point", back.at);
   }
@@ -71,10 +91,11 @@ try {
   const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
   console.log(checked.out, checked.err);
   if (!checked.out) throw new Error(`the checker ended with ${checked.code}`);
-  const verdict = JSON.parse(checked.out) as { ok: boolean };
+  const verdict = JSON.parse(checked.out) as Verdict;
   const servers = apart ? { servers: before, servers_afterwards: who() } : {};
   save(apart ? "servers" : "workers", { software: "redis 7.4, nothing on disk", virtax: nodes[0]?.build, workers: nodes.length, dead_after_s: Number(process.env.DEAD_AFTER), asked_for: rounds, rounds: lost, verdict, ...servers });
   console.table(lost.map((l) => ({ ...l, took: undefined })));
+  if (apart) show(page(before, lost, verdict));
   calls.stop();
   await kept.stop();
   code = verdict.ok ? 0 : 1;
