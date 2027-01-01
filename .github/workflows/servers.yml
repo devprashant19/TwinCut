@@ -24,8 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Two are spare: not every runner can be reached by the others.
-        server: [1, 2, 3, 4, 5, 6]
+        # Three are spare: not every runner can be reached by the others, and their processors differ.
+        server: [1, 2, 3, 4, 5, 6, 7]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -39,7 +39,7 @@ jobs:
           retention-days: 1
       - name: Read the cards of all, and take a role
         id: role
-        run: ./live/servers.sh role 6
+        run: ./live/servers.sh role 7
 
       - if: steps.role.outputs.name == 'ctl'
         uses: pnpm/action-setup@v4

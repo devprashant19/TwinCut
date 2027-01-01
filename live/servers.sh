@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A Virtax cluster of servers that are really apart: one with the control node and the pool, and workers. It is made
 # for the runners of GitHub, which nobody can reach from outside. So they first join an encrypted network of their
-# own, over a way through the firewalls that link.py finds. Not every runner has one, so a few more than it takes are
-# asked, and the first that have get the roles. The servers are changed for good.
+# own, over a way through the firewalls that link.py finds. Not every runner has one, and their processors differ, so a
+# few more than it takes are asked, and those that go together get the roles. The servers are changed for good.
 #
 #   on each server:
 #   live/servers.sh card N        its keys, and the card by which the others find it
@@ -37,8 +37,10 @@ card)
   (umask 077; wg genkey > key)
   mkdir -p ~/.ssh; chmod 700 ~/.ssh; chmod go-w ~
   [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
-  jq -n --arg key "$(wg pubkey < key)" --arg host "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" \
-    --arg ssh "$(cat ~/.ssh/id_ed25519.pub)" '$ARGS.named' > "$2.json"
+  jq -n --argjson number "$2" --arg key "$(wg pubkey < key)" --arg host "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" \
+    --arg ssh "$(cat ~/.ssh/id_ed25519.pub)" --arg processor "$(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo)" \
+    --arg maker "$(awk '/^vendor_id/{print $3; exit}' /proc/cpuinfo)" --arg can "$(awk -F': ' '/^flags/{print $2; exit}' /proc/cpuinfo)" \
+    '$ARGS.named | .can /= " "' > "$2.json"
   # It goes on in the background, since the way out that it found is closed when nothing is sent there.
   (python3 "$here/link.py" --me "$2" --card "$2.json" --cards cards --others ${#workers[@]} > ways.new && mv ways.new ways) >/dev/null 2> link.log &
   echo $! > link.pid
@@ -46,25 +48,26 @@ card)
   ;;
 
 role)
-  # The cards are artifacts of this run. Everyone reads them in the same order, and so comes to the same end.
-  me=$(cat number); mine=spare; free=("${servers[@]}")
+  # The cards are artifacts of this run. Everyone reads all of them, and so comes to the same end.
   for n in $(seq "$2"); do
     for _ in $(seq 60); do
       [ ! -e "all/$n.json" ] || break
       id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=card-$GITHUB_RUN_ATTEMPT-$n" --jq '.artifacts[0].id // empty') || true
       [ -n "$id" ] && gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$n.zip" && unzip -qod all "$n.zip" || sleep 3
     done
-    case $(jq .steady "all/$n.json" 2>/dev/null) in
-    true) ;;
-    false) echo "server $n is seen at another port by everyone it speaks to"; continue ;;
-    *) echo "server $n has left no card"; continue ;;
-    esac
-    name=${free[0]}; free=("${free[@]:1}")
-    echo "server $n is $name"; echo "$name $n" >> roles; cp "all/$n.json" "$name.json"
-    if [ "$n" = "$me" ]; then mine=$name; else cp "all/$n.json" cards/.new; mv cards/.new "cards/$n.json"; fi
-    [ ${#free[@]} -gt 0 ] || break
+    [ ! -e "all/$n.json" ] || jq -r '"server \(.number): \(.processor)\(if .steady then "" else ", seen at another port by everyone it speaks to" end)"' "all/$n.json"
   done
-  [ ${#free[@]} = 0 ] || { echo "not enough servers that the others can find: run it again" >&2; exit 1; }
+  # A machine goes on only where the processor has all that it has seen. So it starts on the worker that has least,
+  # and the other two have that as well.
+  jq -rs '[.[] | select(.steady)] | sort_by(.number) as $all
+    | first($all[] as $one | [$all[] | select(.number != $one.number and .maker == $one.maker and $one.can - .can == [])] | select(length > 1) | [$one, .[0], .[1]]) as $workers
+    | [first($all[] | select([.] - $workers != [])), $workers[]][].number' all/*.json > chosen
+  [ "$(wc -l < chosen)" = ${#servers[@]} ] || { echo "not enough servers that the others can find, or their processors differ too much: run it again" >&2; exit 1; }
+  me=$(cat number); mine=spare
+  for s in "${servers[@]}"; do
+    read -r n; echo "server $n is $s"; echo "$s $n" >> roles; cp "all/$n.json" "$s.json"
+    if [ "$n" = "$me" ]; then mine=$s; else cp "all/$n.json" cards/.new; mv cards/.new "cards/$n.json"; fi
+  done < chosen
   echo "$mine" > me; [ -z "${GITHUB_OUTPUT:-}" ] || echo "name=$mine" >> "$GITHUB_OUTPUT"
   [ "$mine" != spare ] || kill "$(cat link.pid)"
   ;;

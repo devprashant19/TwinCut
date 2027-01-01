@@ -47,6 +47,7 @@ try {
   const first = nodes[0]?.name;
   const calls = new Calls(cloud.client);
   const before = who();
+  if (apart) console.log(before);
   await cloud.machine("redis", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"], { on: first! });
   const kept = await Watched.keep(cloud, "redis", { ports: [6379] }, { every: 4000, keep: 3 });
   const gate = (await cloud.client.machine.get(kept.gate.machine)).on;
