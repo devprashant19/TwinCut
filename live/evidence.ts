@@ -13,6 +13,9 @@ import type { KeeperEvent } from "@twincut/keeper";
 const root = new URL("../", import.meta.url);
 const GATE = new URL("gate/target/release/twincut-gate", root);
 
+/** Of the packed histories so far, the longest one has 3 MB. */
+const KEPT = 8 * 2 ** 20;
+
 /** A history that gets a file of its own when the evidence is saved. */
 export class History {
   constructor(readonly bytes: Uint8Array) {}
@@ -31,6 +34,16 @@ const setbacks: object[] = [];
 /** Keeps each loss with its reason, and each point and copy that was not to be had. */
 export function note(machine: string, event: KeeperEvent): void {
   if (!["protected", "stepped-in", "point", "recovered"].includes(event.what)) setbacks.push({ machine, ...event });
+}
+
+/**
+ * Why a run fails in which nobody was told anything wrong, if it does: with strict turns the newest point always brings
+ * the machine back, and a client waits for an answer no longer than `limit` seconds.
+ */
+export function tooMuch({ turns, refused, longest, limit }: { turns: string; refused: number; longest: number; limit: number }): string | undefined {
+  if (turns === "strict" && refused > 0) return `${refused} point${refused > 1 ? "s were" : " was"} refused before one brought the machine back, and with strict turns none may be`;
+  if (longest > limit) return `a client waited ${longest.toFixed(2)} s for an answer, and ${limit} s are the limit here`;
+  return undefined;
 }
 
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -52,8 +65,8 @@ function about(): object {
 }
 
 /**
- * Saves what a run showed, and each `History` in it beside that. A run that failed is evidence too. It gets a name of
- * its own, so that it takes no other one's place.
+ * Saves what a run showed, and each `History` in it beside that, or why there is none. A run that failed is evidence too.
+ * It gets a name of its own, so that it takes no other one's place.
  */
 export function save(name: string, evidence: object, failed?: unknown, dir = new URL("evidence/live/", root)): void {
   fs.mkdirSync(dir, { recursive: true });
@@ -62,6 +75,7 @@ export function save(name: string, evidence: object, failed?: unknown, dir = new
   let histories = 0;
   const apart = (_: string, value: unknown): unknown => {
     if (!(value instanceof History)) return value;
+    if (value.bytes.length > KEPT) return { none: `it has ${(value.bytes.length / 2 ** 20).toFixed(1)} MB even when it is packed, and up to ${KEPT / 2 ** 20} are kept` };
     const its = `${file}${histories++ ? `-${histories}` : ""}.history.json.gz`;
     fs.writeFileSync(new URL(its, dir), value.bytes);
     return { file: its, sha256: digest(value.bytes) };

@@ -28,7 +28,7 @@ try {
       .then((p) => void (from === machine.id && (point = p)), () => undefined)
       .finally(() => (busy = false));
   }, 4000);
-  const load = cloud.sh(people, `python3 -u /clients.py ${net.ip}:6379 --clients 8 --seconds ${rounds * 12} --rate 150 --grace 60 --again --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${net.ip}:6379 --clients 8 --seconds 7200 --stop /done --rate 150 --grace 60 --again --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(6000);
@@ -57,11 +57,14 @@ try {
     machine = made.arrived;
   }
   if (over) throw new Error("the clients were done before the last loss");
+  // For those that have to connect again.
+  await sleep(5000);
+  await cloud.sh(people, "touch /done");
   await load;
   clearInterval(points);
   save("plain", { software: "redis 7.4, nothing on disk", rounds, ...(await cloud.judge(people)) });
 } catch (error) {
-  save("plain", { rounds }, error);
+  save("plain", { rounds, ...(await cloud.remains("plain-clients")) }, error);
   throw error;
 } finally {
   await cloud.close();

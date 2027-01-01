@@ -4,7 +4,7 @@ import { connect, failed, type Client, type MachineId, type NetworkId, type Node
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
 import { History, learn, note } from "./evidence.js";
 
-export { History, note, save } from "./evidence.js";
+export { History, note, save, tooMuch } from "./evidence.js";
 
 /** What the live tests share: machines on one network, and ways to lose one. */
 export const MIB = 1 << 20;
@@ -91,6 +91,23 @@ export class Cloud {
     const packed = await this.sh(people, "python3 /history.py pack /history.jsonl /history.json.gz");
     if (packed.code !== 0) throw new Error(`the history was not packed: ${packed.err}`);
     return { verdict: JSON.parse(checked.out) as Verdict, history: new History(await this.client.machine.fs.read(people, "/history.json.gz")) };
+  }
+
+  /**
+   * For a test that did not get to its end: what its clients had written down until then, judged like any other, or why
+   * that is not here. It is nothing if they had not begun.
+   */
+  async remains(name = "clients"): Promise<{ verdict?: Verdict; history?: History | { none: string } }> {
+    const bring = async () => {
+      const [people] = await this.client.machine.list({ name });
+      if (people?.kind !== "oci" || (await this.sh(people, "test -e /history.jsonl", 10)).code !== 0) return {};
+      // Who still waits for an answer has the grace for it, and then writes down that there was none. How long it all took is the last line.
+      const ended = await this.sh(people, `touch /done; for i in $(seq 200); do tail -n 1 /history.jsonl | grep -q '"seconds"' && exit 0; sleep 1; done; exit 1`, 220);
+      if (ended.code !== 0) throw new Error("the clients did not end");
+      return this.judge(people);
+    };
+    const late = sleep(300_000).then(() => Promise.reject(new Error("the cluster did not answer")));
+    return Promise.race([bring(), late]).catch((error: unknown) => ({ history: { none: error instanceof Error ? error.message : String(error) } }));
   }
 
   /** The newest one of this name: the one whose place it took may still be there for a while. */
@@ -214,6 +231,11 @@ export class Watched {
     const found = (await this.cloud.client.machine.list({ name: this.name })).find((m) => m.devices.some((d) => d.kind === "net" && d.ip === ip));
     if (found?.kind !== "oci") throw new Error(`no ${this.name} at ${ip}`);
     return found;
+  }
+
+  /** How many points were refused since then. */
+  refused(since: number): number {
+    return this.events.filter((e) => e.what === "refused" && e.at >= since).length;
   }
 
   rewind(to: Parameters<Keeper["rewind"]>[0]): Promise<boolean> {

@@ -88,15 +88,17 @@ async def main():
     p = argparse.ArgumentParser()
     p.add_argument("at"); p.add_argument("--clients", type=int, default=8); p.add_argument("--seconds", type=float, default=20)
     p.add_argument("--out", default="history.jsonl"); p.add_argument("--plain", action="store_true"); p.add_argument("--rate", type=float, default=0)
-    p.add_argument("--grace", type=float, default=60); p.add_argument("--again", action="store_true", help="connect again when a connection breaks")
-    p.add_argument("--stop", help="a file: once it is there, they are done")
+    p.add_argument("--grace", type=float, default=60, help="how long they wait for what they still asked when the time is up"); p.add_argument("--again", action="store_true", help="connect again when a connection breaks")
+    p.add_argument("--stop", help="a file: once it is there, the time is up")
     p.add_argument("--tickets", action="store_true", help="draw tickets from one list as well, and see in the end who holds which")
     a = p.parse_args()
     host, port = a.at.rsplit(":", 1)
     book, began = Book(a.out), time.monotonic()
     until = began + a.seconds
     tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate, a.again, a.tickets, a.stop)) for i in range(a.clients)]
-    done, late = await asyncio.wait(tasks, timeout=a.seconds + a.grace)
+    late = set(tasks)
+    while late and time.monotonic() < until and not (a.stop and os.path.exists(a.stop)): late = (await asyncio.wait(late, timeout=.1))[1]
+    if late: late = (await asyncio.wait(late, timeout=a.grace))[1]
     for t in late:
         t.cancel()
     if late:

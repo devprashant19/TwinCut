@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { History, learn, note, save } from "./evidence.js";
+import { History, learn, note, save, tooMuch } from "./evidence.js";
 
 const python = (...words: string[]) => execFileSync("python3", words.map((w) => (w.endsWith(".py") ? fileURLToPath(new URL(`../proof/${w}`, import.meta.url)) : w)), { encoding: "utf8" });
 
@@ -45,5 +45,28 @@ describe("the evidence of a run", () => {
     expect(kept.failed).toBe("no point brought it back");
     expect(kept.setbacks.map((s: { what: string; why: string }) => [s.what, s.why])).toEqual([["lost", "the machine started again and knows nothing of its connections"], ["refused", "output byte 7"]]);
     expect(python("check.py", dir)).toContain("this run failed: no point brought it back");
+  });
+
+  it("says so when a history is too large to be kept, and check.py counts it as one that nobody can check", () => {
+    const verdict = { ok: true, acknowledged_writes: 1, lost: 0 };
+    save("full", { verdict, history: new History(Buffer.alloc(9 * 2 ** 20)) }, undefined, pathToFileURL(dir + "/"));
+    expect(fs.readdirSync(dir)).toEqual(["full.json"]);
+    expect(read("full.json").history).toEqual({ none: "it has 9.0 MB even when it is packed, and up to 8 are kept" });
+    const said = python("check.py", dir);
+    expect(said).toContain("no history kept: it has 9.0 MB");
+    expect(said).toContain("0 are not. 1 have no history");
+  });
+});
+
+describe("what is too much for a run in which nobody was told anything wrong", () => {
+  it("is a point that was refused first, where one request is in the machine at a time", () => {
+    expect(tooMuch({ turns: "strict", refused: 0, longest: 1.9, limit: 6 })).toBeUndefined();
+    expect(tooMuch({ turns: "strict", refused: 2, longest: 1.9, limit: 6 })).toBe("2 points were refused before one brought the machine back, and with strict turns none may be");
+    expect(tooMuch({ turns: "free", refused: 2, longest: 1.9, limit: 6 })).toBeUndefined();
+    expect(tooMuch({ turns: "queued", refused: 1, longest: 1.9, limit: 6 })).toBeUndefined();
+  });
+
+  it("is a wait over the limit, whatever the turns are", () => {
+    for (const turns of ["strict", "queued", "free"]) expect(tooMuch({ turns, refused: 0, longest: 6.04, limit: 6 }), turns).toBe("a client waited 6.04 s for an answer, and 6 s are the limit here");
   });
 });

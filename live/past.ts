@@ -26,7 +26,7 @@ try {
   const ask = async (...words: string[]) => (await cloud.sh(other, `redis-cli -h ${kept.address} ${words.join(" ")}`)).out.trim();
   const inside = async (machine: OciMachine, command: string) => (await cloud.sh(machine, command, 20)).out.trim();
 
-  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 32} --rate 150 --grace 60 --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 7200 --stop /done --rate 150 --grace 60 --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(5000);
@@ -77,8 +77,8 @@ try {
     if (i < rounds) await past.close();
     console.log(`round ${i}: ${Math.round(performance.now() - began)} ms`);
   }
-  const early = over;
-  if (early) console.log("the clients were done before the last round");
+  if (over) throw new Error("the clients were done before the last round");
+  await cloud.sh(people, "touch /done");
   const said = await load;
   console.log(said.out, said.err);
   const { verdict, history } = await cloud.judge(people);
@@ -93,10 +93,10 @@ try {
   const fine = verdict.ok && right && scenes.length + networks.length === 0;
   save("past", { software: "redis 7.4, nothing on disk", beside, answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, rounds: found, left_behind: scenes.length + networks.length, went_back: back, lost: kept.events.filter((e) => e.what === "lost").length - 1, verdict, history }, fine ? undefined : "not everything was as it should be");
   await kept.stop();
-  code = fine && !early ? 0 : 1;
+  code = fine ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save("past", { rounds: found }, error);
+  save("past", { rounds: found, ...(await cloud.remains()) }, error);
 } finally {
   await cloud.close();
 }

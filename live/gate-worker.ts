@@ -89,7 +89,7 @@ try {
   code = verdict.ok ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save("gate-worker", about, error);
+  save("gate-worker", { ...about, ...(await cloud.remains()) }, error);
 } finally {
   loop?.stop();
   calls.stop();

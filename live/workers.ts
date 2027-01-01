@@ -8,7 +8,7 @@
  *   live/cluster.sh up && tsx live/workers.ts [ROUNDS] [standby]   each server is a container on this one
  *   live/servers.sh up && tsx live/workers.ts [ROUNDS] servers     they are really apart
  */
-import { Cloud, MIB, PROOF, save, show, sleep, table, verdictTable, Watched } from "./cloud.js";
+import { Cloud, MIB, PROOF, save, show, sleep, table, tooMuch, verdictTable, Watched } from "./cloud.js";
 import { apart, Calls, cluster, LOST, serversTable, who } from "./servers.js";
 
 const rounds = Number(process.argv[2] ?? 4);
@@ -17,8 +17,10 @@ const name = apart ? "servers" : standby ? "workers-standby" : "workers";
 const cloud = await Cloud.open("workers");
 const calls = new Calls(cloud.client);
 const servers = who();
-const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15), asked_for: rounds };
-const lost: { how: string; from: string; to: string | undefined; back_ms: number; point_age_ms: number; worker_dead_ms?: number }[] = [];
+// About twice the longest wait in any run so far, in seconds.
+const limit = apart ? 80 : 30;
+const about = { software: "redis 7.4, nothing on disk", workers: 3, dead_after_s: Number(process.env.DEAD_AFTER ?? 15), asked_for: rounds, longest_wait_limit_s: limit };
+const lost: { how: string; from: string; to: string | undefined; back_ms: number; point_age_ms: number; refused_first: number; worker_dead_ms?: number }[] = [];
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 let code = 1;
 try {
@@ -55,7 +57,7 @@ try {
     const back = await kept.next("recovered", at, 300_000);
     const { gate: figures, age, took, to } = back.recovery;
     if (standby && !back.recovery.second) throw new Error("the second machine did not take over");
-    const round = { how: LOST[how], why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took };
+    const round = { how: LOST[how], why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, refused_first: kept.refused(at), ...figures, took };
     lost.push(round);
     // A server that was reset may be there again in time to get its machine back.
     if (to === gate || (to === from && !(apart && how === "kill"))) throw new Error(`the machine came back on ${to}`);
@@ -76,7 +78,8 @@ try {
   const said = await load;
   console.log(said.out, said.err);
   const { verdict, history } = await cloud.judge(people);
-  save(name, { ...about, rounds: lost, verdict, history, ...(apart ? { servers, servers_afterwards: who() } : {}) }, verdict.ok ? undefined : "the clients were told something wrong");
+  const wrong = verdict.ok ? tooMuch({ turns: "strict", refused: lost.reduce((n, l) => n + l.refused_first, 0), longest: verdict.longest_wait_s, limit }) : "the clients were told something wrong";
+  save(name, { ...about, rounds: lost, verdict, history, ...(apart ? { servers, servers_afterwards: who() } : {}) }, wrong);
   console.table(lost.map((l) => ({ ...l, took: undefined })));
   if (apart)
     show(`# The server under a Redis was lost ${rounds === 1 ? "once" : `${rounds} times`}
@@ -93,10 +96,10 @@ ${table(
 ${verdictTable(verdict)}
 `);
   await kept.stop();
-  code = verdict.ok ? 0 : 1;
+  code = wrong ? 1 : 0;
 } catch (error) {
   console.error(error);
-  save(name, { ...about, rounds: lost }, error);
+  save(name, { ...about, rounds: lost, ...(await cloud.remains()) }, error);
   if (apart) show(`# The test did not get to its end\n\n\`\`\`\n${String(error)}\n\`\`\`\n`);
 } finally {
   calls.stop();

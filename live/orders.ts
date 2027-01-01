@@ -90,7 +90,7 @@ try {
   code = right ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save("orders", { asked_for: rounds, rounds: deaths }, error);
+  save("orders", { asked_for: rounds, rounds: deaths, history: { none: "the buyers only say at their end what they were told" } }, error);
 } finally {
   await cloud.close();
 }

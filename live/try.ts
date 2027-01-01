@@ -99,7 +99,7 @@ try {
   code = verdict.ok ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save("try", { losses }, error);
+  save("try", { losses, ...(await cloud.remains()) }, error);
   show(`# The trial did not get to its end\n\n\`\`\`\n${String(error)}\n\`\`\`\n\nThe log of the step above says what came before that.`);
 } finally {
   await cloud.close();

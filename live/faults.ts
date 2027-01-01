@@ -170,7 +170,7 @@ for (const [i, fault] of FAULTS.entries()) {
     await cloud.put(people, PROOF);
     let kept = await Watched.keep(cloud, name, { ports: [6379], ...(fault.sync ? { sync: true } : {}) }, POINTS);
     const again = fault.held ? "" : "--again";
-    const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 25 --rate 100 --grace 90 ${again} --out /history.jsonl`);
+    const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 25 --stop /done --rate 100 --grace 90 ${again} --out /history.jsonl`);
     await sleep(5000 + Math.random() * 2000);
     kept = await fault.strike(cloud, name, kept, people);
     console.log((await load).out);
@@ -181,7 +181,7 @@ for (const [i, fault] of FAULTS.entries()) {
   } catch (error) {
     failures++;
     console.error(error);
-    results.push({ fault: fault.name, error: String(error) });
+    results.push({ fault: fault.name, error: String(error), ...(await cloud.remains(`${name}-clients`)) });
   } finally {
     await cloud.close();
   }

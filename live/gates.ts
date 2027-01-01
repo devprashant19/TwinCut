@@ -84,7 +84,7 @@ ${verdictTable(verdict)}
   code = verdict.ok ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save(name, { ...about, rounds: lost }, error);
+  save(name, { ...about, rounds: lost, ...(await cloud.remains()) }, error);
   if (apart) show(`# The test did not get to its end\n\n\`\`\`\n${String(error)}\n\`\`\`\n`);
 } finally {
   calls.stop();

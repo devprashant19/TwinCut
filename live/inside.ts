@@ -97,7 +97,7 @@ try {
   };
   await until("everything is there twice", whole);
 
-  const load = cloud.sh(people, `python3 -u /clients.py ${address}:6379 --clients 8 --seconds ${rounds * 75 + 10} --rate 100 --grace 180 --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${address}:6379 --clients 8 --seconds 7200 --stop /done --rate 100 --grace 180 --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   await sleep(3000);
@@ -125,9 +125,9 @@ try {
     cluster("join", from);
     await until(`${from} is back`, async () => (await node.get(from)).health === "alive");
     await until("everything is there twice again", whole);
-    if (over) console.log("the clients were done before the last loss");
   }
-  const early = over;
+  if (over) throw new Error("the clients were done before the last loss");
+  await cloud.sh(people, "touch /done");
   const said = await load;
   console.log(said.out, said.err);
   const { verdict, history } = await cloud.judge(people);
@@ -138,10 +138,10 @@ try {
   const wrong = !verdict.ok ? "the clients were told something wrong" : left.length > 0 ? `this was left: ${left.join(", ")}` : undefined;
   save("inside", { ...about, rounds: lost, left, verdict, history }, wrong);
   console.table(lost);
-  code = wrong === undefined && !early ? 0 : 1;
+  code = wrong === undefined ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save("inside", { ...about, rounds: lost }, error);
+  save("inside", { ...about, rounds: lost, ...(await cloud.remains()) }, error);
 } finally {
   door.close();
   await cloud.close();

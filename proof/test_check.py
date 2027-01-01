@@ -6,7 +6,7 @@
 A history is made with clients.py and server.py, and then spoiled in one way after the other. The histories in
 evidence/live are spoiled in the same ways, as long as they are not too long for that.
 """
-import contextlib, copy, hashlib, io, json, os, subprocess, sys, tempfile, unittest
+import contextlib, copy, hashlib, io, json, os, socket, subprocess, sys, tempfile, time, unittest
 import check, history
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -112,6 +112,22 @@ class Histories(unittest.TestCase):
                     ask("0.1", 3, 2.0, answer=2 if final < 3 else 3, told=2.1), dict(client="0.1", end="whole", rounds=3), dict(final=final), dict(seconds=2)]
             self.assertEqual(check.judge(rows)[0]["ok"], ok, final)
 
+class Clients(unittest.TestCase):
+    def test_who_still_waits_once_they_are_told_to_stop_has_the_grace_and_no_longer(self):
+        with tempfile.TemporaryDirectory() as d, socket.create_server(("127.0.0.1", 0)) as server:
+            stop = d + "/done"
+            clients = subprocess.Popen([sys.executable, HERE + "/clients.py", f"127.0.0.1:{server.getsockname()[1]}", "--clients", "2", "--seconds", "600", "--stop", stop, "--grace", "1", "--out", d + "/h"], stdout=subprocess.PIPE, text=True)
+            self.addCleanup(clients.kill)
+            # They are heard, and never answered.
+            held = [server.accept()[0] for _ in range(2)]; server.close()
+            time.sleep(1.5); self.assertIsNone(clients.poll())
+            open(stop, "w").close(); began = time.monotonic()
+            said = json.loads(clients.communicate(timeout=15)[0])
+            self.assertEqual(said["stuck"], 2); self.assertGreater(time.monotonic() - began, .9)
+            for s in held: s.close()
+            verdict = check.judge(list(history.plain(d + "/h")))[0]
+            self.assertEqual((verdict["ok"], verdict["broken"], verdict["unanswered"]), (False, 2, 2))
+
 class Evidence(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup); self.dir = d.name
@@ -141,6 +157,14 @@ class Evidence(unittest.TestCase):
         self.assertFalse(ok); self.assertIn("is not there", said)
         self.save("new", results=[]); history.write(os.path.join(self.dir, "spare.history.json.gz"), h); ok, said = self.look()
         self.assertFalse(ok); self.assertIn("no verdict names this history", said)
+
+    def test_a_run_may_say_why_it_has_no_history(self):
+        self.save("full", verdict=dict(ok=True, acknowledged_writes=5), history=dict(none="it has 9.0 MB even when it is packed, and up to 8 are kept"))
+        self.save("rounds-failed-1", failed="no point brought it back", history=dict(none="the clients did not end")); ok, said = self.look()
+        self.assertTrue(ok); self.assertIn("no history kept: it has 9.0 MB", said); self.assertIn("no history kept: the clients did not end", said)
+        self.assertIn("0 verdicts are what their histories show, 0 are not. 2 have no history", said)
+        # That it names one which is not there is something else.
+        self.save("full", verdict=dict(ok=True, acknowledged_writes=5), history=dict(file="full.history.json.gz", sha256="")); self.assertFalse(self.look()[0])
 
     def test_the_orders_and_the_transactions_are_counted_again(self):
         order = dict(id=1, buyer=0, n=1, amount=1, receipt="r")

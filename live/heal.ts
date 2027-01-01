@@ -9,11 +9,14 @@
  *   tsx live/heal.ts [ROUNDS] [standby]
  */
 import { Keeper, Past, type Lived } from "@twincut/keeper";
-import { Cloud, MIB, PROOF, save, sleep, Watched } from "./cloud.js";
+import { Cloud, MIB, PROOF, save, sleep, tooMuch, Watched } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 4);
 const standby = process.argv.includes("standby");
 const file = standby ? "heal-standby" : "heal";
+// In seconds. So far nobody waited longer than 1.4.
+const limit = 6;
+const about = { software: "redis 7.4, nothing on disk", longest_wait_limit_s: limit };
 const cloud = await Cloud.open("heal");
 const healed: object[] = [];
 let code = 1;
@@ -29,7 +32,7 @@ try {
   const inside = async (command: string) => (await cloud.sh(await kept.machine(), command, 20)).out.trim();
   const worked = async () => Number(/total_commands_processed:(\d+)/.exec(await inside("redis-cli info stats"))?.[1]);
 
-  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 80 + 60} --rate 150 --grace 60 --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 7200 --stop /done --rate 150 --grace 60 --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   // Who wants something of the keeper at work is somebody else, as on a command line.
@@ -58,7 +61,7 @@ try {
     return { before, at, done: Date.now() };
   };
 
-  let losses = 0;
+  let [losses, refused] = [0, 0];
   for (let i = 1; i <= rounds; i++) {
     console.log(`--- ${i} of ${rounds}`);
     const key = `balance:${i}`;
@@ -81,6 +84,7 @@ try {
       await cloud.lose("redis", "hypervisor killed");
       await kept.next("recovered", lostAt);
       losses++;
+      refused += kept.refused(lostAt);
     }
     const later = await ask("get", key);
     const right = bracketed && now === "100" && later === "100" && !again.changed;
@@ -102,8 +106,8 @@ try {
   const told = { read, copies_refused: changed!.clean.refused, heal_refused: why, goes_on: (await kept.machine()).id === machine && (await ask("get", "balance:told")) === read };
   console.log(JSON.stringify(told));
 
-  const early = over;
-  if (early) console.log("the clients were done before the last round");
+  if (over) throw new Error("the clients were done before the last round");
+  await cloud.sh(people, "touch /done");
   const said = await load;
   console.log(said.out, said.err);
   const { verdict, history } = await cloud.judge(people);
@@ -111,12 +115,13 @@ try {
   const left_behind = (await left("twincut-scene")) + (standby ? 0 : await left("twincut-second"));
   const unasked = kept.events.filter((e) => e.what === "lost").length - losses;
   const fine = verdict.ok && read === "1000000" && !!told.copies_refused && !!told.heal_refused && told.goes_on && left_behind === 0 && unasked === 0;
-  save(file, { software: "redis 7.4, nothing on disk", answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, rounds: healed, told, losses, unasked_losses: unasked, left_behind, verdict, history }, fine ? undefined : "not everything was as it should be");
+  const wrong = fine ? tooMuch({ turns: "strict", refused, longest: verdict.longest_wait_s, limit }) : "not everything was as it should be";
+  save(file, { ...about, answers_per_second: (JSON.parse(said.out) as { per_second: number }).per_second, rounds: healed, told, losses, refused_first: refused, unasked_losses: unasked, left_behind, verdict, history }, wrong);
   await kept.stop();
-  code = fine && !early ? 0 : 1;
+  code = wrong ? 1 : 0;
 } catch (error) {
   console.error(error);
-  save(file, { rounds: healed }, error);
+  save(file, { ...about, rounds: healed, ...(await cloud.remains()) }, error);
 } finally {
   await cloud.close();
 }

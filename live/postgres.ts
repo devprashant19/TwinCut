@@ -89,7 +89,7 @@ try {
   code = right ? 0 : 1;
 } catch (error) {
   console.error(error);
-  save(`postgres-${turns}`, { turns, asked_for: rounds, rounds: deaths }, error);
+  save(`postgres-${turns}`, { turns, asked_for: rounds, rounds: deaths, history: { none: "pgbench only says at its end what it was told" } }, error);
 } finally {
   await cloud.close();
 }

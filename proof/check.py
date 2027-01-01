@@ -169,6 +169,10 @@ def evidence(folder):
             if "history" not in claim:
                 without += 1
                 print(f"{name}no history was kept, so nobody can check this verdict here"); continue
+            # A run that clients wrote a history in says why it is not here.
+            if "none" in claim["history"]:
+                without += 1
+                print(f"{name}no history kept: {claim['history']['none']}"); continue
             named.add(os.path.basename(claim["history"]["file"]))
             faults, shows = again(folder, claim)
             differ += bool(faults); same += not faults
