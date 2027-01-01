@@ -42,7 +42,8 @@ try {
   if (standby) await kept.next("second", 0);
   await sleep(3000);
   for (let i = 0; i < rounds; i++) {
-    const how = i % 2 ? "cut" : "kill";
+    // A server that was reset does not always come back, so here that is not the first thing to happen.
+    const how = (i % 2 === 0) === apart ? "cut" : "kill";
     await sleep(1000 + Math.random() * 3000);
     const from = (await kept.machine()).on!;
     if (from === gate) throw new Error(`the machine is on ${gate}, and so is its gate`);
@@ -62,7 +63,9 @@ try {
     // It counts as alive for a while whatever happens. It is back once it has let go of the old machine.
     const { id } = await kept.machine();
     const holds = async () => (await machine.list({ name: "redis" })).some((m) => m.on === from && m.id !== id);
-    while ((await holds()) || !(await alive(from))) await sleep(200);
+    for (const end = Date.now() + 180_000; (await holds()) || !(await alive(from)); await sleep(200)) {
+      if (Date.now() > end) throw new Error(`${from} did not come back after it was ${LOST[how]}`);
+    }
     Object.assign(round, calls.dead(from, at));
     await kept.next("point", back.at);
     if (standby) await kept.next("second", back.at, 120_000);
@@ -76,7 +79,7 @@ try {
   save(name, { ...about, rounds: lost, verdict, history, ...(apart ? { servers, servers_afterwards: who() } : {}) }, verdict.ok ? undefined : "the clients were told something wrong");
   console.table(lost.map((l) => ({ ...l, took: undefined })));
   if (apart)
-    show(`# The server under a Redis was lost ${rounds} times
+    show(`# The server under a Redis was lost ${rounds === 1 ? "once" : `${rounds} times`}
 
 One Virtax cluster on ${servers.length} servers. \`ctl\` has the control node and the storage pool, the others are workers. Redis runs on one of them with nothing on disk. Its gate and its clients are on \`${gate}\`, and never connect a second time.
 
@@ -94,7 +97,7 @@ ${verdictTable(verdict)}
 } catch (error) {
   console.error(error);
   save(name, { ...about, rounds: lost }, error);
-  if (apart) show(`# The machine's server was not lost ${rounds} times\n\n\`\`\`\n${String(error)}\n\`\`\`\n`);
+  if (apart) show(`# The test did not get to its end\n\n\`\`\`\n${String(error)}\n\`\`\`\n`);
 } finally {
   calls.stop();
   await cloud.close();
