@@ -128,6 +128,8 @@ const FAULTS: readonly Fault[] = [
     name: "the gate's process and the machine die together",
     held: true,
     strike: async (cloud, name, kept) => {
+      // A machine takes no command while a point is taken of it, and would be replaced before it could be crashed.
+      await kept.next("point", Date.now());
       const at = Date.now();
       await Promise.all([cloud.lose(name, "kernel panic"), cloud.sh(kept.gate.machine, GATE_DIES)]);
       await kept.next("recovered", at);

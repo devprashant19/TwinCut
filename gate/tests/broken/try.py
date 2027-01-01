@@ -59,6 +59,7 @@ def by_net(tests):
     """The tests on real TCP that fail, with the gate that was built last."""
     return [f"{who} {x}" for who, names in tests.items() if names for x in on_tcp(names, AS_ROOT if who == "root" else [])]
 
+why = ""
 def on_tcp(names, by):
     with tempfile.TemporaryFile("w+") as out:
         gate = f"GATE={TARGET}/release/twincut-gate"
@@ -69,6 +70,8 @@ def on_tcp(names, by):
         except (ProcessLookupError, PermissionError): pass
         out.seek(0); said = out.read()
     if "failed" not in said: return ["(run.py did not end)"]
+    global why
+    why += "\n".join(re.findall(r"^FAIL .*(?:\n .*)*", said, re.M))
     return re.findall(r"^FAIL (\w+)", said, re.M)
 
 def build(name, to):
@@ -88,7 +91,7 @@ def main(names):
         every_one = {who: sorted({t for name in names for t in read(name)[1].get(who, [])}) for who in ("net", "root")}
         def as_it_is(): put_right(copy); return by_cargo(copy) + by_net(every_one)
         failed = as_it_is()
-        if failed: sys.exit(f"the gate as it is fails {', '.join(failed)}, so these tests say nothing of a broken one")
+        if failed: sys.exit(f"the gate as it is fails {', '.join(failed)}, so these tests say nothing of a broken one\n{why}")
         print(f"The gate as it is passes. {len(names)} broken ones:", flush=True)
         for name in names:
             began = time.time(); rule, tests = read(name); break_it(copy, name)
