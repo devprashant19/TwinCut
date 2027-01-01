@@ -1,0 +1,42 @@
+name: Try it
+
+# One click: this job installs Virtax on its runner, keeps a Redis with TwinCut, takes the machine away while clients
+# are connected, and writes what happened on the page of the run. It needs no secret and no account.
+on:
+  workflow_dispatch:
+    inputs:
+      loss:
+        description: How the machine is lost
+        type: choice
+        default: in each of these ways
+        options: [in each of these ways, kernel panic, hypervisor killed, removed, reset]
+  push:
+    branches: [servers]
+    paths: [live/try.ts, live/install.sh, .github/workflows/try.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: Lose a machine
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Build TwinCut
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter '@twincut/cli...' build
+          pnpm gate
+      - name: Install Virtax on this runner
+        run: ./live/install.sh
+      - name: Lose the machine, and see what its clients were told
+        run: pnpm tsx live/try.ts "$LOSS"
+        env:
+          LOSS: ${{ inputs.loss }}
