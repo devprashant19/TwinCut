@@ -82,6 +82,20 @@ A disk from an image is made by the first worker by name, also when that one is 
 
 *What would help:* another worker when the first one is dead, or a reason in the disk's state.
 
+## 12. A machine takes no command while a point of it is taken
+
+For the moment in which a point is marked, a machine is `paused`, and `machine.exec` is refused: `wrong-phase`, with `phase: 'paused'`. With a point every few seconds, a program that looks into its machines from time to time meets that sooner or later. We did in [this run](https://github.com/devprashant19/TwinCut/actions/runs/53080212032). Nothing of the command has been done then, and the answer says so well enough to ask again.
+
+*What TwinCut does:* the keeper needs no command in the machine that it protects. Its tests wait 200 ms and ask again.
+
+*What would help:* `exec` that waits for the end of such a moment by itself, since the machine was not paused by anyone who would end it.
+
+## 13. The address of a machine that is gone is soon given to another
+
+In [a run that lost three workers in turn](https://github.com/devprashant19/TwinCut/actions/runs/53121425929), a copy was given an address 25 seconds after another copy had got it and been lost. There is nothing wrong with that. But a gate that keeps packet rules for the addresses it once knew holds them against the newcomer.
+
+*What TwinCut does:* the gate lets go of an address as soon as none of its machines has it, and the keeper names each address before a copy starts there.
+
 ## What we did not have to work around
 
 - **Points of a running machine are cheap.** Most of our tests take one every four seconds, under load.
