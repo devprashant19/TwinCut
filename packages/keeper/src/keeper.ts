@@ -5,9 +5,9 @@ import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from
 import { place } from "./place.js";
 import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
-import { Second, type SecondEvent } from "./second.js";
+import { mask, Second, type SecondEvent } from "./second.js";
 import { dismiss, inCluster, type Staff, type StaffEvent } from "./staff.js";
-import { stepIn, unkept, type SteppedIn } from "./step-in.js";
+import { setRight, stepIn, unkept, type SteppedIn } from "./step-in.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -182,6 +182,7 @@ export class Keeper {
 
   /** Puts a gate in front of a running machine, or finds the one that is there, and takes a first point. */
   static async protect(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
+    await setRight(client, name);
     if (await isKept(client, name)) {
       const keeper = await Keeper.resume(client, name, options).catch((error: unknown) => {
         if (!(error instanceof LogLost)) throw error;
@@ -189,7 +190,8 @@ export class Keeper {
       if (keeper) return keeper;
     }
     await forgetGate(client, name);
-    const machine = await theOne(client, { name }, `no machine is called ${name}`);
+    const last = await newest(client, name);
+    const machine = await theOne(client, { name }, last ? `${name} does not run, and its points are all that is left of it: start over` : `no machine is called ${name}`);
     if (machine.phase !== "running") throw new Error(`${name} is ${machine.phase}`);
     // With more, each has packets of its own to take in, and one connection's may overtake another's.
     if (gate.turns === "queued" && machine.cpus !== 1) throw new Error(`${name} has ${machine.cpus} processors: queued turns need a machine with one`);
@@ -198,7 +200,7 @@ export class Keeper {
     const mounts = machine.devices.flatMap((d) => (d.kind === "block" && !d.boot && d.mountAt ? [[d.name, d.mountAt] as const] : []));
     const { [FACE]: face, ...labels } = machine.labels ?? {};
     // Points that are there already were taken behind an earlier gate, and clients know its address.
-    const before = fromLabels((await newest(client, name))?.labels);
+    const before = fromLabels(last?.labels);
     const kept: Kept = {
       name,
       labels: { ...labels, [FOR]: name },
@@ -211,6 +213,8 @@ export class Keeper {
       mounts: Object.fromEntries(mounts),
       ...(before?.known && before.gate === face ? { known: before.known } : {}),
     };
+    // A copy of a machine that was halted, and nobody has let it speak yet.
+    if (last?.labels?.[BARE] && before && isMasked(kept)) await mask(client, `${HOME}/gate`, machine, { ...before, ip: kept.ip }, true);
     const memory = gate.memory ?? GATE_MEMORY;
     // One that a gate stepped in front of before is not at that address any more.
     if (gate.inPlace && !(isMasked(kept) && before?.gate)) {
@@ -764,6 +768,11 @@ export class Keeper {
     });
   }
 
+  /** Whether there is a point that the machine can be brought back from. */
+  async hasPoint(): Promise<boolean> {
+    return (await this.gate.status()).points.some((p) => p.ready);
+  }
+
   /** Before each step that would undo what another keeper did. */
   private async stillAtWork(): Promise<void> {
     const { keeper } = await this.hold();
@@ -1004,6 +1013,7 @@ export async function isKept(client: Client, name: string): Promise<boolean> {
  * says so.
  */
 export async function unprotect(client: Client, name: string, { evenIfLost = false } = {}): Promise<void> {
+  await setRight(client, name);
   const labels = { [FOR]: name };
   const points = await client.point.list({ labels });
   const machine = await runs(client, name);
@@ -1044,6 +1054,8 @@ async function giveBack(client: Client, kept: Kept, machine: OciMachine): Promis
  * gate has the address of the old one.
  */
 export async function startOver(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
+  // A gate was about to step in front of it, and never did. It has lost nothing.
+  if (await setRight(client, name)) return Keeper.protect(client, name, gate, options);
   const old = await Gate.find(client, name);
   const point = await newest(client, name);
   if (!point) throw new Error(`${name} has no point`);

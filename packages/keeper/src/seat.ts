@@ -18,7 +18,7 @@ interface Described {
 }
 
 /** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
-const WORKER_GONE_MS = 180_000;
+export const WORKER_GONE_MS = 180_000;
 
 /** How soon a machine is told again to stop that has not done so. */
 const ASK_AGAIN_MS = 150;

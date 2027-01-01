@@ -1,6 +1,6 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import type { Gate } from "./gate.js";
-import { metBy, netOf, reason, type GateStatus, type Kept } from "./gate.js";
+import { inside, metBy, netOf, reason, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import type { Seat } from "./seat.js";
 
@@ -135,12 +135,10 @@ export class Second {
 /** The same for one that has the gate's program already. */
 export async function mask(client: Client, program: string, machine: OciMachine, kept: Kept, open: boolean): Promise<void> {
   const own = netOf(machine).ip;
-  const words = [program, "mask", "--as", kept.face ?? kept.ip, "--own", own, "--gate", kept.gate!, ...metBy(kept), ...(open ? ["--open"] : [])];
-  for (const end = Date.now() + UP_MS; ; await new Promise((r) => setTimeout(r, 50))) {
-    const { code, errors } = await client.machine.exec(machine, words, { user: "root", timeout: 10 });
-    if (code === 0) return;
-    const why = Buffer.from(errors).toString().trim();
-    // Its system takes the new address a moment after it went on.
-    if (!why.includes("has the address") || Date.now() > end) throw new Error(`the copy cannot keep its address: ${why}`);
-  }
+  const words = ["mask", "--as", kept.face ?? kept.ip, "--own", own, "--gate", kept.gate!, ...metBy(kept), ...(open ? ["--open"] : [])];
+  // Its system takes the new address a moment after it went on.
+  const wait = (why: string) => (why.includes("has the address") ? UP_MS : 0);
+  await inside(client, machine, words, wait, program).catch((error: unknown) => {
+    throw new Error(`the copy cannot keep its address: ${reason(error)}`, { cause: error });
+  });
 }

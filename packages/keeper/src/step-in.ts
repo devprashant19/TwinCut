@@ -1,8 +1,8 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { AT, BARE, FOR, Gate, HOME, isMasked, MET, pointName, reason, SEED_FOR, SPARE_FOR, toLabels, type GateOptions, type Kept } from "./gate.js";
+import { AT, BARE, FOR, Gate, HOME, inside, isMasked, MET, pointName, reason, SEED_FOR, SPARE_FOR, toLabels, WAS, type GateOptions, type Kept } from "./gate.js";
 import { forgetGate } from "./mirror.js";
 import { place } from "./place.js";
-import { makeCopy, passes, removeMachine, Seat, sweepDisks, type Choose } from "./seat.js";
+import { makeCopy, passes, removeMachine, Seat, sweepDisks, WORKER_GONE_MS, type Choose, type Copies } from "./seat.js";
 import { mask } from "./second.js";
 
 /** The machine goes on by itself after this long, in seconds, if nobody is there any more who would take its place. */
@@ -10,6 +10,9 @@ const HALT_S = 60;
 
 /** After this long it is too late to remove it: it might have gone on before it is gone, and said what no copy knows. */
 const HALTED_MS = (HALT_S * 1000) / 2;
+
+/** Once its point is there it stays halted for longer than it can take to remove it, twice. */
+const LEAVES_S = (3 * WORKER_GONE_MS) / 1000;
 
 /** What a machine says that was halted. */
 interface Halted {
@@ -65,9 +68,8 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
     const taken = await way.take(point, kept, all);
     lap("taken");
     const seat = new Seat(client, kept);
-    const copies = await seat.copies(taken);
+    const copies = await way.ready(seat, taken);
     lap("copied");
-    way.sure(began);
     const beside = (apart: NodeName | undefined, rather: NodeName | undefined, needs: OciPoint["needs"], size: number): Choose => (full) =>
       place(client, { needs, memory: size, apart: apart ? [apart] : [], rather, full });
     const gone = way.leave();
@@ -81,6 +83,8 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
         await start();
       });
       lap("started");
+      // As long as the machine is there, a keeper that comes after this one may have it go on. So no copy has said a word by then.
+      await gone;
       await way.dress(seat, kept);
       lap("masked");
     };
@@ -104,15 +108,50 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
     return { gate, kept, point, met: met.length, passing: passing.length, called, took, pause: Math.round(performance.now() - began) };
   } catch (error) {
     const why = reason(error);
-    await way.back().catch((worse: unknown) => {
-      throw new Error(`no gate could step in front of ${name}: ${why}. And it could not get its address back: ${reason(worse)}. Its newest point has all of it: start over`, { cause: error });
+    await way.back().catch(async (worse: unknown) => {
+      const there = (await client.machine.list({ name })).some((m) => m.phase !== "stopped");
+      const next = there ? `It runs, and lets its clients in again by itself within ${LEAVES_S / 60} minutes, or at once if you unkeep it` : "Its newest point has all of it: start over";
+      throw new Error(`no gate could step in front of ${name}: ${why}. And what was done to it could not be taken back: ${reason(worse)}. ${next}`, { cause: error });
     });
     throw new Error(`no gate could step in front of ${name}, and it goes on as before: ${why}`, { cause: error });
   }
 }
 
+/**
+ * A keeper may have died while its gate stepped in. Then its first point names the machine that it is of. If that one still
+ * runs, it goes on as it is, and the point and all that was made from it go: it may have said more by now. If it had stopped
+ * already, all that is left is to remove it. Says whether it runs.
+ */
+export async function setRight(client: Client, name: string): Promise<boolean> {
+  const points = (await client.point.list({ labels: { [FOR]: name } })).filter((p) => p.labels?.[WAS]);
+  if (points.length === 0) return false;
+  const was = (await client.machine.list()).find((m): m is OciMachine => m.kind === "oci" && points.some((p) => p.labels![WAS] === m.id));
+  if (!was) return false;
+  const dead = (await client.node.list({ kind: "worker" })).some((w) => w.name === was.on && w.health === "dead");
+  if (was.wanted === "stopped" || was.phase === "stopped" || dead) {
+    await removeMachine(client, was.id);
+    return false;
+  }
+  // Whoever is about to remove it looks for its point right before.
+  for (const point of points) await client.point.remove(point);
+  for (const copy of await client.machine.list({ labels: { [FOR]: name } })) if (copy.id !== was.id) await removeMachine(client, copy.id);
+  await forgetGate(client, name);
+  await inside(client, was, ["go-on"]);
+  await sweepDisks(client, { [FOR]: name });
+  await sweepDisks(client, { [SPARE_FOR]: name });
+  return true;
+}
+
+/** Waits for this, but no longer than the machine may be halted that has been so since then. */
+async function inTime<T>(since: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const late = AbortSignal.timeout(Math.max(1, Math.round(HALTED_MS - (performance.now() - since))));
+  const over = new Promise<never>((_, reject) => late.addEventListener("abort", () => reject(new Error("it took too long to take a point of it"))));
+  return Promise.race([work(late), over]);
+}
+
 /** How far this has gone, and the way back from there. */
 class Way {
+  private began = 0;
   private halted = false;
   private taken: OciPoint | undefined;
   private left = false;
@@ -127,24 +166,30 @@ class Way {
   async halt(ports: readonly number[]): Promise<Halted> {
     // Whatever becomes of the answer.
     this.halted = true;
+    this.began = performance.now();
     return JSON.parse(await this.run(this.machine, "halt", "--ports", ports.join(","), "--for", String(HALT_S))) as Halted;
   }
 
   /** Takes the point that the copy is made from. It has the list of its connections in it, and so has each point after it. */
-  async take(name: string, kept: Kept, met: readonly string[]): Promise<OciPoint> {
-    await this.client.machine.fs.write(this.machine, MET, `${met.join("\n")}\n`, { user: "root" });
-    this.taken = await this.client.machine.capture(this.machine, { name, labels: { ...toLabels(kept), [FOR]: kept.name, [AT]: kept.ip, [BARE]: "yes" } });
-    await this.client.waitForReady(this.taken);
-    return this.taken;
+  take(name: string, kept: Kept, met: readonly string[]): Promise<OciPoint> {
+    return inTime(this.began, async (signal) => {
+      await this.client.machine.fs.write(this.machine, MET, `${met.join("\n")}\n`, { user: "root" });
+      const labels = { ...toLabels(kept), [FOR]: kept.name, [AT]: kept.ip, [BARE]: "yes", [WAS]: this.machine.id };
+      this.taken = await this.client.machine.capture(this.machine, { name, labels });
+      await this.client.waitForReady(this.taken, { signal });
+      return this.taken;
+    });
   }
 
-  /** Nothing was said since it was halted, and nothing will be. */
-  sure(since: number): void {
-    if (performance.now() - since > HALTED_MS) throw new Error("it took too long to take a point of it");
+  /** All that a copy takes. Nothing was said since the machine was halted, and now nothing will be until it is gone. */
+  ready(seat: Seat, point: OciPoint): Promise<Copies> {
+    return inTime(this.began, async () => (await Promise.all([seat.copies(point), this.run(this.machine, "halt", "--for", String(LEAVES_S))]))[0]);
   }
 
   /** Its place is for the others now. */
   async leave(): Promise<void> {
+    // Another keeper that found the machine running has taken the point away, and the machine goes on.
+    await this.client.point.get(this.taken!);
     this.left = true;
     await removeMachine(this.client, this.machine.id);
   }
@@ -172,16 +217,20 @@ class Way {
       if (!machine) throw new Error("the copy is gone");
       await this.run(machine, "go-on");
       await client.machine.update(machine, { labels: unkept(was) });
-    } else if (this.halted) await this.run(this.machine, "go-on");
-    if (this.taken) await client.point.remove(this.taken).catch(() => undefined);
+    } else if (this.halted) {
+      for (const copy of await client.machine.list({ labels: { [FOR]: was.name } })) if (copy.id !== this.machine.id) await removeMachine(client, copy.id);
+      await this.run(this.machine, "go-on");
+    }
+    // Also one that came too late.
+    for (const point of await client.point.list({ labels: { [FOR]: was.name, [WAS]: this.machine.id } })) await client.point.remove(point).catch(() => undefined);
     await new Seat(client, was).sweep();
     await sweepDisks(client, { [SPARE_FOR]: was.name });
   }
 
-  private async run(machine: OciMachine, ...words: readonly string[]): Promise<string> {
-    const { code, output, errors } = await this.client.machine.exec(machine, [`${HOME}/gate`, ...words], { user: "root", timeout: 10 });
-    if (code !== 0) throw new Error(`the machine cannot ${words[0]}: ${Buffer.from(errors).toString().trim()}`);
-    return Buffer.from(output).toString();
+  private run(machine: OciMachine, ...words: readonly string[]): Promise<string> {
+    return inside(this.client, machine, words).catch((error: unknown) => {
+      throw new Error(`the machine cannot ${words[0]}: ${reason(error).replace(/^twincut-gate: /, "")}`, { cause: error });
+    });
   }
 }
 

@@ -11,6 +11,8 @@ export const SCENE_FOR = "twincut-scene";
 export const AT = "twincut-at";
 /** On a point: a copy from it cannot say a word before its kernel was told who it is. */
 export const BARE = "twincut-bare";
+/** On the same one: the machine that it was taken of. While that one runs, nothing that was made from the point counts. */
+export const WAS = "twincut-was";
 /** On a machine: the address that its connections have, if that is not its own. */
 export const FACE = "twincut-face";
 
@@ -522,6 +524,30 @@ export class Gate {
       rest = lines.pop() ?? "";
       for (const line of lines) yield JSON.parse(line) as GateStatus;
     }
+  }
+}
+
+/** So long a machine that has just come back may take no command, in milliseconds. The network may answer before that. */
+const COMMANDS_MS = 5_000;
+
+/**
+ * Runs the gate's program in the machine, and says what it printed. `wait` says for how long it is worth to try again when it
+ * answered with that. One that does not run at all is tried again in any case.
+ */
+export async function inside(client: Client, machine: OciMachine, words: readonly string[], wait: (why: string) => number = () => 0, program = `${HOME}/gate`): Promise<string> {
+  for (const began = Date.now(); ; await new Promise((r) => setTimeout(r, 50))) {
+    let why: string;
+    let most = COMMANDS_MS;
+    try {
+      const { code, output, errors } = await client.machine.exec(machine, [program, ...words], { user: "root", timeout: 10 });
+      if (code === 0) return Buffer.from(output).toString();
+      why = Buffer.from(errors).toString().trim();
+      if (why.startsWith("twincut-gate: ")) most = wait(why);
+    } catch (error) {
+      if (failed(error, "missing")) throw error;
+      why = reason(error);
+    }
+    if (Date.now() - began > most) throw new Error(why);
   }
 }
 
