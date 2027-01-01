@@ -669,7 +669,7 @@ def scene(l, p, *moment, n=3, sure=True):
     r = subprocess.run(["ip", "netns", "exec", box, *l.gate_words(), "--log", l.dir + "/slice", "--inside", p], capture_output=True, text=True)
     assert not sure or r.returncode == 0, r.stderr; l.scenes.append((m, box)); return past, json.loads(r.stdout) if r.stdout else r.stderr
 def within(box, *q): r = subprocess.run(["ip", "netns", "exec", box, sys.executable, "-c", f"import socket; s=socket.create_connection(('10.77.1.2',6379),2); s.sendall({talk_bytes(*q)!r}); print(s.recv(1<<16).decode().split(chr(13)+chr(10))[-2])"], capture_output=True, text=True); return (r.stdout or r.stderr).split(chr(10))[-2]
-def unscene(l): m, box = l.scenes.pop(); m.kill(); m.wait(); sh(f"ip netns pids {box} | xargs -r kill; sleep .05; ip netns del {box}")
+def unscene(l): m, box = l.scenes.pop(); m.kill(); m.wait(); sh(f"ip -n gate link del g{box[3:]}; ip netns pids {box} | xargs -r kill; sleep .05; ip netns del {box}")
 def looked_at(l):
     "right before any request a copy of its own shows how things stood, while the machine goes on and hears nothing of it"
     l.clients(seconds=7); time.sleep(.5); s = talk("SET", "note", "good"); hear(s); p = l.point(); time.sleep(.8); hear(talk("INCR", "own", s=s)); hear(talk("PAY", "one", s=s)); hear(talk("SET", "note", "spoiled", s=s)); hear(talk("PAY", "two", s=s)); time.sleep(.8)
@@ -713,12 +713,13 @@ def masked(l):
 from gate_lost import *
 from mirrored import *
 from met import *
+from healed import *
 TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
-             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET)
+             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

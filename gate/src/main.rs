@@ -46,9 +46,12 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       expect ADDRESS [by KEEPER] (before a copy is put there)
       follow POINT at ADDRESS [by KEEPER] (a copy that does everything again beside the machine)
       take-over [by KEEPER] (the machine is lost, and that copy takes its place) | leave [by KEEPER]
+      change-over MS [by KEEPER] (the machine lives, and makes way for that copy once it has said every byte that the
+        machine has; points newer than the one it came from go. If it does not get there in time, it is given up)
       rewind HEX | rewind at PLACE (to right before the last request that holds these bytes, or what came in there)
       pin POINT SECONDS (nobody can have it forgotten until then)
       mirror ADDRESS:PORT|none [by KEEPER] (only once nobody can take over from the one it had)
+      ask WORDS (something that only the keeper at work can do: it is in `status`) | did NUMBER [HEX] [by KEEPER] (and why not)
       hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
   twincut-gate mask --as ADDRESS --own ADDRESS --gate ADDRESS [--met FILE] [--open] | --off
       inside that copy: it goes on as the machine at the first address, while the network knows it by its own;
@@ -57,8 +60,9 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
   twincut-gate halt --ports PORT[,PORT] --for SECONDS | go-on
       inside a machine that is in use: lets nothing in or out for so long, and says who is connected at these ports, so that
       a point can be taken for a gate that steps in front of it
-  twincut-gate slice --log FILE --to FILE [--before HEX | --at PLACE | --since MS]
-      writes down what a copy needs to live up to right before a request, or up to the end, and from which point.
+  twincut-gate slice --log FILE --to FILE [--before HEX | --at PLACE | --since MS] [--from POINT]
+      writes down what a copy needs to live up to right before a request, or up to the end, and from which point: the
+      newest one that is old enough, unless it is told.
       `run --inside POINT --log FILE` in such a copy, with the other options as they are here, plays that to it. It is
       cut off from the network, and stands there in the end as the machine did
   twincut-gate inputs --log FILE [--after PLACE] [--below PLACE] [--pick N [--to FILE]]
@@ -229,7 +233,7 @@ fn play(mut config: Config, point: &str, paced: bool) -> Result<(), String> {
 }
 
 fn slice(args: &[String]) -> Result<(), String> {
-    let (mut log, mut to, mut moment) = (None, None, Moment::End);
+    let (mut log, mut to, mut moment, mut from) = (None, None, Moment::End, None);
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
@@ -240,11 +244,12 @@ fn slice(args: &[String]) -> Result<(), String> {
             "--before" => moment = Moment::Before(twincut_gate::control::bytes(value).ok_or(format!("{value} is not hexadecimal"))?),
             "--at" => moment = Moment::At(number()?),
             "--since" => moment = Moment::Since(number()?),
+            "--from" => from = Some(value.as_str()),
             _ => return Err(USAGE.into()),
         }
     }
     let (Some(log), Some(to)) = (log, to) else { return Err(USAGE.into()) };
-    println!("{}", past::slice(&log, moment, &to).map_err(|e| e.to_string())?);
+    println!("{}", past::slice(&log, moment, from, &to).map_err(|e| e.to_string())?);
     Ok(())
 }
 

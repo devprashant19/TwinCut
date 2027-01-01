@@ -1,0 +1,14 @@
+What the keeper is asked for stays until it says how that ended.
+net: passed_on
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1518,7 +1518,7 @@
+             }
+             Command::Did { number, why, keeper } => {
+                 self.let_work(keeper)?;
+-                self.asked.take_if(|(n, _)| *n == number).ok_or(format!("nobody asked for {number}"))?;
++                self.asked.take_if(|(n, _)| *n <= number).ok_or(format!("nobody asked for {number}"))?;
+                 self.did = Some((number, why));
+                 Ok(())
+             }

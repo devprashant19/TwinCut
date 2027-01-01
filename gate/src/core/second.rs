@@ -10,6 +10,9 @@
 
 use super::*;
 
+/// What takes the place of `AT_ONCE_MS` while clients wait for the second machine to get even.
+const HURRIED_MS: u64 = 50;
+
 /// How far the second machine is with one connection.
 #[derive(Clone, Debug, Default)]
 struct Track {
@@ -173,6 +176,28 @@ impl Core {
 
     // --- Taking over ---
 
+    /// The first machine lives and is to make way, so the second one does not wait long to see whether it outlives a request.
+    pub fn hurry(&mut self, yes: bool) {
+        self.hurried = yes;
+    }
+
+    /// The second machine has done all that the first one has, and every byte that one said was compared.
+    pub fn is_even(&self) -> bool {
+        let ahead = |(id, t): (&Id, &Track)| self.conns.get(id).is_some_and(|c| t.written > c.output.end());
+        self.second.as_ref().is_some_and(|s| s.cursor == self.end() && !s.tracks.iter().any(ahead))
+    }
+
+    /// The first machine has made way. It did not die of anything that it was asked.
+    pub fn made_way(&mut self) {
+        self.let_go();
+    }
+
+    /// Lets go of all points that are newer than this one.
+    pub fn forget_after(&mut self, name: &str) {
+        let newer = self.points.iter().skip_while(|p| p.name != name).skip(1).map(|p| p.name.clone()).collect::<Vec<_>>();
+        newer.iter().for_each(|name| _ = self.forget(name));
+    }
+
     /// The first machine is lost, and the second one is the machine from now on. It is brought up to date like any copy.
     pub fn take_over(&mut self) -> Result<(), String> {
         if self.state != State::Lost {
@@ -239,7 +264,8 @@ impl Core {
 
     /// The first request that the machine may yet die of.
     fn deadly_from(&self) -> Lsn {
-        self.asking.iter().find(|(_, at)| *at + AT_ONCE_MS > self.now).map_or(Lsn::MAX, |(lsn, _)| *lsn)
+        let outlived = if self.hurried { HURRIED_MS } else { AT_ONCE_MS };
+        self.asking.iter().find(|(_, at)| *at + outlived > self.now).map_or(Lsn::MAX, |(lsn, _)| *lsn)
     }
 
     /// Compares what the second machine said on this connection with what the first one did, as far as that goes.

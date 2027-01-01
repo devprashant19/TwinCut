@@ -134,6 +134,8 @@ def save(first=(), read=True):
     os.rename(name + ".part", name)
 want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
+# Somebody inside changes a value, and no request tells of it.
+signal.signal(signal.SIGUSR2, lambda *_: data.update([open("meddle").read().split(" ", 1)]))
 if "--from" in sys.argv:
     data, saved, p, i, left, late, first = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
     # All that was sent and not acknowledged has to fit into the new sockets at once.

@@ -534,6 +534,8 @@ pub struct Core {
     pub overtaken: u64,
     /// Whether the machine may be gone. What clients ask then stays with them.
     paused: bool,
+    /// Whether the first machine is about to make way for the second one.
+    hurried: bool,
     /// Those that may have something for the far side, and those whose far side ended and that wait for
     /// a place in the log. A log keeps thousands that are long over, and nobody looks through them all.
     to_send: BTreeSet<Id>,
@@ -603,6 +605,7 @@ impl Core {
             tried_all: false,
             overtaken: 0,
             paused: false,
+            hurried: false,
             to_send: BTreeSet::new(),
             to_end: BTreeSet::new(),
             covered: 0,

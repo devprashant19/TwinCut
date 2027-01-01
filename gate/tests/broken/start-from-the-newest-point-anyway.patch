@@ -1,0 +1,14 @@
+A copy starts from the point that was asked for, also when there are newer ones.
+net: healed
+
+--- a/src/past.rs
++++ b/src/past.rs
+@@ -80,7 +80,7 @@
+ 
+     /// A copy is to start from this point, however many newer ones there are.
+     fn start_from(&mut self, name: &str) -> std::result::Result<(), String> {
+-        self.core.points.retain(|p| p.name == name);
++        self.core.points.retain(|p| p.name.as_str() >= name);
+         if self.core.points.is_empty() { Err(format!("there is no point {name}")) } else { Ok(()) }
+     }
+ 

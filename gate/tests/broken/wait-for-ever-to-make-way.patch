@@ -1,0 +1,14 @@
+Clients do not wait for a second machine that does not get even.
+net: not_even
+
+--- a/src/io/second.rs
++++ b/src/io/second.rs
+@@ -167,7 +167,7 @@
+         self.carry_out()?;
+         let lives = self.core.state == State::Live && self.suspect.is_none();
+         let even = lives && self.core.is_even() && self.beside.as_ref().is_some_and(|b| b.strangers.is_empty());
+-        if lives && self.beside.is_some() && !even && self.now() < until {
++        if lives && self.beside.is_some() && !even && self.now() < until + 60_000 {
+             return Ok(());
+         }
+         self.changing = None;

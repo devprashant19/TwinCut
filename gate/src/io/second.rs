@@ -140,6 +140,54 @@ impl Gate {
         Ok(())
     }
 
+    /// From now on nobody is let in with anything new, until the second machine is even with this one.
+    pub(super) fn make_way(&mut self, within: u64) -> Result<(), String> {
+        if self.core.state != State::Live || self.suspect.is_some() {
+            return Err("the machine is not live".into());
+        }
+        if self.beside.as_ref().is_none_or(|b| b.probing.is_some()) {
+            return Err("there is no second machine that keeps up".into());
+        }
+        if let Some(late) = self.core.following().map(|f| f.late).filter(|late| *late >= IN_STEP_MS) {
+            return Err(format!("the second machine is {late} ms behind"));
+        }
+        self.changing = Some((self.now(), self.now() + within));
+        self.core.hurry(true);
+        Ok(())
+    }
+
+    /// Gives the second machine the place of the first one as soon as it is even with it. Until then the first one is the
+    /// machine, and it stays that if the second one says anything else.
+    pub(super) fn change_over(&mut self) -> std::io::Result<()> {
+        let Some((began, until)) = self.changing else { return Ok(()) };
+        // What the first one says is read first, so nothing of it is left that nobody compared.
+        for id in self.near.keys().copied().collect::<Vec<_>>() {
+            while self.near.get(&id).is_some_and(|s| s.reading && !s.paused && !s.connecting) && self.read_near(id) {}
+        }
+        self.carry_out()?;
+        let lives = self.core.state == State::Live && self.suspect.is_none();
+        let even = lives && self.core.is_even() && self.beside.as_ref().is_some_and(|b| b.strangers.is_empty());
+        if lives && self.beside.is_some() && !even && self.now() < until {
+            return Ok(());
+        }
+        self.changing = None;
+        self.core.hurry(false);
+        if lives && !even {
+            self.leave_second(&format!("it was not even with the machine within {} ms", until - began));
+        }
+        let Some(point) = self.core.following().map(|f| f.point).filter(|_| even) else { return Ok(()) };
+        self.core.made_way();
+        self.clear_near();
+        self.times.lost = began;
+        // With that all sockets of the first machine are gone.
+        self.carry_out()?;
+        if self.take_over().is_ok() {
+            self.core.forget_after(&point);
+            self.tidy()?;
+        }
+        Ok(())
+    }
+
     /// The first machine says nothing any more, while the second one is in step and answers.
     pub(super) fn second_outlives(&self) -> bool {
         let in_step = self.core.following().is_some_and(|f| f.late < IN_STEP_MS);

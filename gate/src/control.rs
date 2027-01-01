@@ -42,6 +42,20 @@ pub enum Command {
     },
     /// The machine is lost, and the second one takes its place.
     TakeOver(Option<String>),
+    /// The machine lives, and the second one is to take its place once it is even with it, at most so many
+    /// milliseconds from now. Points that are newer than the one it came from go with the first machine.
+    ChangeOver {
+        within: u64,
+        keeper: Option<String>,
+    },
+    /// Somebody wants something of the keeper that is at work, and the gate passes it on.
+    Ask(String),
+    /// It was done, or why not.
+    Did {
+        number: u64,
+        why: Option<String>,
+        keeper: Option<String>,
+    },
     /// The second machine is given up.
     Leave(Option<String>),
     /// The machine that is to have the log as well from now on, or none.
@@ -80,7 +94,18 @@ pub fn parse(line: &str) -> Result<Command, String> {
             _ => return Err(format!("not a command: {}", line.trim())),
         },
         ["take-over", ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => Command::TakeOver(keeper),
+        ["change-over", within, ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => {
+            Command::ChangeOver { within: within.parse().map_err(|e| format!("{within}: {e}"))?, keeper }
+        }
         ["leave", ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => Command::Leave(keeper),
+        ["ask", ref rest @ ..] if !rest.is_empty() => Command::Ask(rest.join(" ")),
+        ["did", number, ref rest @ ..] => {
+            let (why, rest) = rest.split_first().filter(|(w, _)| **w != "by").map_or((None, rest), |(hex, rest)| (Some(*hex), rest));
+            let why = why.map(|hex| bytes(hex).ok_or(format!("{hex} is not hexadecimal"))).transpose()?;
+            let Some((None, keeper)) = rest_of(rest) else { return Err(format!("not a command: {}", line.trim())) };
+            let number = number.parse().map_err(|e| format!("{number}: {e}"))?;
+            Command::Did { number, why: why.map(|w| String::from_utf8_lossy(&w).into()), keeper }
+        }
         ["quit"] => Command::Quit,
         _ => return Err(format!("not a command: {}", line.trim())),
     })

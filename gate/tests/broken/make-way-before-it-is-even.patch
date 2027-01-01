@@ -1,0 +1,14 @@
+The machine makes way only for one that has said every byte that it has said.
+net: told_at_last
+
+--- a/src/core/second.rs
++++ b/src/core/second.rs
+@@ -184,7 +184,7 @@
+     /// The second machine has done all that the first one has, and every byte that one said was compared.
+     pub fn is_even(&self) -> bool {
+         let ahead = |(id, t): (&Id, &Track)| self.conns.get(id).is_some_and(|c| t.written > c.output.end());
+-        self.second.as_ref().is_some_and(|s| s.cursor == self.end() && !s.tracks.iter().any(ahead))
++        self.second.as_ref().is_some_and(|s| s.cursor <= self.end() || !s.tracks.iter().any(ahead))
+     }
+ 
+     /// The first machine has made way. It did not die of anything that it was asked.

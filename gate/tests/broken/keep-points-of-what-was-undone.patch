@@ -1,0 +1,14 @@
+Points that are newer than the one that the second machine came from hold what it does not.
+net: healed
+
+--- a/src/core/second.rs
++++ b/src/core/second.rs
+@@ -195,7 +195,7 @@
+     /// Lets go of all points that are newer than this one.
+     pub fn forget_after(&mut self, name: &str) {
+         let newer = self.points.iter().skip_while(|p| p.name != name).skip(1).map(|p| p.name.clone()).collect::<Vec<_>>();
+-        newer.iter().for_each(|name| _ = self.forget(name));
++        newer.iter().take(0).for_each(|name| _ = self.forget(name));
+     }
+ 
+     /// The first machine is lost, and the second one is the machine from now on. It is brought up to date like any copy.

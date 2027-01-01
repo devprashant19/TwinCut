@@ -78,6 +78,12 @@ impl Past {
         self.core.points.iter().rev().find(|p| p.end.is_some_and(|end| end <= lsn)).map(|p| p.name.clone())
     }
 
+    /// A copy is to start from this point, however many newer ones there are.
+    fn start_from(&mut self, name: &str) -> std::result::Result<(), String> {
+        self.core.points.retain(|p| p.name == name);
+        if self.core.points.is_empty() { Err(format!("there is no point {name}")) } else { Ok(()) }
+    }
+
     /// Cuts everything off that a copy does not need to stop right before this input, or right before `begins` in it.
     /// Says from which point it has to start.
     pub fn end_before(&mut self, lsn: Lsn, begins: Option<u64>) -> std::result::Result<String, String> {
@@ -125,9 +131,11 @@ pub enum Moment {
     End,
 }
 
-/// Writes down what a copy needs to live up to this moment, and says so in one line of JSON.
-pub fn slice(log: &Path, moment: Moment, to: &Path) -> Result<String> {
+/// Writes down what a copy needs to live up to this moment, and says so in one line of JSON. It starts from the newest
+/// point that is old enough, or from this one.
+pub fn slice(log: &Path, moment: Moment, from: Option<&str>, to: &Path) -> Result<String> {
     let mut past = beside(log)?;
+    from.map_or(Ok(()), |name| past.start_from(name)).map_err(Error::other)?;
     let (end, now) = (past.core.end(), past.core.now());
     let place = match moment {
         Moment::Before(text) => {

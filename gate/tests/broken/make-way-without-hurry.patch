@@ -1,0 +1,14 @@
+Nobody is let in until the second machine is even, so it does not wait long to see whether the first one outlives a request.
+net: half_way
+
+--- a/src/core/second.rs
++++ b/src/core/second.rs
+@@ -264,7 +264,7 @@
+ 
+     /// The first request that the machine may yet die of.
+     fn deadly_from(&self) -> Lsn {
+-        let outlived = if self.hurried { HURRIED_MS } else { AT_ONCE_MS };
++        let outlived = if self.hurried { HURRIED_MS + AT_ONCE_MS } else { AT_ONCE_MS };
+         self.asking.iter().find(|(_, at)| *at + outlived > self.now).map_or(Lsn::MAX, |(lsn, _)| *lsn)
+     }
+ 

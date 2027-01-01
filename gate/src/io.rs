@@ -344,6 +344,11 @@ pub struct Gate {
     keeper: Option<(String, Instant)>,
     /// Points that somebody needs, and until when.
     pins: HashMap<String, Instant>,
+    /// What somebody wants of the keeper at work, with a number, and how the last such thing ended.
+    asked: Option<(u64, String)>,
+    did: Option<(u64, Option<String>)>,
+    /// The machine is about to make way for the second one: since when, and until when that may take.
+    changing: Option<(u64, u64)>,
     /// When the newest point was begun.
     begun: Instant,
     no_room: Option<Instant>,
@@ -435,6 +440,9 @@ impl Gate {
             noted: HashMap::new(),
             keeper: None,
             pins: HashMap::new(),
+            asked: None,
+            did: None,
+            changing: None,
             begun: Instant::now(),
             no_room: None,
             suspect: None,
@@ -501,6 +509,9 @@ impl Gate {
         if !self.closing.is_empty() || !self.breaking.is_empty() {
             wait = wait.min(2);
         }
+        if self.changing.is_some() {
+            wait = wait.min(5);
+        }
         if let Some(at) = self.quiet_at() {
             let left = at.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -566,7 +577,8 @@ impl Gate {
         if at_work && self.suspect.is_none() && (self.pulse.is_silent() || self.second_outlives()) {
             self.doubt(SILENT.into());
         }
-        self.core.pause(self.suspect.is_some() || self.pulse.is_late());
+        self.change_over()?;
+        self.core.pause(self.suspect.is_some() || self.pulse.is_late() || self.changing.is_some());
         self.probe(now)?;
         self.finish_closing();
         self.finish_breaking();
@@ -1238,6 +1250,14 @@ impl Gate {
         for id in ids {
             while self.near.get(&id).is_some_and(|s| !s.connecting) && self.read_near(id) {}
         }
+        self.core.lost();
+        self.clear_near();
+    }
+
+    /// Nothing is left here of the machine that was.
+    fn clear_near(&mut self) {
+        self.changing = None;
+        self.core.hurry(false);
         self.probing = None;
         self.suspect = None;
         self.rewound = None;
@@ -1250,7 +1270,6 @@ impl Gate {
         if self.beside.is_none() {
             self.service_listeners.clear();
         }
-        self.core.lost();
         self.cut = self.core.cut.first().map(|(id, begins)| {
             let from = self.far.get(id).and_then(|s| sys::name(s.fd.as_raw_fd(), true).ok()).map_or("a client".into(), |a| a.to_string());
             let more = self.core.cut.len() - 1;
@@ -1484,6 +1503,25 @@ impl Gate {
                 self.carry_out().map_err(|e| e.to_string())?;
                 self.take_over()
             }
+            Command::ChangeOver { within, keeper } => {
+                self.let_work(keeper)?;
+                self.make_way(within)
+            }
+            Command::Ask(what) => {
+                if let Some((_, other)) = &self.asked {
+                    return Err(format!("the keeper was asked for something else, and is not done: {other}"));
+                }
+                // No number is given twice, also not by the next gate.
+                let number = self.now().max(self.did.as_ref().map_or(0, |(n, _)| n + 1));
+                self.asked = Some((number, what));
+                Ok(())
+            }
+            Command::Did { number, why, keeper } => {
+                self.let_work(keeper)?;
+                self.asked.take_if(|(n, _)| *n == number).ok_or(format!("nobody asked for {number}"))?;
+                self.did = Some((number, why));
+                Ok(())
+            }
             Command::Leave(keeper) => {
                 self.let_work(keeper)?;
                 self.leave_second("nobody wants it any more");
@@ -1551,10 +1589,14 @@ impl Gate {
         let pinned = self.pins.iter().filter(|(_, until)| **until > Instant::now()).map(|(name, _)| control::quote(name));
         let pinned = pinned.collect::<Vec<_>>().join(",");
         let cut = self.cut.as_ref().map_or("null".into(), |w| control::quote(w));
+        let asked = self.asked.as_ref().map_or("null".into(), |(n, what)| format!("{{\"number\":{n},\"what\":{}}}", control::quote(what)));
+        let did = self.did.as_ref().map_or("null".into(), |(n, why)| {
+            format!("{{\"number\":{n},\"why\":{}}}", why.as_ref().map_or("null".into(), |w| control::quote(w)))
+        });
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}},\"asked\":{asked},\"did\":{did}}}",
             c.conns.len(),
             c.most_at_once(),
             c.overtaken,
