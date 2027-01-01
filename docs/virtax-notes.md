@@ -58,6 +58,14 @@ A gate and its machine wake each other for every packet. On a runner with two In
 
 *What would help:* a word at `create` for "near that machine", down to the processor.
 
+## 9. A move that is called off is an answer, not an error
+
+`machine.move(…, { wait: true })` does not fail when the cluster calls the move off. It answers with `calledOff` and the reason. The types say so, and we overlooked it: for three minutes [a keeper that could not move](https://github.com/devprashant19/TwinCut/actions/runs/53067613821) was asked to several times a second, and each time all seemed well. The worker it was to go to had been killed and started again, in a cluster whose workers are containers on one server. The reason was `round 0 of the machine's memory did not reach two: the other worker did not hold round 0: Invalid argument (os error 22)` ([the run that showed it](https://github.com/devprashant19/TwinCut/actions/runs/53069178060)). A machine made anew on that worker started without trouble.
+
+*What TwinCut does:* it reads the answer, says why, and makes another keeper there instead.
+
+*What would help:* an error, as when a call is refused, or a word on it in the comment of `move`.
+
 ## What we did not have to work around
 
 - **Points of a running machine are cheap.** Most of our tests take one every four seconds, under load.
