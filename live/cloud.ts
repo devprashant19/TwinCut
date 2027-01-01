@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { connect, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
+import { connect, failed, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
 import { History, learn, note } from "./evidence.js";
 
@@ -69,8 +69,17 @@ export class Cloud {
   }
 
   async sh(machine: OciMachine, command: string, timeout?: number): Promise<{ code: number; out: string; err: string }> {
-    const r = await this.client.machine.exec(machine, ["sh", "-c", command], timeout ? { timeout } : {});
-    return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
+    for (const end = Date.now() + 30_000; ; await sleep(200)) {
+      try {
+        const r = await this.client.machine.exec(machine, ["sh", "-c", command], timeout ? { timeout } : {});
+        return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
+      } catch (error) {
+        // While a point is taken of it, a machine is paused, and takes no command: nothing of this one was done.
+        const paused = failed(error) && "phase" in error.failure && error.failure.phase === "paused";
+        if (!paused || Date.now() > end) throw error;
+        console.log(`paused, so it took no command: ${command.slice(0, 60)}`);
+      }
+    }
   }
 
   /** Judges what the clients wrote down, in their own machine, and brings all of it here. */
@@ -83,8 +92,9 @@ export class Cloud {
     return { verdict: JSON.parse(checked.out) as Verdict, history: new History(await this.client.machine.fs.read(people, "/history.json.gz")) };
   }
 
+  /** The newest one of this name: the one whose place it took may still be there for a while. */
   async current(name: string): Promise<OciMachine> {
-    const [machine] = await this.client.machine.list({ name });
+    const machine = (await this.client.machine.list({ name })).sort((a, b) => a.made.getTime() - b.made.getTime()).at(-1);
     if (machine?.kind !== "oci") throw new Error(`${name} is not there`);
     return machine;
   }

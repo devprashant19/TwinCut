@@ -38,8 +38,8 @@ const keeperProcess = (name: string) => {
 
 const lateCopies = async (cloud: Cloud, name: string, since: number) => {
   for (const end = Date.now() + 20_000; Date.now() < end; await sleep(2)) {
-    const [machine] = await cloud.client.machine.list({ name });
-    if (machine?.kind === "oci" && machine.phase === "running" && Date.now() > since) return machine;
+    const machine = await cloud.current(name).catch(() => undefined);
+    if (machine?.phase === "running" && Date.now() > since) return machine;
   }
   throw new Error("no copy came up");
 };
