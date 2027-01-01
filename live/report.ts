@@ -378,9 +378,9 @@ const cameBack = both.map((f) => {
 const refusals = `${cameBack.join(" ")} Of the ${n(sum(both.map((f) => f.verdict.acknowledged_writes)))} writes that clients were told of in both runs, ${sum(both.map((f) => f.verdict.lost))} were lost and ${sum(both.map((f) => f.verdict.doubled))} doubled.`;
 
 const needed = controls
-  ? `The same losses, once with the gate as it is and once with one that was built without the safeguard ([\`live/controls.ts\`](../live/controls.ts), and the patches in [\`gate/tests/broken\`](../gate/tests/broken)):
+  ? `The same losses, once with the gate as it is and once with one that was built without the safeguard ([\`live/controls.ts\`](../live/controls.ts), and the patches in [\`gate/tests/broken\`](../gate/tests/broken)). Where one is missing, clients are told something wrong, or another safeguard stands in for it: then copies are refused that were good, and clients wait for longer or for ever, but hear nothing wrong. What was to come of each was said before the run, and the run fails if something else did.
 
-${table(["Safeguard", "The machine was lost by", "Without it", "With it"], rows(controls.results))}`
+${table(["Safeguard", "The machine was lost by", "What came of it without the safeguard", "Without it", "With it"], rows(controls.results))}`
   : "There is no run yet.";
 
 // The first loss of the tour, with what the client was told right before and after it.

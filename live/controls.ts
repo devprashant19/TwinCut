@@ -1,6 +1,7 @@
 /**
  * What each safeguard of the gate is good for: the same losses, once with the gate as it is and once with a gate that
- * was built without that safeguard (gate/tests/broken). No switch of the gate does this.
+ * was built without that safeguard (gate/tests/broken). No switch of the gate does this. What has to come of each is said
+ * beforehand (safeguards.ts), and the run fails if anything else does.
  *
  *   tsx live/controls.ts [LOSSES] [PATCH]
  */
@@ -17,6 +18,7 @@ import { fault, rows, SAFEGUARDS, type Loss, type Safeguard, type Side } from ".
 const losses = Number(process.argv[2] ?? 4);
 const guards = SAFEGUARDS.filter((g) => !process.argv[3] || g.patch === process.argv[3]);
 const POINTS = { every: 3000, keep: 3 };
+const unfinished: object[] = [];
 
 function withoutIt({ patch }: Safeguard): Uint8Array {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-"));
@@ -58,13 +60,11 @@ async function side(guard: Safeguard, on: boolean, program?: Uint8Array): Promis
       await cloud.sh(server, "touch /ready");
       await sleep(1500);
     } else await cloud.machine(name, "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"]);
-    const people = await cloud.machine(`${name}-clients`, "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 512 * MIB });
+    const people = await cloud.machine(`${name}-clients`, "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: (guard.load[0] ? 512 : 1024) * MIB });
     await cloud.put(people, PROOF);
     const kept = await Watched.keep(cloud, name, { ports: [6379], turns: guard.turns, ...(program ? { program } : {}) }, POINTS);
-    // The numbers have to have as many digits all the while. Otherwise a copy that goes another way gives itself away by
-    // its lengths, also when nothing is compared. So the losses are to come between the 1,000th number and the 10,000th.
-    const [rate, before] = guard.threads ? [20, 8] : [100, 2];
-    const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${before + losses * 10} --rate ${rate} --grace 20 --tickets --out /history.jsonl`);
+    const [rate, before] = guard.load;
+    const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 3600 --stop /done --rate ${rate} --grace 20 --tickets --out /history.jsonl`);
     // If something else goes wrong first, that is what is told.
     load.catch(() => undefined);
     const happened: Loss[] = [];
@@ -77,11 +77,13 @@ async function side(guard: Safeguard, on: boolean, program?: Uint8Array): Promis
       else await cloud.lose(name, death);
       const at = guard.still ? Date.now() : began;
       const lost = await kept.next("lost", began, 5000).catch(() => undefined);
-      const back = lost && (await kept.next("recovered", lost.at).catch(() => undefined));
+      // A copy that says nothing is refused after ten seconds, and there are up to four to try.
+      const back = lost && (await kept.next("recovered", lost.at, 120_000).catch(() => undefined));
       happened.push({ how: guard.still ? "started again while the gate stood still" : death, ...(lost ? { why: lost.why, noticed_ms: Math.max(0, lost.at - at) } : {}), ...(back ? { back_ms: back.at - at, point_age_ms: back.recovery.age } : {}) });
       if (!back) break;
       await kept.next("point", back.at);
     }
+    await cloud.sh(people, "touch /done");
     console.log((await load).out);
     const refused = kept.events.filter((e) => e.what === "refused");
     const { verdict, history } = await cloud.judge(people);
@@ -98,6 +100,9 @@ async function side(guard: Safeguard, on: boolean, program?: Uint8Array): Promis
       verdict,
       history,
     };
+  } catch (error) {
+    unfinished.push({ name, error: String(error), ...(await cloud.remains(`${name}-clients`)) });
+    throw error;
   } finally {
     await cloud.close();
   }
@@ -120,8 +125,8 @@ for (const [i, guard] of guards.entries()) {
     }
   }
 }
-for (const row of rows(results)) console.log(`${row[0]}\n  losses:     ${row[1]}\n  without it: ${row[2]}\n  with it:    ${row[3]}`);
+for (const row of rows(results)) console.log(`${row[0]}\n  losses:     ${row[1]}\n  without it: ${row[2]}. ${row[3]}\n  with it:    ${row[4]}`);
 for (const wrong of faults) console.error(wrong);
 const all = guards.length === SAFEGUARDS.length;
-save(all ? "controls" : `controls-${guards[0]?.patch}`, { software: "redis 7.4, and proof/server.py where requests are to race", every_ms: POINTS.every, results }, faults.length > 0 ? faults.join("; ") : undefined);
+save(all ? "controls" : `controls-${guards[0]?.patch}`, { software: "redis 7.4, and proof/server.py where requests are to race", every_ms: POINTS.every, results, ...(unfinished.length > 0 ? { unfinished } : {}) }, faults.length > 0 ? faults.join("; ") : undefined);
 process.exit(faults.length > 0 ? 1 : 0);
