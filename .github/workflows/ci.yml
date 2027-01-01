@@ -10,12 +10,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        old: ['', '1']
+        part: [1, 2, 3]
+    env: { OLD: '${{ matrix.old }}' }
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
           cargo build --release --locked --manifest-path gate/Cargo.toml
-          bad=0
-          for i in $(seq 150); do timeout 90 python3 gate/tests/net/run.py new_log >out 2>&1 || true; grep -q "^0 failed" out || { bad=$((bad+1)); cut -c1-1500 out; }; done
-          echo "$bad of 150 failed"
+          bad=0; seen=0
+          for i in $(seq 150); do timeout 90 python3 gate/tests/net/run.py new_log >out 2>&1 || true; grep STOPPED out && seen=$((seen+1)); grep -q "^0 failed" out || { bad=$((bad+1)); cut -c1-1500 out; }; done
+          echo "$bad of 150 failed, $seen stopped elsewhere, old=$OLD"

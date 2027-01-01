@@ -606,8 +606,15 @@ def silent(s, seconds=.4):
 def disk_held(l):
     # The gate waits for the disk in a thread of its own. That one is held like in a debugger, and the gate goes on.
     trace = ctypes.CDLL(None, use_errno=True).ptrace; trace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; SEIZE, INTERRUPT, DETACH, ANY_THREAD = 0x4206, 0x4207, 17, 0x40000000
+    FUTEX, WAIT = {"x86_64": 202, "aarch64": 98}[os.uname().machine], 9
     its = worker(l); [disk] = [int(t) for t in os.listdir(f"/proc/{its}/task") if int(t) != its]
-    assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
+    while True:
+        assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
+        # It has to be where it waits for work. Right after its last work it still has the lock, and no disk ever stops it there.
+        call = open(f"/proc/{its}/task/{disk}/syscall").read().split(); waits = call[0] == str(FUTEX) and int(call[2], 16) & 127 == WAIT
+        if not waits: print('STOPPED-ELSEWHERE', call[:4], flush=True)
+        if waits or os.environ.get('OLD'): break
+        trace(DETACH, disk, None, None); time.sleep(.01)
     try: yield
     finally: trace(DETACH, disk, None, None)
 def slow_disk(l):
