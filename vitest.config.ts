@@ -6,5 +6,7 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**"],
     environment: "node",
     passWithNoTests: false,
+    // One that is only late would go on inside the next test.
+    hookTimeout: 30_000,
   },
 });
