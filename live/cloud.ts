@@ -133,7 +133,7 @@ export class Cloud {
     const held = new Set<unknown>();
     for (const disk of disks) {
       await this.client.disk.remove(disk).catch((error: unknown) => {
-        if (failed(error, "disk-not-let-go") && dead.has(error.failure.worker)) held.add(disk.id);
+        if (failed(error) && "worker" in error.failure && error.failure.code === "disk-not-let-go" && dead.has(error.failure.worker)) held.add(disk.id);
         console.log(`disk ${disk.name ?? disk.id} is not removed: ${String(error)}`);
       });
     }
