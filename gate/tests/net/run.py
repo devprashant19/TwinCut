@@ -606,8 +606,14 @@ def silent(s, seconds=.4):
 def disk_held(l):
     # The gate waits for the disk in a thread of its own. That one is held like in a debugger, and the gate goes on.
     trace = ctypes.CDLL(None, use_errno=True).ptrace; trace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]; SEIZE, INTERRUPT, DETACH, ANY_THREAD = 0x4206, 0x4207, 17, 0x40000000
+    FUTEX, WAIT = {"x86_64": 202, "aarch64": 98}[os.uname().machine], 9
     its = worker(l); [disk] = [int(t) for t in os.listdir(f"/proc/{its}/task") if int(t) != its]
-    assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
+    while True:
+        assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
+        # It has to be where it waits for work. Right after its last work it still has the lock, and no disk ever stops it there.
+        call = open(f"/proc/{its}/task/{disk}/syscall").read().split(); waits = call[0] == str(FUTEX) and int(call[2], 16) & 127 == WAIT
+        if waits: break
+        trace(DETACH, disk, None, None); time.sleep(.01)
     try: yield
     finally: trace(DETACH, disk, None, None)
 def slow_disk(l):
@@ -822,15 +828,17 @@ def soon(l, asks=lambda i, n, s: hear(talk("INCR", f"k{i}", s=s)) == b":%d\r\n" 
     def one(i):
         s = socket.create_connection(("10.77.0.2", 6379), timeout=60); n = 0
         while not stop.is_set(): t = time.time(); n += 1; assert asks(i, n, s); waits.append(time.time() - t)
-    ts = [threading.Thread(target=one, args=(i,)) for i in range(clients)]; [t.start() for t in ts]; end = time.time() + 12; before = l.point(); points = again = 0
-    # How often the machine had to say something twice, because it came while nobody listened.
-    tried = lambda: int(sh("ip netns exec box nstat -asz TcpRetransSegs").split()[-2])
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(clients)]; [t.start() for t in ts]; end = time.time() + 12; before = l.point(); points = again = when = last = 0
+    def count():
+        # How often the machine had to say something twice, because it came while nobody listened, and at how many points. A computer that stands still for a moment makes it many at one.
+        nonlocal again, when, last
+        names, values = [row.split() for row in open(f"/proc/{l.machine.pid}/net/snmp") if row.startswith("Tcp:")]; now = int(values[names.index("RetransSegs")]); again += now - last; when += now > last; last = now
     while time.time() < end:
         while not l.ctl("status")["held"]: pass
-        p = l.point(.06); l.ctl("forget", before); before = p; points += 1
-        if points % 40 == 0: again += tried(); l.die(); time.sleep(.1); l.back(p); far(); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
-    again += tried(); stop.set(); more = threading.Thread(target=lambda: [l.point(.02) for _ in range(40)]); more.start(); [t.join(60) for t in ts]; more.join(); waits.sort()
-    assert waits[-1] < 3, f"{waits[-5:]} of {len(waits)}, {points} points"; assert again <= points * twice, f"{again} said twice with {points} points"; return f"{len(waits)} answers and {points} points, {again} said twice, half within {waits[len(waits) // 2] * 1000:.0f} ms, the last after {waits[-1] * 1000:.0f} ms"
+        p = l.point(.06); l.ctl("forget", before); before = p; points += 1; count()
+        if points % 40 == 0: l.die(); last = 0; time.sleep(.1); l.back(p); far(); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    count(); stop.set(); more = threading.Thread(target=lambda: [l.point(.02) for _ in range(40)]); more.start(); [t.join(60) for t in ts]; more.join(); waits.sort()
+    assert waits[-1] < 3, f"{waits[-5:]} of {len(waits)}, {points} points"; assert (again if twice > 1 else when) <= points * twice, f"{again} said twice at {when} of {points} points"; return f"{len(waits)} answers and {points} points, {again} said twice, half within {waits[len(waits) // 2] * 1000:.0f} ms, the last after {waits[-1] * 1000:.0f} ms"
 def soon_slow(l):
     "the same where the machine takes a while to answer"
     return soon(l, lambda i, n, s: hear(talk("LATER", f"k{i}", random.randrange(90), s=s)) == b":%d\r\n" % n)
