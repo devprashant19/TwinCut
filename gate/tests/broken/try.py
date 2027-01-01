@@ -8,7 +8,7 @@
 Each *.patch here breaks one rule. It says which rule in its first line, and in `net:` which tests of
 ../net/run.py are to look at it besides those of cargo. A patch that no test notices is a hole in the tests.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import os, re, shutil, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GATE = os.path.abspath(HERE + "/../..")
@@ -55,9 +55,15 @@ def by_cargo(copy):
 def by_net(names):
     """The tests on real TCP that fail, with the gate that was built last."""
     if not names: return []
-    r = subprocess.run(["timeout", "-k", "5", "300", sys.executable, HERE + "/../net/run.py", *names], env={**os.environ, "GATE": TARGET + "/release/twincut-gate"}, capture_output=True, text=True)
-    if "failed" not in r.stdout: return ["(run.py did not end)"]
-    return ["net " + x for x in re.findall(r"^FAIL (\w+)", r.stdout, re.M)]
+    with tempfile.TemporaryFile("w+") as out:
+        run = subprocess.Popen(["timeout", "-k", "5", "300", sys.executable, HERE + "/../net/run.py", *names], env={**os.environ, "GATE": TARGET + "/release/twincut-gate"}, stdout=out, stderr=out, start_new_session=True)
+        run.wait()
+        # A broken gate may outlive its test.
+        try: os.killpg(run.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+        out.seek(0); said = out.read()
+    if "failed" not in said: return ["(run.py did not end)"]
+    return ["net " + x for x in re.findall(r"^FAIL (\w+)", said, re.M)]
 
 def build(name, to):
     with tempfile.TemporaryDirectory(prefix="broken-") as copy:

@@ -1,0 +1,15 @@
+A service that the last gate was about to call is called by the next one.
+
+--- a/src/core/far.rs
++++ b/src/core/far.rs
+@@ -47,9 +47,7 @@
+         // The call itself may have to wait for a point.
+         let waits = c.owed.front().is_some_and(|o| o.lsn == c.opened);
+         (c.far_up, c.far_gone, c.far_wanted) = (false, false, !waits);
+-        if !waits {
+-            self.actions.push(Action::ConnectFar(id));
+-        }
++
+     }
+ 
+     /// The far side is there, and has the first `got` bytes of the output. What the log holds beyond that was said

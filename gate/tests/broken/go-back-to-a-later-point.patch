@@ -3,7 +3,7 @@ net: rewound
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1712,7 +1712,6 @@
+@@ -1864,7 +1864,6 @@
          }
          self.leave_second("the machine goes back");
          self.let_go();

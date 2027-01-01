@@ -1,0 +1,14 @@
+Whoever was let in right before the process died, and is not in the log, is let in by the next one.
+net: worker_dies_anywhere
+
+--- a/src/io/far.rs
++++ b/src/io/far.rs
+@@ -85,7 +85,7 @@
+             match (names.get(&cookie), at) {
+                 (Some(id), _) => self.take_up_one(*id, fd, cookie)?,
+                 // It came in, and the gate died before it wrote that down.
+-                (None, Some(i)) => self.let_in(i, fd, cookie)?,
++                (None, Some(_)) => self.hands.let_go(cookie)?,
+                 // The same for a service. It was told nothing, so it is called anew.
+                 (None, None) => self.hands.let_go(cookie)?,
+             }

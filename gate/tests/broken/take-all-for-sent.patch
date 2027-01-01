@@ -1,0 +1,16 @@
+The next process of the gate sends the rest of what a client did not get yet.
+net: worker_dies_anywhere
+
+--- a/src/io/far.rs
++++ b/src/io/far.rs
+@@ -129,7 +129,9 @@
+         self.watch_far(id);
+         let heard = self.core.conns.get(&id).map_or(0, Conn::heard_with_end);
+         self.acks.iter_mut().for_each(|a| _ = a.know(&e, e.first_in.wrapping_add(heard as u32)));
+-        self.core.far_is_back(id, written);
++        let _ = written;
++        let all = self.core.conns[&id].output.end();
++        self.core.far_is_back(id, all);
+         self.sent.insert(id);
+         Ok(())
+     }

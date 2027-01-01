@@ -1,0 +1,13 @@
+Of an answer that the copy has begun, only what it did not say yet is taken back.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1474,7 +1474,7 @@
+                 next.remove(&id);
+             } else {
+                 let (lsn, kind) = records[0];
+-                self.unsay(id, lsn, matches!(kind, Kind::Out { from, .. } if from < end).then_some(end));
++                self.unsay(id, lsn, None);
+             }
+             self.unsaid.push(before);
+         }

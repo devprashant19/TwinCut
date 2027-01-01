@@ -1,0 +1,15 @@
+Two processes never hold the connections of one gate.
+net: holder_dies
+
+--- a/src/hold.rs
++++ b/src/hold.rs
+@@ -183,7 +183,8 @@
+     };
+     // Two gates must never write to one log. Both processes of a gate have this open until they are gone.
+     let taken = std::fs::File::create(log.with_extension("lock")).map_err(failed)?;
+-    once_free(|| sys::take(&taken)).map_err(|e| format!("twincut-gate: {}: another gate writes it: {e}", log.display()))?;
++    let _ = &taken;
++    Ok::<(), Error>(()).map_err(|e| format!("twincut-gate: {}: another gate writes it: {e}", log.display()))?;
+     let Given { control, listeners, mut held, tun, .. } = Given::new(&config).map_err(failed)?;
+     if config.resume {
+         fetch(&log, config.mirror.flatten()).map_err(failed)?;

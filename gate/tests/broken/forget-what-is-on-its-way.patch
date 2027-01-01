@@ -1,0 +1,13 @@
+What the other side does not have yet stays in the log.
+
+--- a/src/core/far.rs
++++ b/src/core/far.rs
+@@ -90,7 +90,7 @@
+     pub(super) fn far_done(&self) -> u64 {
+         match () {
+             () if self.far_gone => self.written,
+-            () if self.far_kept => self.far_got,
++            () if self.far_kept => self.far_sent,
+             () => self.far_sent,
+         }
+     }

@@ -1,0 +1,14 @@
+While the next gate looks for the clients of the last one, its kernel tells them nothing.
+net: gate_burns
+
+--- a/src/acks.rs
++++ b/src/acks.rs
+@@ -273,7 +273,7 @@
+             let Ok(n) = self.tun.read(&mut self.buffer) else { break };
+             let Some(mut p) = Packet::new(&mut self.buffer[..n]) else { continue };
+             let pair = p.pair();
+-            if !p.has(SYN) && self.lines.get(&pair).is_some_and(|l| l.sought || p.has(RST)) {
++            if false {
+                 // The gate forgets a connection before it breaks it. So this is about one that the kernel did not know when
+                 // it was asked, and that may be there by now.
+                 continue;

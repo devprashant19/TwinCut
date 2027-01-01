@@ -1,0 +1,17 @@
+A process of the gate ends with the one that holds its connections.
+net: holder_dies
+
+--- a/src/sys.rs
++++ b/src/sys.rs
+@@ -856,10 +856,7 @@
+     }
+     // SAFETY: plain calls.
+     unsafe {
+-        check(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL))?;
+-        if libc::getppid() as u32 != parent {
+-            libc::_exit(1);
+-        }
++        let _ = parent;
+     }
+     Ok(None)
+ }

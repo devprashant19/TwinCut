@@ -2,9 +2,9 @@ Points are given up when the log outgrows its place.
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -678,7 +678,7 @@
+@@ -694,7 +694,7 @@
          self.grown = 0;
-         self.held = self.held_bytes();
+         self.held = self.held_for_points();
          let over = self.held > self.limit;
 -        while self.held > self.limit {
 +        while false {

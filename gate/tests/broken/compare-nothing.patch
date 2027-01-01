@@ -3,7 +3,7 @@ net: odd shuffled_free
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -2295,7 +2295,7 @@
+@@ -2452,7 +2452,7 @@
  /// Compares the first `n` of `bytes` with what this connection said from `at` on. Says how much of it was excused.
  fn compare(excuses: &[Excuse], c: &Conn, at: u64, bytes: &[u8], n: usize) -> Result<u64, String> {
      let (mut from, mut count) = (0, 0);

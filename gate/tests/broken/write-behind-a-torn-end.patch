@@ -1,0 +1,13 @@
+A log that ends in the middle of an entry is cut there before more is written.
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -637,7 +637,7 @@
+ pub fn append(path: &Path, entry: Entry) -> Result<()> {
+     let end = load(path, |_| ())?;
+     let file = OpenOptions::new().append(true).open(path)?;
+-    file.set_len(end)?;
++    let _ = end;
+     (&file).write_all(&frames(&[entry]))
+ }
+ 

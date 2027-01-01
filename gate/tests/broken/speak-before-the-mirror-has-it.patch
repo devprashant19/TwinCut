@@ -1,0 +1,21 @@
+With a mirror, nothing is passed on before the mirror has it.
+net: mirror_hangs cut_off
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -483,13 +483,13 @@
+     /// What has to be on the disk and at the mirror before anything that follows from the log may leave. Nothing, if it
+     /// is there.
+     pub fn wait_for(&self) -> Option<u64> {
+-        let waits = self.syncer.as_ref().is_some_and(|s| s.due().synced < self.written) || self.at_mirror() < self.written;
++        let waits = self.syncer.as_ref().is_some_and(|s| s.due().synced < self.written);
+         waits.then_some(self.written)
+     }
+ 
+     /// How much is on the disk and at the mirror, after a bell rang.
+     pub fn on_disk(&self) -> Result<u64> {
+-        let Some(s) = &self.syncer else { return Ok(self.at_mirror()) };
++        let Some(s) = &self.syncer else { return Ok(self.written) };
+         let _ = (&*s.bell).read(&mut [0; 8]);
+         let due = s.due();
+         if due.failed { Err(Error::other("the disk did not take the log")) } else { Ok(due.synced.min(self.at_mirror())) }

@@ -3,12 +3,11 @@ net: empty_point
 
 --- a/src/io.rs
 +++ b/src/io.rs
-@@ -1195,8 +1195,9 @@
-         if let Ok(Command::MarkEnd(name)) = command {
-             // Whether it is a point of this machine shows only in a look that begins now. And the point knows which
-             // connections had ended, so the log has to have those before it.
--            let from = if self.leaving.is_empty() { self.pulse.look() } else { NOT_YET };
--            self.marks.push((from, stream, name));
+@@ -1367,7 +1367,9 @@
+             // The machine takes a service for connected before the gate has let it in.
+             (0..self.service_listeners.len()).for_each(|i| self.accept_machine(i));
+             // Whether it is a point of this machine shows only in a look that begins now.
+-            self.marks.push(Mark { from: self.pulse.look(), stream, name, heard: false });
 +            let result = self.core.mark_end(&name);
 +            self.ends_at.insert(name, self.ends.clone());
 +            self.answer(&stream, result, true)?;

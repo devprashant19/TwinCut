@@ -3,7 +3,7 @@ net: dated
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -2296,7 +2296,7 @@
+@@ -2453,7 +2453,7 @@
  fn compare(excuses: &[Excuse], c: &Conn, at: u64, bytes: &[u8], n: usize) -> Result<u64, String> {
      let (mut from, mut count) = (0, 0);
      while let Some(differs) = (from < n).then(|| c.output.first_difference(at + from as u64, &bytes[from..n])).flatten() {
