@@ -1,0 +1,16 @@
+When the gate's process ends with an error, the next one has the same connections.
+net: gate_gives_up
+
+--- a/src/hold.rs
++++ b/src/hold.rs
+@@ -219,8 +219,8 @@
+         drop(its);
+         serve(&line, &listeners, &mut held, tun.is_some()).map_err(failed)?;
+         let ended = sys::wait_for(pid).map_err(failed)?;
+-        if ended == Some(0) {
+-            return Ok(());
++        if let Some(code) = ended {
++            std::process::exit(code);
+         }
+         soon = if began.elapsed() < SOON { soon + 1 } else { 0 };
+         if soon == MOST {

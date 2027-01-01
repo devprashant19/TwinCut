@@ -1,13 +1,14 @@
 """The gate's machine is lost, or the one that has a copy of its log: tests for run.py."""
 import contextlib, fcntl, hmac, json, os, random, select, signal, socket, struct, subprocess, sys, termios, threading, time
 from __main__ import GATE, HERE, ask, hear, sh, talk, worker
-from gate_lost import MUCH, Traffic, again, dies, lines, next_one
+from gate_lost import MUCH, Traffic, again, dies, disk_full, lines, next_one
 
 AT = "10.77.0.1:7000"; KEY = bytes(range(32)); PORTS = "--listen", "10.77.0.2:6379", "--service", "10.77.1.1:9001=10.77.0.1:9001"
 def until(l, seconds=10, **want):
     end = time.time() + seconds
     while True:
         s = l.ctl("status")
+        s["log_stuck"] = s.get("log", {}).get("stuck", "?")
         if all(s.get(k) == v for k, v in want.items()): return s
         assert time.time() < end and l.gate.poll() is None, (want, s, l.gate.poll()); time.sleep(.01)
 class Mirror:
@@ -191,6 +192,20 @@ def let_in_twice(l):
             l.die(); r = l.recover(p); assert r["state"] == "live", r; at = time.time(); assert hear(s) == b":%d\r\n" % n; assert time.time() - at < 2, (call, when, time.time() - at); q = l.point(); l.ctl("forget", p); p = q
     return "four times"
 
+def disk_fills(l):
+    "the gate's disk is full six times under load, and sometimes the gate's process is killed then: everybody waits for room and goes on, and the mirror has the same log in the end"
+    sh("mkdir /run/some; mount -t tmpfs -o size=300m t /run/some"); l.flags = ("--hold", "64", "--log", "/run/some/log"); mirrored(l); t = Traffic(l, 14); time.sleep(.5); p = l.point()
+    for i in range(6):
+        time.sleep(.4)
+        with disk_full("/run/some"):
+            end = time.time() + 5
+            while l.ctl("status")["log"]["stuck"] is None: assert time.time() < end; time.sleep(.01)
+            time.sleep(.3)
+            if i % 3 == 2: dies(l); time.sleep(.3); assert l.ctl("status")["log"]["stuck"]
+        until(l, log_stuck=None, mirror="whole")
+        if i % 3 == 2: l.die(); s = l.recover(p); assert s["state"] == "live", s
+        q = l.point(); assert "error" not in l.ctl("forget", p); p = q
+    house_burns(l); os.remove("/run/some/log"); new_house(l); machine_goes(l); s = l.recover(p); assert s["state"] == "live", s; return t.end()
 def fenced(l):
     "somebody who has the key takes the log and is gone. The gate is told that no other one is there, goes on alone, and then has another mirror"
     m = mirrored(l); t = Traffic(l, 8); time.sleep(1); p = l.point(); assert Caller().take_over(); until(l, 3, mirror="fenced"); time.sleep(.5); m.kill(); s = l.ctl("mirror", "none"); assert s["mirror"] == "alone", s; time.sleep(.5)
@@ -237,4 +252,4 @@ def forged(l):
             time.sleep(.1); assert any(x[4].startswith(b"twincut2") for x in said[n:]), f"{i}: nobody noticed"; until(l, 3, mirror="whole")
     why = open(l.dir + "/mirror.err").read(); assert why.count("a message is not what the other side said") == 6, why; t = Traffic(l, 5); time.sleep(.5); house_burns(l); new_house(l); machine_goes(l); s = l.recover(p); assert s["state"] == "live", s
     talk("INCR", "a", s=c); assert hear(c) == b":26\r\n"; return f"12 times, after which a client waited {max(waits) * 1000:.0f} ms at most; {t.end()}"
-MIRRORED = dict(fenced=MUCH, strangers=MUCH, silent_callers=MUCH, forged=MUCH, gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH, let_in_twice=MUCH)
+MIRRORED = dict(disk_fills=[], fenced=MUCH, strangers=MUCH, silent_callers=MUCH, forged=MUCH, gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH, let_in_twice=MUCH)

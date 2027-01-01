@@ -3,13 +3,19 @@ net: new_log
 
 --- a/src/journal.rs
 +++ b/src/journal.rs
-@@ -386,9 +386,6 @@
-             self.file = self.also.take().expect("just seen");
+@@ -515,13 +515,13 @@
+         if self.rest.is_empty() {
+             return;
          }
-         (&*self.file).write_all(&b)?;
--        if let Some(also) = &self.also {
--            (&**also).write_all(&b)?;
--        }
-         self.size += b.len() as u64;
-         self.written += b.len() as u64;
+-        for part in self.file.iter().chain(&self.also) {
++        for part in &self.file {
+             if let Err(e) = part.file.write_all_at(&self.rest, part.size) {
+                 return self.be_stuck(&e.to_string(), AGAIN);
+             }
+         }
+         let long = self.rest.len() as u64;
+-        self.file.iter_mut().chain(&mut self.also).for_each(|part| part.size += long);
++        self.file.iter_mut().for_each(|part| part.size += long);
+         self.stored += long;
+         self.stuck = None;
          if let Some(s) = &self.syncer {

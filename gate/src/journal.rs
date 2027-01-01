@@ -11,8 +11,10 @@ use crate::sys::{Addr, Ends, Fork};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -355,42 +357,49 @@ struct Syncer {
 }
 
 struct Due {
-    file: Arc<File>,
+    /// None once the disk did not take it, and why. Nobody knows then what of it is there.
+    file: Option<Arc<File>>,
+    failed: Option<String>,
     /// A shorter file with the same in it, which takes the log's name once both are on the disk.
     next: Option<(Arc<File>, PathBuf)>,
     written: u64,
     synced: u64,
-    failed: bool,
     over: bool,
 }
 
 impl Syncer {
-    fn start(file: Arc<File>, size: u64) -> Result<Self> {
-        let due = Due { file, next: None, written: size, synced: size, failed: false, over: false };
+    fn start() -> Result<Self> {
+        let due = Due { file: None, failed: None, next: None, written: 0, synced: 0, over: false };
         let (shared, bell) = (Arc::new((Mutex::new(due), Condvar::new())), Arc::new(crate::sys::bell()?));
         let (its, rings) = (shared.clone(), bell.clone());
         std::thread::spawn(move || {
             let (due, changed) = &*its;
             let mut d = due.lock().expect("no thread panics with it");
             loop {
-                d = changed.wait_while(d, |d| !d.over && (d.failed || (d.synced == d.written && d.next.is_none()))).expect("as above");
-                if d.over {
-                    return;
-                }
-                let (file, next, target) = (d.file.clone(), d.next.clone(), d.written);
+                let idle = |d: &mut Due| !d.over && (d.file.is_none() || (d.synced == d.written && d.next.is_none()));
+                d = changed.wait_while(d, idle).expect("as above");
+                let Some(file) = d.file.clone().filter(|_| !d.over) else { return };
+                let (next, target) = (d.next.clone(), d.written);
                 drop(d);
                 let result = file.sync_data().and_then(|()| match &next {
                     Some((next, path)) => next.sync_data().and_then(|()| take_place(path)),
                     None => Ok(()),
                 });
                 d = due.lock().expect("as above");
-                if let Some((next, _)) = next {
-                    (d.file, d.next) = (next, None);
-                    changed.notify_all();
+                match result {
+                    Ok(()) => {
+                        if let Some((next, _)) = next {
+                            (d.file, d.next) = (Some(next), None);
+                        }
+                        // Another file may have taken its place meanwhile, and that one was complete from the start.
+                        d.synced = d.synced.max(target);
+                    }
+                    Err(e) if d.file.as_ref().is_some_and(|f| Arc::ptr_eq(f, &file)) => {
+                        (d.file, d.next, d.failed) = (None, None, Some(e.to_string()));
+                    }
+                    Err(_) => {}
                 }
-                // Another file may have taken its place meanwhile, and that one was complete from the start.
-                d.synced = d.synced.max(target);
-                d.failed |= result.is_err();
+                changed.notify_all();
                 let _ = (&*rings).write_all(&1u64.to_ne_bytes());
             }
         });
@@ -409,21 +418,40 @@ impl Drop for Syncer {
     }
 }
 
+/// A file, and how much of it is the log. Behind that may be a part of what the disk did not take as a whole.
+struct Part {
+    file: Arc<File>,
+    size: u64,
+}
+
 pub struct Journal {
     path: PathBuf,
-    file: Arc<File>,
+    /// None if what is there cannot be gone on with. Then all of it has to be written anew.
+    file: Option<Part>,
     /// The file that is about to take the place of this one. Until it has, both are written.
-    also: Option<Arc<File>>,
+    also: Option<Part>,
     rewrite: Option<Rewrite>,
     syncer: Option<Syncer>,
     /// The other machine that has the log as well, if there is one.
     pub mirror: Option<Mirror>,
-    /// Bytes written since the gate started, over all files.
+    /// Bytes written since the gate started, over all files, and how many of them the file has.
     written: u64,
-    pub size: u64,
+    stored: u64,
+    /// What it does not have yet, unless all of it is written anew.
+    rest: Vec<u8>,
+    stuck: Option<Stuck>,
     /// The size right after the file was last rewritten.
     clean: u64,
 }
+
+/// Why the log cannot be written, and when that is tried again.
+struct Stuck {
+    why: String,
+    again: Instant,
+}
+
+/// How long to wait before that.
+const AGAIN: Duration = Duration::from_millis(100);
 
 /// A shorter log that is being written while the gate goes on.
 struct Rewrite {
@@ -439,13 +467,25 @@ pub type Sink<'a> = &'a mut dyn FnMut(Entry) -> Result<()>;
 impl Journal {
     /// Starts a new log in place of whatever was there.
     pub fn create(path: &Path, sync: bool, entries: impl FnOnce(Sink) -> Result<()>) -> Result<Self> {
-        let (file, size) = Self::fresh(path, entries)?;
-        let syncer = sync.then(|| Syncer::start(file.clone(), size)).transpose()?;
-        Ok(Self { path: path.into(), file, also: None, rewrite: None, syncer, mirror: None, written: size, size, clean: size })
+        let mut new = Self {
+            path: path.into(),
+            file: None,
+            also: None,
+            rewrite: None,
+            syncer: sync.then(Syncer::start).transpose()?,
+            mirror: None,
+            written: 0,
+            stored: 0,
+            rest: Vec::new(),
+            stuck: None,
+            clean: 0,
+        };
+        new.rewrite(entries);
+        Ok(new)
     }
 
     /// A complete file under the log's name, or the one from before.
-    fn fresh(path: &Path, entries: impl FnOnce(Sink) -> Result<()>) -> Result<(Arc<File>, u64)> {
+    pub fn fresh(path: &Path, entries: impl FnOnce(Sink) -> Result<()>) -> Result<(Arc<File>, u64)> {
         let file = another(path)?;
         let size = write_all(&file, entries)?;
         file.sync_data()?;
@@ -453,28 +493,77 @@ impl Journal {
         Ok((Arc::new(file), size))
     }
 
-    pub fn write(&mut self, entries: &[Entry]) -> Result<()> {
-        if entries.is_empty() {
-            return Ok(());
-        }
+    /// Writes down what happened. If the disk does not take it, this keeps it, and the gate must not do anything about it
+    /// before it is written: see [`Self::stuck`].
+    pub fn write(&mut self, entries: &[Entry]) {
         let b = frames(entries);
-        if self.also.is_some() && self.syncer.as_ref().is_none_or(|s| s.due().next.is_none()) {
-            self.file = self.also.take().expect("just seen");
-        }
-        (&*self.file).write_all(&b)?;
-        if let Some(also) = &self.also {
-            (&**also).write_all(&b)?;
-        }
-        self.size += b.len() as u64;
         self.written += b.len() as u64;
+        if self.file.is_some() {
+            self.rest.extend(b);
+        }
+        if self.stuck.is_none() {
+            self.go_on();
+        }
+    }
+
+    /// Writes what the file does not have yet. An entry of which the disk took only the first part is written over from
+    /// where it begins. Until then it is the last one, and whoever reads the log leaves it out.
+    fn go_on(&mut self) {
+        if self.also.is_some() && self.syncer.as_ref().is_none_or(|s| s.due().next.is_none()) {
+            self.file = self.also.take();
+        }
+        if self.rest.is_empty() {
+            return;
+        }
+        for part in self.file.iter().chain(&self.also) {
+            if let Err(e) = part.file.write_all_at(&self.rest, part.size) {
+                return self.be_stuck(&e.to_string(), AGAIN);
+            }
+        }
+        let long = self.rest.len() as u64;
+        self.file.iter_mut().chain(&mut self.also).for_each(|part| part.size += long);
+        self.stored += long;
+        self.stuck = None;
         if let Some(s) = &self.syncer {
-            s.due().written = self.written;
+            s.due().written = self.stored;
             s.shared.1.notify_all();
         }
         if let Some(m) = &mut self.mirror {
-            m.write(&b);
+            m.write(&self.rest);
         }
-        Ok(())
+        self.rest.clear();
+    }
+
+    fn be_stuck(&mut self, why: &str, again: Duration) {
+        // A new log that is half done may be what takes the room.
+        if self.rewrite.take().is_some() {
+            let _ = std::fs::remove_file(self.path.with_extension("new"));
+        }
+        if self.stuck.is_none() {
+            eprintln!("twincut-gate: the log cannot be written: {why}");
+        }
+        self.stuck = Some(Stuck { why: why.into(), again: Instant::now() + again });
+    }
+
+    /// Nobody knows any more what of the log is on the disk. Those who wrote it have to say it all once more.
+    fn lose_file(&mut self, why: &str) {
+        (self.file, self.also) = (None, None);
+        self.rest.clear();
+        self.be_stuck(why, AGAIN);
+    }
+
+    /// Why the log cannot be written, if it cannot. Nothing that follows from it may be done then.
+    pub fn stuck(&self) -> Option<&str> {
+        self.stuck.as_ref().map(|s| s.why.as_str())
+    }
+
+    /// Tries again, if it is time to. `entries` is all that the log has to say, if it takes a new one.
+    pub fn try_again(&mut self, entries: impl FnOnce(Sink) -> Result<()>) {
+        match &self.stuck {
+            Some(s) if s.again > Instant::now() => {}
+            Some(_) if self.file.is_none() => self.rewrite(entries),
+            _ => self.go_on(),
+        }
     }
 
     /// Rings when more has reached the disk.
@@ -490,55 +579,72 @@ impl Journal {
     }
 
     /// How much is on the disk and at the mirror, after a bell rang.
-    pub fn on_disk(&self) -> Result<u64> {
-        let Some(s) = &self.syncer else { return Ok(self.at_mirror()) };
+    pub fn on_disk(&mut self) -> u64 {
+        let Some(s) = &self.syncer else { return self.at_mirror() };
         let _ = (&*s.bell).read(&mut [0; 8]);
-        let due = s.due();
-        if due.failed { Err(Error::other("the disk did not take the log")) } else { Ok(due.synced.min(self.at_mirror())) }
+        let (synced, failed) = {
+            let mut due = s.due();
+            (due.synced, due.failed.take())
+        };
+        if let Some(why) = failed {
+            self.lose_file(&why);
+        }
+        synced.min(self.at_mirror())
     }
 
     pub fn at_mirror(&self) -> u64 {
-        self.mirror.as_ref().map_or(self.written, |m| m.safe().max(0) as u64)
+        self.mirror.as_ref().map_or(self.stored, |m| m.safe().max(0) as u64)
     }
 
     pub fn written(&self) -> u64 {
         self.written
     }
 
+    /// The file that is the log, or is about to be.
+    fn newest(&self) -> Option<&Part> {
+        self.also.as_ref().or(self.file.as_ref())
+    }
+
     /// Lets the mirror say what it has, and sends it the whole log if it was away.
     pub fn tend_mirror(&mut self) {
-        if let Some(m) = &mut self.mirror {
-            m.turn(self.written as i64);
-            if m.is_lost() {
-                m.send(&self.file, self.size, self.written as i64);
-            }
+        let Some(mut m) = self.mirror.take() else { return };
+        m.turn(self.stored as i64);
+        if let Some(part) = self.newest()
+            && m.is_lost()
+        {
+            m.send(&part.file, part.size, self.stored as i64);
         }
+        self.mirror = Some(m);
     }
 
     /// Waits for the disk.
-    pub fn settle(&self) -> Result<()> {
-        if self.syncer.as_ref().is_none_or(|s| s.due().synced == self.written) {
-            return Ok(());
+    pub fn settle(&mut self) {
+        if self.stuck.is_some() || self.syncer.as_ref().is_none_or(|s| s.due().synced == self.written) {
+            return;
         }
-        self.also.as_ref().map_or(Ok(()), |also| also.sync_data())?;
-        self.file.sync_data()
+        let done = self.also.iter().chain(&self.file).try_for_each(|part| part.file.sync_data());
+        // The kernel says it once, and may have said it to the other thread.
+        let heard = self.syncer.as_ref().and_then(|s| s.due().failed.take());
+        if let Some(why) = done.err().map(|e| e.to_string()).or(heard) {
+            self.lose_file(&why);
+        }
     }
 
     /// Whether most of the file is about bytes that no point needs any more.
     pub fn is_stale(&self, held: u64) -> bool {
-        self.size > (held + self.clean.min(held)) * 2 + (16 << 20)
+        self.newest().is_some_and(|part| part.size > (held + self.clean.min(held)) * 2 + (16 << 20))
     }
 
     /// Begins to write a log that holds only what is still needed. A copy of this process does that, with the
     /// memory as it is now, since it may take the disk seconds and all clients would wait. What comes in
     /// meanwhile goes to the old log, and from there to the new one. Says what rings when it is done.
     pub fn begin_rewrite(&mut self, entries: impl FnOnce(Sink) -> Result<()>) -> Result<Option<RawFd>> {
-        if self.rewrite.is_some() || self.also.is_some() {
+        let Some(now) = self.file.as_ref().filter(|_| self.stuck.is_none() && self.rewrite.is_none() && self.also.is_none()) else {
             return Ok(None);
-        }
+        };
         let new = another(&self.path)?;
         let mut old = File::open(&self.path)?;
-        old.seek(SeekFrom::Start(self.size))?;
+        old.seek(SeekFrom::Start(now.size))?;
         let child = Fork::start(&[new.as_raw_fd(), old.as_raw_fd()], || {
             let clean = write_all(&new, entries)?;
             new.sync_data()?;
@@ -553,46 +659,65 @@ impl Journal {
     }
 
     /// The new log is there, but for what came in last. If it is not, the old one goes on.
-    pub fn end_rewrite(&mut self) -> Result<()> {
-        let Some(Rewrite { child, old, new }) = self.rewrite.take() else { return Ok(()) };
-        let Some(clean) = child.end() else { return Ok(()) };
-        // Both stand where the copy of this process left them.
-        std::io::copy(&mut &old, &mut &new)?;
-        (self.size, self.clean) = (new.metadata()?.len(), clean);
+    pub fn end_rewrite(&mut self) {
+        let Some(Rewrite { child, old, new }) = self.rewrite.take() else { return };
+        let done = child.end().and_then(|clean| {
+            // Both stand where the copy of this process left them.
+            std::io::copy(&mut &old, &mut &new).ok()?;
+            Some((clean, new.metadata().ok()?.len()))
+        });
+        let Some((clean, size)) = done else {
+            let _ = std::fs::remove_file(self.path.with_extension("new"));
+            return;
+        };
         let new = Arc::new(new);
+        self.clean = clean;
         if let Some(m) = &mut self.mirror {
-            m.send_beside(&new, self.size, self.written as i64);
+            m.send_beside(&new, size, self.stored as i64);
         }
-        self.also = Some(new.clone());
+        self.also = Some(Part { file: new.clone(), size });
         match &self.syncer {
             Some(s) => {
                 s.due().next = Some((new, self.path.clone()));
                 s.shared.1.notify_all();
-                Ok(())
             }
-            None => take_place(&self.path),
+            None => match take_place(&self.path) {
+                Ok(()) => self.file = self.also.take(),
+                Err(e) => self.lose_file(&e.to_string()),
+            },
         }
     }
 
-    /// Puts another log in the place of this one at once.
-    pub fn rewrite(&mut self, entries: impl FnOnce(Sink) -> Result<()>) -> Result<()> {
-        self.rewrite = None;
-        self.also = None;
+    /// Puts another log in the place of this one at once. If that cannot be written, neither is good from here on, for the
+    /// old one says something else.
+    pub fn rewrite(&mut self, entries: impl FnOnce(Sink) -> Result<()>) {
+        (self.rewrite, self.also, self.file) = (None, None, None);
+        self.rest.clear();
         if let Some(s) = &self.syncer {
-            drop(s.shared.1.wait_while(s.due(), |d| d.next.is_some()).expect("no thread panics with it"));
+            // It does nothing any more once the disk did not take the last one.
+            s.shared.1.wait_while(s.due(), |d| d.file.is_some() && d.next.is_some()).expect("no thread panics with it").next = None;
         }
-        let (file, size) = Self::fresh(&self.path, entries)?;
-        (self.file, self.size, self.clean) = (file, size, size);
+        let began = Instant::now();
+        let (file, size) = match Self::fresh(&self.path, entries) {
+            Ok(new) => new,
+            Err(e) => {
+                let _ = std::fs::remove_file(self.path.with_extension("new"));
+                // It may have been a lot that was written in vain.
+                return self.be_stuck(&e.to_string(), AGAIN.max(began.elapsed() * 10));
+            }
+        };
+        self.clean = size;
         // It says something else than the one before, so nothing that follows from it may leave before it is there.
         self.written += size;
+        (self.stored, self.stuck) = (self.written, None);
         if let Some(s) = &self.syncer {
             let mut due = s.due();
-            (due.file, due.written, due.synced) = (self.file.clone(), self.written, self.written);
+            (due.file, due.failed, due.written, due.synced) = (Some(file.clone()), None, self.written, self.written);
         }
         if let Some(m) = &mut self.mirror {
-            m.send(&self.file, size, self.written as i64);
+            m.send(&file, size, self.written as i64);
         }
-        Ok(())
+        self.file = Some(Part { file, size });
     }
 }
 
@@ -827,7 +952,7 @@ mod tests {
             let mut all = needed.clone();
             let mut at = 64;
             let mut say = |j: &mut Journal, all: &mut Vec<Entry>| {
-                j.write(&[out(at, 100)]).unwrap();
+                j.write(&[out(at, 100)]);
                 all.push(out(at, 100));
                 at += 1;
             };
@@ -837,34 +962,92 @@ mod tests {
                 say(&mut j, &mut all);
             }
             say(&mut j, &mut all);
-            j.end_rewrite().unwrap();
+            j.end_rewrite();
             say(&mut j, &mut all);
-            j.settle().unwrap();
+            j.settle();
             // Whichever of the two has the name now, nothing that was said is missing.
             assert!(read(&path).ends_with(&all), "sync {sync}");
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while path.with_extension("new").exists() && std::time::Instant::now() < end {
+            let end = Instant::now() + Duration::from_secs(10);
+            while path.with_extension("new").exists() && Instant::now() < end {
                 std::thread::yield_now();
             }
             say(&mut j, &mut all);
-            j.settle().unwrap();
+            j.settle();
             assert_eq!(read(&path), all, "sync {sync}");
-            assert_eq!(j.size, std::fs::metadata(&path).unwrap().len());
+            assert_eq!(j.newest().unwrap().size, std::fs::metadata(&path).unwrap().len());
             // Another log may take its place at any moment.
             j.begin_rewrite(|put| put(out(1, 1))).unwrap().unwrap();
-            j.rewrite(|put| put(out(2, 2))).unwrap();
-            j.write(&[out(3, 3)]).unwrap();
-            j.end_rewrite().unwrap();
-            j.settle().unwrap();
+            j.rewrite(|put| put(out(2, 2)));
+            j.write(&[out(3, 3)]);
+            j.end_rewrite();
+            j.settle();
             assert_eq!(read(&path), [out(2, 2), out(3, 3)]);
             // A copy that fails leaves the old one as it is.
             j.begin_rewrite(|_| Err(Error::other("no"))).unwrap().unwrap();
-            j.end_rewrite().unwrap();
-            j.write(&[out(4, 4)]).unwrap();
-            j.settle().unwrap();
+            j.end_rewrite();
+            j.write(&[out(4, 4)]);
+            j.settle();
             assert_eq!(read(&path), [out(2, 2), out(3, 3), out(4, 4)]);
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    /// Tries until the disk takes it.
+    fn again(j: &mut Journal, entries: &[Entry]) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while j.stuck().is_some() {
+            assert!(Instant::now() < end, "{:?}", j.stuck());
+            j.try_again(|put| entries.iter().cloned().try_for_each(put));
+        }
+    }
+
+    #[test]
+    fn what_the_disk_did_not_take_is_in_the_log_once_it_does() {
+        let path = std::env::temp_dir().join(format!("gate-full-{}", std::process::id()));
+        for had in [0, 5, 50, 60, 130] {
+            let mut j = Journal::create(&path, false, |put| put(out(1, 10))).unwrap();
+            // This one cannot be written to, and the one that could has the first part of what is said next.
+            let part = j.file.as_mut().unwrap();
+            let good = std::mem::replace(&mut part.file, Arc::new(File::open(&path).unwrap()));
+            let next = [out(2, 30), out(3, 60)];
+            good.write_all_at(&frames(&next)[..had], part.size).unwrap();
+            let before = j.written();
+            next.iter().for_each(|e| j.write(std::slice::from_ref(e)));
+            assert!(j.stuck().is_some() && j.at_mirror() == before && j.wait_for() == Some(j.written()), "{had}");
+            assert!(next.starts_with(&read(&path)[1..]), "whoever reads it meanwhile finds no part of an entry");
+            j.try_again(|_| panic!("the file is as good as before"));
+            assert!(j.stuck().is_some());
+            j.file.as_mut().unwrap().file = good;
+            again(&mut j, &[]);
+            assert_eq!((j.at_mirror(), j.wait_for()), (j.written(), None));
+            j.write(&[out(4, 7)]);
+            assert_eq!(read(&path), [out(1, 10), out(2, 30), out(3, 60), out(4, 7)], "{had}");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_log_that_the_disk_has_lost_is_written_anew() {
+        let dir = std::env::temp_dir().join(format!("gate-lost-{}", std::process::id()));
+        let path = dir.join("log");
+        let mut j = Journal::create(&path, true, |_| panic!("there is no such place")).unwrap();
+        j.write(&[out(1, 1)]);
+        assert!(j.stuck().is_some() && j.on_disk() < j.written());
+        std::fs::create_dir_all(&dir).unwrap();
+        again(&mut j, &[out(1, 1), out(2, 2)]);
+        assert_eq!((j.wait_for(), read(&path)), (None, vec![out(1, 1), out(2, 2)]));
+        // No disk is behind a device that takes everything. So the thread that waits for the disk hears an error.
+        j.syncer.as_ref().unwrap().due().file = Some(Arc::new(File::options().write(true).open("/dev/null").unwrap()));
+        j.write(&[out(3, 3)]);
+        let until = j.written();
+        while j.stuck().is_none() {
+            assert!(j.on_disk() < until, "nobody knows whether it is there");
+        }
+        j.write(&[out(4, 4)]);
+        let all: Vec<Entry> = (1..5).map(|at| out(at, at as usize)).collect();
+        again(&mut j, &all);
+        assert_eq!((j.on_disk(), read(&path)), (j.written(), all));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

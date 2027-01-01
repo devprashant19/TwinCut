@@ -7,9 +7,9 @@ net: mirror_hangs
                  let known = self.lines.get(&pair).is_some_and(|l| l.caller == Some(ends));
                  if !known {
                      add(&mut self.lines, pair, Line { caller: Some(ends), ..Line::from(ends.first_in, ends.scale_in) });
--                    self.waiting.push_back((log(ends)?, p.bytes.to_vec()));
+-                    self.waiting.push_back((log(ends), p.bytes.to_vec()));
 -                    continue;
-+                    log(ends)?;
++                    log(ends);
                  }
                  // It is said again after a while. The first one may still wait.
                  if self.waiting.iter().any(|(_, w)| w[12..24] == p.bytes[12..24]) {

@@ -148,7 +148,7 @@ impl Gate {
         self.known.ends.insert(id, (cookie, *ends));
         self.core.far_known(id);
         self.write_down()?;
-        self.journal.as_mut().map_or(Ok(()), |j| j.write(&[Entry::Far { id, cookie, ends: *ends }]))?;
+        self.journal.iter_mut().for_each(|j| j.write(&[Entry::Far { id, cookie, ends: *ends }]));
         self.hands.keep(&fd, cookie)?;
         sys::keep_asking(fd.as_raw_fd(), self.config.silence);
         sys::reset_on_close(fd.as_raw_fd());

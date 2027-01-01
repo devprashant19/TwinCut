@@ -1,5 +1,5 @@
 """The gate itself is lost: tests for run.py."""
-import os, random, socket, subprocess, sys, threading, time
+import contextlib, os, random, socket, subprocess, sys, threading, time
 from __main__ import GATE, HERE, ask, good, hear, sh, talk, worker
 
 def dies(l):
@@ -16,6 +16,16 @@ def again(l, was):
         if "state" in s and worker(l) != was: return s
         assert time.time() < end and l.gate.poll() is None, (s, l.gate.poll()); time.sleep(.005)
 
+@contextlib.contextmanager
+def disk_full(at):
+    "Nothing more fits on this disk."
+    with open(at + "/rest", "wb", buffering=0) as f:
+        for piece in (1 << 20, 4096):
+            try:
+                while f.write(bytes(piece)): pass
+            except OSError: pass
+    try: yield
+    finally: os.remove(at + "/rest")
 CALLS = "write", "send", "take", "ask", "hear"
 def dies_at(l, call, when):
     "The same, right before it asks its kernel for this, or right after."
@@ -123,6 +133,11 @@ def holder_dies(l):
     except AssertionError as e: assert e.args == (b"",), e
     l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":3\r\n"; return two.stderr.strip()
 
+def gate_gives_up(l):
+    "the gate's process cannot read its log for a while, says so and ends, and so do the next ones: nobody is cut off, and one that can read it goes on"
+    s = talk("INCR", "a"); hear(s); p = l.point(); was = worker(l); log = l.dir + "/log"; os.rename(log, log + "-aside"); os.mkdir(log); os.kill(was, 9); time.sleep(.5); assert l.gate.poll() is None; os.rmdir(log); os.rename(log + "-aside", log)
+    again(l, was); why = open(l.dir + "/gate.err").read(); assert "Is a directory" in why, why; l.die(); r = l.recover(p); assert r["state"] == "live", r; talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; return f"{why.count('Is a directory')} of them"
+
 LOG = ["--log", "{dir}/log"]
 MUCH = [*LOG, "--hold", "256"]
-GATE_LOST = dict(worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG)
+GATE_LOST = dict(gate_gives_up=LOG, worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG)

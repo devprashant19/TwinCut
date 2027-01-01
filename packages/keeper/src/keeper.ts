@@ -339,6 +339,11 @@ export class Keeper {
       return true;
     }
     this.leader = this.id;
+    if (status.log.stuck) {
+      // It takes no commands until then, and everybody stays connected.
+      await this.wait(`the gate's log cannot be written: ${status.log.stuck}`);
+      return true;
+    }
     if (this.isNew) {
       // It was made from what was known before a second machine may have taken over.
       await this.gate.keep(this.kept);

@@ -46,7 +46,8 @@ export interface GateStatus {
   readonly held: number;
   /** For how many milliseconds the machine has worked since the newest point that is ready. A copy does that again. */
   readonly behind: number | null;
-  readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number };
+  /** `stuck` says why the log cannot be written, as when the disk is full. Everybody stays connected and waits for that. */
+  readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number; readonly stuck?: string | null };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
   /** Points that somebody needs for now, however old they are. */
   readonly pinned: readonly string[];
@@ -248,6 +249,11 @@ export class GateLost extends Error {}
 
 /** No answer came from the gate. It may have done what it was told, or not. */
 export class NoAnswer extends Error {}
+
+/** The gate can do nothing now, because its log cannot be written. It can once there is room on its disk again. */
+export class GateStuck extends Error {}
+
+const STUCK = "the log cannot be written: ";
 
 /** How often to look whether a gate that does not answer is lost. */
 const LOST_MS = 1_000;
@@ -563,7 +569,7 @@ export class Gate {
       if (words[0] === "ctl") throw new NoAnswer(`gate ${asked}: ${said || `no answer, and code ${code}`}`);
       throw new Error(`gate ${asked}: ${said}`);
     }
-    if ("error" in answer) throw new Error(`gate ${asked}: ${answer.error}`);
+    if ("error" in answer) throw new (answer.error.startsWith(STUCK) ? GateStuck : Error)(`gate ${asked}: ${answer.error}`);
     return answer;
   }
 

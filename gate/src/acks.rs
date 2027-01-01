@@ -268,7 +268,7 @@ impl Acks {
     }
 
     /// Passes on what the kernel says. `log` writes down who called, and says how long the log is then.
-    pub fn turn(&mut self, mut log: impl FnMut(Ends) -> Result<u64>) -> Result<()> {
+    pub fn turn(&mut self, mut log: impl FnMut(Ends) -> u64) {
         for _ in 0..TURN {
             let Ok(n) = self.tun.read(&mut self.buffer) else { break };
             let Some(mut p) = Packet::new(&mut self.buffer[..n]) else { continue };
@@ -293,7 +293,7 @@ impl Acks {
                 let known = self.lines.get(&pair).is_some_and(|l| l.caller == Some(ends));
                 if !known {
                     add(&mut self.lines, pair, Line { caller: Some(ends), ..Line::from(ends.first_in, ends.scale_in) });
-                    self.waiting.push_back((log(ends)?, p.bytes.to_vec()));
+                    self.waiting.push_back((log(ends), p.bytes.to_vec()));
                     continue;
                 }
                 // It is said again after a while. The first one may still wait.
@@ -308,7 +308,6 @@ impl Acks {
             // If there is no room it is lost, as anywhere on the way.
             let _ = sys::send_whole(self.out.as_raw_fd(), pair.1.ip, p.bytes);
         }
-        Ok(())
     }
 
     /// The gate knows this connection, and its log has what the other side said up to `heard`. The mirror has that too.
@@ -491,10 +490,10 @@ mod tests {
         let (old, new) = (ends(&mut yes(1, 1000)), ends(&mut yes(70_000, 1000)));
         a.seek(&old);
         kernel.send(&packet(RST, 1, 0, 0, &[], 0)).unwrap();
-        a.turn(|_| panic!("nobody called")).unwrap();
+        a.turn(|_| panic!("nobody called"));
         assert!(a.seeks(&old));
         kernel.send(&yes(70_000, 1000)).unwrap();
-        a.turn(|_| Ok(7)).unwrap();
+        a.turn(|_| 7);
         assert!(!a.seeks(&old));
         a.forget(&old);
         assert_eq!(a.calls().collect::<Vec<_>>(), [new], "it was not the new one that is over");
@@ -505,10 +504,10 @@ mod tests {
         let (mut a, kernel) = acks();
         a.free = true;
         kernel.send(&yes(1, 1000)).unwrap();
-        a.turn(|_| panic!("there is no mirror")).unwrap();
+        a.turn(|_| panic!("there is no mirror"));
         assert_eq!(a.calls().count(), 1);
         kernel.send(&packet(ACK, 2, 1100, 500, &[], 0)).unwrap();
-        a.turn(|_| panic!("there is no mirror")).unwrap();
+        a.turn(|_| panic!("there is no mirror"));
         assert_eq!(a.calls().count(), 0, "the next gate could not go on with this one");
         a.free = false;
         let ends = Packet::new(&mut yes(1, 1000)).unwrap().ends();

@@ -1,5 +1,5 @@
 import { failed, type Arrival, type BlockDevice, type Client, type DiskId, type Machine, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
-import { FACE, FOR, isMasked, netOf, NoAnswer, onceFree, SECOND_FOR, type Create, type Kept } from "./gate.js";
+import { FACE, FOR, GateStuck, isMasked, netOf, NoAnswer, onceFree, SECOND_FOR, type Create, type Kept } from "./gate.js";
 
 /** What a machine is made from: a copy of each disk of the point. */
 export interface Copies {
@@ -212,7 +212,7 @@ export async function sweepDisks(client: Client, labels: Record<string, string>,
 
 /** Whether a call failed for something that passes, such as a cluster without room. That says nothing against a point. */
 export function passes(error: unknown): boolean {
-  if (error instanceof NoneFits || isUnknown(error)) return true;
+  if (error instanceof NoneFits || error instanceof GateStuck || isUnknown(error)) return true;
   if (!failed(error)) return false;
   const { class: kind, code } = error.failure;
   return (kind === "exhausted" || kind === "unavailable" || code === "address-taken") && code !== "closed" && code !== "cancelled";

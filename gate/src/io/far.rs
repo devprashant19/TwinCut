@@ -76,7 +76,8 @@ impl Gate {
             entries.push(Entry::Acked { id, to });
         }
         self.write_down()?;
-        self.journal.as_mut().map_or(Ok(()), |j| j.write(&entries))
+        self.journal.iter_mut().for_each(|j| j.write(&entries));
+        Ok(())
     }
 
     /// Goes on with the connections that were open when the last gate died.

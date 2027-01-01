@@ -38,7 +38,7 @@ impl Gate {
                 if let Entry::Unread { at, bytes, .. } = &e {
                     self.noted.insert(id, at + bytes.len() as u64);
                 }
-                self.journal.as_mut().map_or(Ok(()), |j| j.write(&[e]))?;
+                self.journal.iter_mut().for_each(|j| j.write(std::slice::from_ref(&e)));
             }
         }
         Ok(())

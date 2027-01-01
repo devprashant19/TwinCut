@@ -333,7 +333,7 @@ fn one(m: &Met, near: &Said, far: &Said, us: Addr, them: Addr) -> Result<(OwnedF
 /// are so from the point on: a copy may know them or not, and if it does, it is told.
 fn write(config: &Config, log: &Path, point: &str, all: &[(Id, u16, u64, Ends, Ends)], broken: &[(u16, Ends)]) -> Result<()> {
     let open = (all.len() + broken.len()) as u64;
-    Journal::create(log, false, |put| {
+    Journal::fresh(log, |put| {
         put(Entry::First { lsn: 0, next_id: open + 1 })?;
         // How they greeted each other is long over. So an answer waits for a point only where all of them do.
         let always = |port: u16| config.covers.iter().any(|c| c.port == port && c.answers.is_none());

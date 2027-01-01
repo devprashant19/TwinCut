@@ -24,6 +24,7 @@ mod mirror;
 mod scene;
 mod second;
 mod seek;
+mod still;
 mod unread;
 pub use far::Known;
 use second::{Beside, moved};
@@ -346,6 +347,8 @@ pub struct Gate {
     questions: u16,
     control: UnixListener,
     journal: Option<Journal>,
+    /// Since when it stands still, because the log cannot be written.
+    still: Option<Instant>,
     probing: Option<Probing>,
     closing: HashSet<Id>,
     /// Those that break as soon as the machine's kernel was sent what comes before that.
@@ -459,6 +462,7 @@ impl Gate {
             questions: 0,
             control,
             journal: None,
+            still: None,
             probing: None,
             closing: HashSet::new(),
             breaking: HashSet::new(),
@@ -509,7 +513,7 @@ impl Gate {
     }
 
     fn now(&self) -> u64 {
-        self.before + self.started.elapsed().as_millis() as u64
+        self.before + self.still.unwrap_or_else(Instant::now).duration_since(self.started).as_millis() as u64
     }
 
     fn snapshot(&self, put: Sink) -> std::io::Result<()> {
@@ -539,6 +543,9 @@ impl Gate {
 
     /// Waits for whatever is next and deals with it. Says whether the gate should stop.
     fn round(&mut self, events: &mut [libc::epoll_event]) -> std::io::Result<bool> {
+        if self.is_stuck() {
+            return self.stand_still();
+        }
         let now = self.now();
         let mut wait = self.core.next_tick().map_or(200, |at| at.saturating_sub(now).min(200));
         if self.probing.is_some() {
@@ -603,7 +610,7 @@ impl Gate {
                 ACKS => self.pass_on()?,
                 SOUGHT => self.hear_far()?,
                 CALMING => self.calm_down()?,
-                REWRITE => self.journal.as_mut().map_or(Ok(()), Journal::end_rewrite)?,
+                REWRITE => self.journal.iter_mut().for_each(Journal::end_rewrite),
                 _ => {
                     if self.command()? {
                         return Ok(true);
@@ -611,6 +618,10 @@ impl Gate {
                 }
             }
             self.carry_out()?;
+            if self.is_stuck() {
+                // The others say it again.
+                return Ok(false);
+            }
         }
         let at_work = self.core.state == State::Replaying || (self.up && self.core.state == State::Live);
         if at_work && self.suspect.is_none() && (self.pulse.is_silent() || self.second_outlives()) {
@@ -622,6 +633,9 @@ impl Gate {
         self.finish_closing();
         self.finish_breaking();
         self.carry_out()?;
+        if self.is_stuck() {
+            return Ok(false);
+        }
         self.tend_mirror()?;
         self.ask_far()?;
         self.look_far();
@@ -744,10 +758,10 @@ impl Gate {
             return Ok(());
         }
         self.kernel_known = true;
-        match (self.pulse.known(), &mut self.journal) {
-            (Some(by), Some(j)) => j.write(&[Entry::Kernel(by)]),
-            _ => Ok(()),
+        if let (Some(by), Some(j)) = (self.pulse.known(), &mut self.journal) {
+            j.write(&[Entry::Kernel(by)]);
         }
+        Ok(())
     }
 
     /// The machine was the same one after these points were ready, so they are points of it.
@@ -829,7 +843,8 @@ impl Gate {
     fn know_ends(&mut self, id: Id, ends: Ends) -> std::io::Result<()> {
         self.ends.insert(id, ends);
         self.write_down()?;
-        self.journal.as_mut().map_or(Ok(()), |j| j.write(&[Entry::Ends { id, ends }]))
+        self.journal.iter_mut().for_each(|j| j.write(&[Entry::Ends { id, ends }]));
+        Ok(())
     }
 
     // --- The machine's door ---
@@ -1122,9 +1137,11 @@ impl Gate {
 
     fn write_down(&mut self) -> std::io::Result<()> {
         let entries = self.core.take_entries();
-        self.journal.as_mut().map_or(Ok(()), |j| j.write(&entries))?;
+        self.journal.iter_mut().for_each(|j| j.write(&entries));
         self.note_heard(&entries);
-        self.take_heard();
+        if !self.is_stuck() {
+            self.take_heard();
+        }
         Ok(())
     }
 
@@ -1132,6 +1149,9 @@ impl Gate {
     fn carry_out(&mut self) -> std::io::Result<()> {
         loop {
             self.write_down()?;
+            if self.is_stuck() {
+                return Ok(());
+            }
             if self.core.state == State::Live && self.times.live < self.times.answered {
                 self.times.live = self.now();
                 // What the copy said beyond the log is on its way now.
@@ -1169,7 +1189,7 @@ impl Gate {
 
     /// The disk has caught up with some of the log, so what waited for that may leave.
     fn let_go(&mut self) -> std::io::Result<()> {
-        let on_disk = self.journal.as_ref().map_or(Ok(u64::MAX), Journal::on_disk)?;
+        let on_disk = self.journal.as_mut().map_or(u64::MAX, Journal::on_disk);
         self.hand_out(on_disk);
         for (_, stream) in self.told.extract_if(.., |(until, _)| *until <= on_disk).collect::<Vec<_>>() {
             self.answer(&stream, Ok(()), true)?;
@@ -1391,7 +1411,8 @@ impl Gate {
     fn write_ends(&mut self) -> Result<(), String> {
         let Some(j) = &mut self.journal else { return Ok(()) };
         let known: Vec<Entry> = self.ends.iter().map(|(id, e)| Entry::Ends { id: *id, ends: *e }).collect();
-        j.write(&known).map_err(|e| format!("the log: {e}"))
+        j.write(&known);
+        Ok(())
     }
 
     fn hear(&mut self) {
@@ -1448,6 +1469,10 @@ impl Gate {
             return Ok(false);
         };
         let command = control::read(&stream);
+        if let Some(why) = self.cannot_yet(&command) {
+            control::answer(&stream, Err(why));
+            return Ok(false);
+        }
         let quit = matches!(command, Ok(Command::Quit));
         if let Ok(Command::MarkBegin(name)) = command {
             self.want_point(name, stream)?;
@@ -1463,14 +1488,20 @@ impl Gate {
         // A question changes nothing that the disk has to know, and comes often.
         let asks = matches!(command, Ok(Command::Status | Command::Hold(_) | Command::Release(_)));
         let result = command.and_then(|c| self.obey(c));
-        self.answer(&stream, result, !asks)?;
+        self.answer(&stream, result, !asks && !(quit && self.is_stuck()))?;
         Ok(quit)
     }
 
     fn answer(&mut self, stream: &UnixStream, result: Result<(), String>, settled: bool) -> std::io::Result<()> {
         self.carry_out()?;
         // A point may be removed once the gate was told of a newer one, so the disk has to know that one.
-        self.journal.as_ref().filter(|_| settled).map_or(Ok(()), Journal::settle)?;
+        if settled && let Some(j) = &mut self.journal {
+            j.settle();
+            if j.stuck().is_some() && result.is_ok() {
+                self.told.push((j.written(), stream.try_clone()?));
+                return Ok(());
+            }
+        }
         control::answer(stream, result.map(|()| self.status()));
         Ok(())
     }
@@ -1589,9 +1620,8 @@ impl Gate {
     fn write_anew(&mut self) -> std::io::Result<()> {
         self.core.take_entries();
         if let Some(mut j) = self.journal.take() {
-            let result = j.rewrite(|put| self.snapshot(put));
+            j.rewrite(|put| self.snapshot_all(put));
             self.journal = Some(j);
-            result?;
         }
         self.let_go()
     }
@@ -1651,7 +1681,7 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}},\"asked\":{asked},\"did\":{did}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{},\"stuck\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}},\"asked\":{asked},\"did\":{did}}}",
             c.conns.len(),
             c.most_at_once(),
             c.overtaken,
@@ -1662,6 +1692,7 @@ impl Gate {
             c.end(),
             c.held_bytes(),
             c.limit,
+            self.stuck().map_or("null".into(), control::quote),
             points.join(","),
             self.now(),
             self.machine,

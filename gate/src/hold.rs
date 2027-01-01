@@ -175,6 +175,9 @@ const SOON: Duration = Duration::from_secs(1);
 /// After so many of them in a row it is most likely the log or a connection that it dies of, and the next one would too.
 const MOST: u32 = 10;
 
+/// What it could not do may be possible a while later, and the longer that is, the more likely.
+const LATER: Duration = Duration::from_millis(100);
+
 /// Runs the gate, and starts it again from its log whenever it dies.
 pub fn run(mut config: Config) -> std::result::Result<(), String> {
     let failed = |e: Error| format!("twincut-gate: {e}");
@@ -215,15 +218,17 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
         };
         drop(its);
         serve(&line, &listeners, &mut held, tun.is_some()).map_err(failed)?;
-        match sys::wait_for(pid).map_err(failed)? {
-            Some(0) => return Ok(()),
-            // It has said why.
-            Some(_) => return Err(String::new()),
-            None => {}
+        let ended = sys::wait_for(pid).map_err(failed)?;
+        if ended == Some(0) {
+            return Ok(());
         }
         soon = if began.elapsed() < SOON { soon + 1 } else { 0 };
         if soon == MOST {
             return Err(format!("twincut-gate: it died {MOST} times in a row"));
+        }
+        if ended.is_some() {
+            // It has said why it cannot go on. The next one may be able to, and until then everybody is still connected.
+            std::thread::sleep(LATER * soon);
         }
         config.resume = log.exists();
     }

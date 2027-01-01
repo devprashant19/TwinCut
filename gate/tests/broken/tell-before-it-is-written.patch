@@ -3,15 +3,18 @@ net: full_disk
 
 --- a/src/io.rs
 +++ b/src/io.rs
-@@ -961,7 +961,6 @@
+@@ -1126,10 +1126,6 @@
      /// First the log, then the deeds.
      fn carry_out(&mut self) -> std::io::Result<()> {
          loop {
 -            self.write_down()?;
+-            if self.is_stuck() {
+-                return Ok(());
+-            }
              if self.core.state == State::Live && self.times.live < self.times.answered {
                  self.times.live = self.now();
                  // What the copy said beyond the log is on its way now.
-@@ -976,7 +975,7 @@
+@@ -1144,7 +1140,7 @@
                  }
                  // And the second machine what the first one has answered.
                  self.serve_second();

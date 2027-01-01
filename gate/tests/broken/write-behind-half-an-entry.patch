@@ -1,0 +1,14 @@
+An entry that the disk took only the first part of is written over from where it begins.
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -516,7 +516,8 @@
+             return;
+         }
+         for part in self.file.iter().chain(&self.also) {
+-            if let Err(e) = part.file.write_all_at(&self.rest, part.size) {
++            let end = part.file.metadata().map_or(part.size, |m| m.len());
++            if let Err(e) = part.file.write_all_at(&self.rest, end) {
+                 return self.be_stuck(&e.to_string(), AGAIN);
+             }
+         }

@@ -53,6 +53,8 @@ class FakeGate {
   /** What a second machine says that the first one did not, when it is to get even. */
   odd: string | null = null;
   mirror: string | null = null;
+  /** Why it cannot write its log. */
+  stuck: string | null = null;
   /** The mirror that has all that this gate ever passed on. */
   mirrorAt = "none";
   constructor(
@@ -127,6 +129,7 @@ class FakeGate {
   }
 
   private async obey([what, point = "", ...more]: string[]): Promise<string | undefined> {
+    if (this.stuck && !["status", "hold", "release"].includes(what!)) return `the log cannot be written: ${this.stuck}`;
     switch (what) {
       case "mark-begin":
         return this.state === "live" ? undefined : "the machine is not live";
@@ -226,7 +229,7 @@ class FakeGate {
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
       pinned: [...this.pinned],
       now: Date.now() + AHEAD,
-      log: { first: 0, end: 100, bytes: this.bytes, limit: 100 },
+      log: { first: 0, end: 100, bytes: this.bytes, limit: 100, stuck: this.stuck },
       held: this.held,
       behind: this.behind,
       machine: this.machine,
@@ -325,6 +328,42 @@ describe("keeper", () => {
     expect(after?.labels).toEqual({ team: "a", [FOR]: "redis" });
     expect(after?.devices.find((d) => d.kind === "net")).toMatchObject({ ip: before?.devices.find((d) => d.kind === "net")?.ip });
     expect(gate.heard.filter((h) => !h.startsWith("mark") && !h.startsWith("forget"))).toEqual([expect.stringMatching(/^lost \w{8}$/), `expect ${ipOf(before)}`, `restored ${gate.points[0]}`]);
+  });
+
+  it("waits while the gate cannot write its log, and says so once", async () => {
+    const keeper = await protect();
+    await during(keeper, async () => {
+      await until(() => gate.keeper !== null);
+      [gate.stuck, gate.heard] = ["No space left on device (os error 28)", []];
+      await client.machine.stop((await kept())!, { force: true, wait: true });
+      await until(() => named("waiting").length === 1);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect([gate.heard, named("lost")]).toEqual([[], []]);
+      gate.stuck = null;
+      await until(() => named("recovered").length === 1);
+    });
+    expect(named("waiting")).toMatchObject([{ why: "the gate's log cannot be written: No space left on device (os error 28)" }]);
+  });
+
+  it("goes on with a recovery that the gate could not write down at first", async () => {
+    const keeper = await protect();
+    await during(keeper, async () => {
+      const exec = client.machine.exec.bind(client.machine);
+      for (const what of ["lost", "restored"]) {
+        const asked = vi.spyOn(client.machine, "exec").mockImplementation(async (machine, words, how) => {
+          if (words[2] === what) {
+            asked.mockRestore();
+            gate.stuck = "Input/output error (os error 5)";
+            setTimeout(() => (gate.stuck = null), 100);
+          }
+          return exec(machine, words, how);
+        });
+        const before = named("recovered").length;
+        gate.state = "suspect";
+        await until(() => named("recovered").length > before);
+      }
+    });
+    expect([named("waiting").length, named("refused"), named("given-up")]).toEqual([2, [], []]);
   });
 
   const theGate = async () => (await client.machine.list({ labels: { [GATE_FOR]: "redis" } }))[0];

@@ -583,16 +583,20 @@ def new_log(l):
     while os.path.exists(new): assert time.time() < end; time.sleep(.01)
     size = os.path.getsize(l.dir + "/log"); assert size < 1e6, size; l.die(); l.kill_gate(); l.gate = l.start_gate("--resume"); l.back(p2); l.ctl("restored", p2); r = l.settle(); assert r["state"] == "live", r; assert ask("INCR", "a") == b":3\r\n"; return f"{size} bytes instead of 30 MB"
 def full_disk(l):
-    "the disk takes no more: the gate ends, and nobody is told what is not in the log"
-    s = talk("INCR", "a"); hear(s)
-    try:
-        with open("/run/small/rest", "wb", buffering=0) as f:
-            while f.write(bytes(4096)): pass
-    except OSError: pass
-    talk("BIG", 20_000, s=s)
-    try: said = s.recv(100)
-    except ConnectionResetError: said = b""
-    assert said == b"", said; return f"it ended with {l.gate.wait(5)}"
+    "the disk takes no more: nobody is told what is not in the log, everybody stays connected, and the gate says why it waits. Once there is room again they all go on with the same machine, or with a copy if the gate's process was killed meanwhile"
+    s = talk("INCR", "a"); hear(s); p = l.point(); waits = []
+    def full(): why = l.ctl("status")["log"]["stuck"]; assert "No space left" in (why or ""), why
+    def next_gate(): until(l, log_stuck=None); l.die(); r = l.recover(p); assert r["state"] == "live", r
+    for killed in (False, True):
+        with disk_full("/run/small"):
+            # What the machine says to this does not fit, or only the first part of it does.
+            talk("BIG", 20_000, s=s); new = talk("INCR", "b"); silent(s, 1); silent(new, .2); full(); e = l.ctl("forget", p)["error"]; assert "cannot be written" in e, e
+            if killed: dies(l); full(); silent(s); silent(new, .2)
+        if killed: next_gate()
+        at = time.time(); got = hear(s, b"x\r\n"); assert len(got) > 20_000, len(got); waits.append(time.time() - at); assert hear(new) == b":%d\r\n" % (1 + killed), killed; assert l.ctl("status")["log"]["stuck"] is None
+    # And what a client says does not fit.
+    with disk_full("/run/small"): talk("SET", "c", "c" * 20_000, s=s); silent(s, 1); full(); dies(l); full(); silent(s)
+    next_gate(); assert hear(s) == b"+OK\r\n"; talk("INCR", "a", s=s); assert hear(s) == b":2\r\n"; return f"the answer came {waits[0] * 1000:.0f} ms after there was room"
 def held(l):
     "what no copy could say again waits for a point that has it, and a copy may say another as long as nobody heard the first"
     s = talk("INCR", "a"); silent(s); l.point(); hear(s); p = l.point(); talk("RANDOM", s=s); silent(s); assert l.ctl("status")["held"] > 0

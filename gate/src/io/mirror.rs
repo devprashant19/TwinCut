@@ -33,7 +33,11 @@ impl Gate {
     /// What the kernel has to say to clients and services.
     pub(super) fn pass_on(&mut self) -> std::io::Result<()> {
         let (Some(acks), Some(j)) = (&mut self.acks, &mut self.journal) else { return Ok(()) };
-        acks.turn(|ends| j.write(&[Entry::Call { ends }]).map(|()| j.written()))
+        acks.turn(|ends| {
+            j.write(&[Entry::Call { ends }]);
+            j.written()
+        });
+        Ok(())
     }
 
     /// These entries were just written. What came from clients and services may be acknowledged once the mirror has it.
@@ -59,7 +63,7 @@ impl Gate {
         if shape == Shape::Whole && !m.known {
             m.known = true;
             self.known.mirror = Some(Some((m.at, m.gate, true)));
-            j.write(&[Entry::Mirror { at: self.known.mirror.flatten() }])?;
+            j.write(&[Entry::Mirror { at: self.known.mirror.flatten() }]);
         }
         match shape {
             Shape::Whole if !self.open => self.hear_kernel()?,
@@ -131,7 +135,7 @@ impl Gate {
             }
         });
         entries.push(Entry::Mirror { at: self.known.mirror.flatten() });
-        j.write(&entries).map_err(failed)?;
+        j.write(&entries);
         if let Some((at, gate, known)) = self.known.mirror.flatten() {
             let m = Mirror::new(at, key.clone(), gate, known).map_err(|e| e.to_string())?;
             self.poll.watch(m.bell(), MIRROR, libc::EPOLLIN).map_err(|e| e.to_string())?;
