@@ -78,7 +78,7 @@ def new_house(l, wait=.3, same=False):
     if same: os.truncate(l.dir + "/log", os.path.getsize(l.dir + "/log") // 2); open(l.dir + "/log.boot", "w").write("another")
     elif os.path.exists(l.dir + "/log"): os.remove(l.dir + "/log")
     sh("ip netns add gate; ip link add c0 type veth peer name g0; ip link set g0 netns gate; ip addr add 10.77.0.1/24 dev c0; ip link set c0 up; ip -n gate addr add 10.77.0.2/24 dev g0; ip -n gate link set lo up")
-    sh(f"ip netns exec gate {GATE} shut {' '.join(PORTS)}; ip -n gate link set g0 up"); time.sleep(wait); l.gate = l.start_gate("--resume")
+    sh(f"ip netns exec gate {GATE} shut {' '.join(PORTS)}; ip -n gate link set g0 up"); wait() if callable(wait) else time.sleep(wait); l.gate = l.start_gate("--resume")
 def machine_goes(l): l.machine.kill(); l.machine.wait(); sh("ip netns del box", ok=True)
 
 def gate_burns(l):
@@ -87,10 +87,14 @@ def gate_burns(l):
     c.settimeout(10); assert hear(c) == b":2\r\n"
     return t.end()
 def woken(l):
-    "a client speaks while there is no gate for seven seconds, and its kernel would say that again only after twelve: the next gate has it do so at once"
-    mirrored(l); t = Traffic(l, 6); c = talk("INCR", "late"); hear(c); time.sleep(.5); p = l.point(); house_burns(l); said = time.time(); talk("INCR", "late", s=c); new_house(l, wait=7)
-    machine_goes(l); s = l.recover(p); assert s["state"] == "live", s; c.settimeout(20); assert hear(c) == b":2\r\n"; took = time.time() - said; assert took < 10, took
-    return f"heard after {took:.1f} s; {t.end()}"
+    "a client speaks while there is no gate for some seconds, and its kernel has just said that again and would do so next only after six more: the next gate has it do so at once"
+    mirrored(l); t = Traffic(l, 6); c = talk("INCR", "late"); hear(c); time.sleep(.5); p = l.point(); house_burns(l); said = time.time(); talk("INCR", "late", s=c)
+    # How long its kernel waits now, in seconds. It is twice as long after each time.
+    def its(): return struct.unpack_from("I", c.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 64), 8)[0] / 1e6
+    def until_it_waits():
+        while its() < 6: assert time.time() < said + 30, its(); time.sleep(.01)
+    new_house(l, wait=until_it_waits); next_try, began = its(), time.time(); machine_goes(l); s = l.recover(p); assert s["state"] == "live", s; c.settimeout(20); assert hear(c) == b":2\r\n"; took = time.time() - began; assert took < next_try - 2, (took, next_try)
+    return f"heard {took:.1f} s after the gate began, and not after {next_try:.1f}; {t.end()}"
 def both_burn(l):
     "the gate's machine and the one behind it are lost together, and then the gate's machine starts again without the end of its log"
     mirrored(l); t = Traffic(l, 6); time.sleep(1.5); p = l.point(); time.sleep(1); machine_goes(l); house_burns(l); new_house(l, same=True); s = l.recover(p); assert s["state"] == "live", s
