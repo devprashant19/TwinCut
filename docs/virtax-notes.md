@@ -16,7 +16,7 @@ For most software that is what one wants. For a gate it is the most dangerous mo
 
 `capture` is answered after 6 ms and the point is ready after 139 ms (the middle of 187 points of a Redis under load, on 0.1.29; the slowest took 211 ms and 1.2 s). The machine goes on all the while. The moment that the point shows is somewhere in that time, and a busy server answers dozens of requests meanwhile. `made` is a time of day, which cannot be compared with anything that went over the network.
 
-*What TwinCut does:* it notes its place in the log before the call and after the point is ready. When a copy starts, it asks the copy's own kernel over TCP how much of each connection it has. That is exact to the byte, and it is why no agent is needed in the machine.
+*What TwinCut does:* it notes its place in the log before the call and after the point is ready. When a copy starts, it asks the copy's own kernel over TCP how much of each connection it has. That is exact to the byte, and nothing has to run in the machine for it.
 
 *What would help:* how many packets or bytes the machine's network device had passed on in each direction at the moment of the capture. A program in front of a machine could then tell what a point holds before anything is made from it.
 

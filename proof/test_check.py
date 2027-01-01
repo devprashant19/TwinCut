@@ -158,6 +158,16 @@ class Evidence(unittest.TestCase):
         self.save("new", results=[]); history.write(os.path.join(self.dir, "spare.history.json.gz"), h); ok, said = self.look()
         self.assertFalse(ok); self.assertIn("no verdict names this history", said)
 
+    def test_harm_is_harm_unless_the_run_was_to_show_it(self):
+        rows = [dict(client=0, n=1, asked=0, told=1, ask=["INCR", "total"], answer=1), dict(client=0, n=2, asked=2, told=3, ask=["INCR", "total"], answer=2), dict(client=0, end="whole"), dict(final=1, seconds=3)]
+        bad, h = check.judge(rows)[0], history.pack(rows)
+        self.assertEqual((bad["ok"], bad["forgotten"]), (False, 1))
+        self.put("rounds", bad, h); ok, said = self.look()
+        self.assertFalse(ok); self.assertIn("1 verdicts are what", said); self.assertIn("In 1 others they were", said)
+        self.save("rounds", results=[]); os.remove(os.path.join(self.dir, "rounds.history.json.gz"))
+        self.put("plain", bad, h); ok, said = self.look()
+        self.assertTrue(ok, said); self.assertIn("In 1 of them", said); self.assertIn("In 0 others", said)
+
     def test_a_run_may_say_why_it_has_no_history(self):
         self.save("full", verdict=dict(ok=True, acknowledged_writes=5), history=dict(none="it has 9.0 MB even when it is packed, and up to 8 are kept"))
         self.save("rounds-failed-1", failed="no point brought it back", history=dict(none="the clients did not end")); ok, said = self.look()

@@ -3,7 +3,8 @@
 It shares no code with the gate or the clients.
 
     check.py history.jsonl [--clients 8]     one history, as clients.py wrote it or packed by history.py
-    check.py evidence/live/                  every history kept there, and whether the saved verdict is what it shows
+    check.py evidence/live/                  every history kept there, whether the saved verdict is what it shows, and
+                                             whether clients were told anything wrong in a run that was not to show that
 
 It needs Python and nothing else.
 """
@@ -118,6 +119,19 @@ def judge_visits(h):
 
 JUDGES = {"clients 1": lambda h: judge(unpack(h))[0], "orders 1": judge_orders, "pgbench 1": judge_pgbench, "visits 1": judge_visits}
 COUNTS = {"acknowledged_writes", "confirmed", "pgbench_counted", "visits"}
+# What nobody may ever be told, or lose after they were told. Connections that break are no harm of this kind.
+HARM = ("lost", "forgotten", "doubled", "wrong", "charged_twice", "confirmed_and_not_charged", "confirmed_twice", "wrong_receipt", "confirmed_and_not_stored",
+        "number_given_twice", "number_of_somebody_else")
+
+def harm(v):
+    done = {k: v[k] for k in HARM if v.get(k)}
+    if v.get("pgbench_counted", 0) > v.get("history_holds", 0): done["transactions_gone"] = v["pgbench_counted"] - v["history_holds"]
+    if v.get("accounts_match_history") is False: done["accounts_match_history"] = False
+    return done
+
+def is_meant(file, claim):
+    """An ordinary restore, and a gate without one of its safeguards, are there to show what goes wrong then."""
+    return file == "plain.json" or claim.get("on") is False
 
 def claims(x, name=""):
     """Everything in an evidence file that says what clients were told."""
@@ -125,6 +139,8 @@ def claims(x, name=""):
     if not isinstance(x, dict): return
     if "history" in x or (isinstance(x.get("verdict"), dict) and COUNTS & set(x["verdict"])):
         yield x.get("fault") or x.get("name") or name, x
+    elif "answers" in x and "software" in x:
+        yield x["software"], {"history": {"none": f"each of the {x['answers']} answers was compared with the one that had to come, while the clients were at it"}}
     else:
         for k, v in x.items(): yield from claims(v, name or (k if isinstance(k, str) else ""))
 
@@ -154,7 +170,8 @@ def in_words(v):
     return said + (f", {v['broken']} clients without an answer or cut off for good" if v["broken"] else "") + (f", wrong: {v['wrong']}" if v["wrong"] else "")
 
 def evidence(folder):
-    same = differ = without = 0
+    same = differ = without = meant = 0
+    harmed = []
     files = sorted(os.listdir(folder))
     named = set()
     for file in files:
@@ -176,11 +193,16 @@ def evidence(folder):
             named.add(os.path.basename(claim["history"]["file"]))
             faults, shows = again(folder, claim)
             differ += bool(faults); same += not faults
+            if shows and harm(shows):
+                if is_meant(file, claim): meant += 1
+                else: harmed.append(f"{file},{name.rstrip()} {harm(shows)}")
             print(name + ("NOT THE SAME: " + "; ".join(faults) if faults else f"the same again from {claim['history']['file']}: {in_words(shows)}"))
     orphans = [f for f in files if f.endswith(".history.json.gz") and f not in named]
     for f in orphans: print(f"{f}: no verdict names this history")
     print(f"\n{same} verdicts are what their histories show, {differ} are not. {without} have no history and cannot be checked.")
-    return not differ and not orphans
+    print(f"In {meant} of them clients were told something wrong, as those runs were to show. In {len(harmed)} others they were.")
+    for one in harmed: print(f"  {one}")
+    return not differ and not orphans and not harmed
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

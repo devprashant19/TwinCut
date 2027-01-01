@@ -158,8 +158,8 @@ What took most of the work:
 - **What it writes down is not encrypted.** The log has all that clients sent and were told, on the disk of the gate's machine and with `--mirror` on that of another one, and goes from one to the other as it is. Who can read those disks or that network can read it. Nobody else is given it: the gate and its mirror [prove to each other](docs/how-it-works.md#who-may-talk-to-what) that they have the same key.
 - **One machine with one network, made from a container image.** After the first loss it runs on a disk of the keeper's. The disk it was first made with stays, and you can remove it.
 - **Points of a machine that writes to its disk fill the storage pool**, some 128 MiB each, and only the removal of the machine and its disk gives that back ([why](docs/how-it-works.md#the-keeper)). With one every 30 seconds, a pool of 64 GiB has room for some two and a half hours before points become rarer. Use `--every` and a pool that fit.
-- **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
-- **Without `--mirror`, connections break when the gate's machine is lost.** The answers that were given are still true with `--sync`, as long as its disk is there. When the gate's worker is gone for good, so is its log. The machine runs on, and `keep` with the same `--port` puts a new gate in front of it, at the old address. When both are gone for good, `start-over` goes back to the newest point.
+- **A point has to be there.** A machine lost before its first point is ready is lost. TwinCut leaves it as it is, for you to look at. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
+- **Without `--mirror`, connections break when the gate's machine is lost.** If that machine starts again, the gate goes on with its log when it was made with `--sync`. Otherwise it begins a new one in front of the machine, which has all that clients were told ([how](docs/how-it-works.md#when-the-gate-is-lost)). If both were lost at once without `--sync`, it says so and brings nothing back. When the gate's worker is gone for good, so is its log. The machine runs on, and `keep` with the same `--port` puts a new gate in front of it, at the old address. When both are gone for good, `start-over` goes back to the newest point.
 
 ## What is in here
 
@@ -168,7 +168,7 @@ What took most of the work:
 | [`gate/`](gate) | The gate, in Rust. `libc` is its only dependency |
 | [`packages/keeper/`](packages/keeper) | The keeper, a library over the Virtax SDK |
 | [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `scene`, `bisect`, `audit`, `heal`, `rewind`, `start-over`, `unkeep` |
-| [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main` |
+| [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main`. The one with 300 losses and the one on [separate servers](.github/workflows/servers.yml) are started by hand |
 | [`proof/`](proof) | The clients that write down what they are told, the form in which that is kept, and the checker. It needs Python alone, and [spoiled histories](proof/test_check.py) test it |
 | [`evidence/`](evidence/live) | What those tests saved. All figures come from here |
 | [`apps/web/`](apps/web) | The site |
