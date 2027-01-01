@@ -1471,6 +1471,18 @@ describe("keeper", () => {
         expect(there).toEqual([false]);
       });
 
+      it("halts a copy for longer when the machine is slow to go", async () => {
+        const first = (await redis())!.id;
+        const remove = client.machine.remove.bind(client.machine);
+        vi.spyOn(client.machine, "remove").mockImplementation((async (...args: Parameters<typeof remove>) => {
+          if (args[0] === first) await new Promise((r) => setTimeout(r, 3_500));
+          return remove(...args);
+        }) as never);
+        await stepIn();
+        const at = ipOf(await kept());
+        expect(told.filter((t) => t.startsWith(`${at} halt`) || t.startsWith(`${at} mask`))).toEqual([`${at} halt --for 540`, expect.stringMatching(/ mask .* --open$/)]);
+      }, 10_000);
+
       it("gives it up when the point of the machine takes too long", async () => {
         const [first, timeout, wait] = [(await redis())!.id, AbortSignal.timeout.bind(AbortSignal), client.waitForReady.bind(client)];
         vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms > 20_000 && ms <= 30_000 ? 50 : ms));

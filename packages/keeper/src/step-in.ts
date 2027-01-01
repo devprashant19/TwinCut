@@ -14,6 +14,9 @@ const HALTED_MS = (HALT_S * 1000) / 2;
 /** Once its point is there it stays halted for longer than it can take to remove it, twice. */
 const LEAVES_S = (3 * WORKER_GONE_MS) / 1000;
 
+/** A copy has only what was left of the first halt. If the machine is not gone after this long, it is given as much as that one. */
+const SLOW_MS = 3_000;
+
 /** What a machine says that was halted. */
 interface Halted {
   /** The connections that clients have open, each as the gate's program writes it. */
@@ -84,7 +87,7 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
       });
       lap("started");
       // As long as the machine is there, a keeper that comes after this one may have it go on. So no copy has said a word by then.
-      await gone;
+      await way.still(seat, gone);
       await way.dress(seat, kept);
       lap("masked");
     };
@@ -207,6 +210,17 @@ class Way {
     await this.client.point.get(this.taken!);
     this.left = true;
     await removeMachine(this.client, this.machine.id);
+  }
+
+  /** Waits until the machine is gone. The copy stays halted all the while. */
+  async still(seat: Seat, gone: Promise<void>): Promise<void> {
+    let longer: Promise<unknown> | undefined;
+    const slow = setTimeout(() => {
+      longer = seat.taken().then((copy) => copy && this.run(copy, "halt", "--for", String(LEAVES_S)));
+      longer.catch(() => undefined);
+    }, SLOW_MS);
+    await gone.finally(() => clearTimeout(slow));
+    await longer;
   }
 
   /** The copy goes on as the machine it was, and what it says to its clients goes to the gate. */
