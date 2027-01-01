@@ -190,6 +190,12 @@ def side_stuck(l):
     there = ("10.77.0.2", 6380); l.clients(seconds=3); stuck = [socket.create_connection(there, timeout=15) for _ in range(4)]; time.sleep(.5); longest = 0
     for i in range(1, 20): t = time.time(); c = talk("INCR", "short"); assert hear(c) == b":%d\r\n" % i; c.shutdown(1); assert c.recv(1) == b""; longest = max(longest, time.time() - t)
     assert l.ctl("status")["state"] == "live" and longest < .3, longest; l.point(); assert "error" not in l.marked, l.marked; [c.close() for c in stuck]; good(l.verdict(), l); return f"{longest * 1000:.0f} ms at most"
+def no_goodbye(l):
+    "the gate lets go of a machine that still runs and hears it: that one is told nothing, and neither is a client"
+    talkers = [talk("INCR", "a") for _ in range(4)]; [hear(s) for s in talkers]; p = l.point(); [hear(talk("INCR", "a", s=s)) for s in talkers]
+    open_ = lambda: [x.split()[0] for x in sh("ip netns exec box ss -Htan sport = :6379").splitlines() if not x.startswith("LISTEN")]
+    assert open_() == ["ESTAB"] * 4, open_(); l.ctl("lost"); time.sleep(.5); assert open_() == ["ESTAB"] * 4, open_()
+    l.die(); s = l.recover(p, tell=False); assert s["state"] == "live", s; talk("INCR", "a", s=talkers[0]); assert hear(talkers[0]) == b":9\r\n"; return "4 connections are still open there"
 def many_deaths(l):
     "six deaths, each from a random one of the last points, the newest or not"
     l.clients(seconds=12); r = random.Random(4); ps = [l.point()]
@@ -810,25 +816,27 @@ def recalled(l):
         if not told: time.sleep(.6)
         l.point(); told.append(hear(s).split()[1].decode()); assert l.charges == told, (i, l.charges[-2:], told[-2:])
     return f"{len(told)} calls and as many losses"
-def soon(l, asks=lambda i, n, s: hear(talk("INCR", f"k{i}", s=s)) == b":%d\r\n" % n, clients=8):
+def soon(l, asks=lambda i, n, s: hear(talk("INCR", f"k{i}", s=s)) == b":%d\r\n" % n, clients=8, twice=.1):
     "answers that wait for points come soon, with one point right after the other: one that was on its way when a capture began is said again when that is over, and not at some later try that falls into the next"
     stop, waits = threading.Event(), []; far = lambda: sh("tc -n gate qdisc add dev g1 root netem delay 8ms"); far()
     def one(i):
         s = socket.create_connection(("10.77.0.2", 6379), timeout=60); n = 0
         while not stop.is_set(): t = time.time(); n += 1; assert asks(i, n, s); waits.append(time.time() - t)
-    ts = [threading.Thread(target=one, args=(i,)) for i in range(clients)]; [t.start() for t in ts]; end = time.time() + 12; before = l.point(); points = 0
+    ts = [threading.Thread(target=one, args=(i,)) for i in range(clients)]; [t.start() for t in ts]; end = time.time() + 12; before = l.point(); points = again = 0
+    # How often the machine had to say something twice, because it came while nobody listened.
+    tried = lambda: int(sh("ip netns exec box nstat -asz TcpRetransSegs").split()[-2])
     while time.time() < end:
         while not l.ctl("status")["held"]: pass
         p = l.point(.06); l.ctl("forget", before); before = p; points += 1
-        if points % 40 == 0: l.die(); time.sleep(.1); l.back(p); far(); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
-    stop.set(); more = threading.Thread(target=lambda: [l.point(.02) for _ in range(40)]); more.start(); [t.join(60) for t in ts]; more.join(); waits.sort()
-    assert waits[-1] < 3, f"{waits[-5:]} of {len(waits)}, {points} points"; return f"{len(waits)} answers and {points} points, half within {waits[len(waits) // 2] * 1000:.0f} ms, the last after {waits[-1] * 1000:.0f} ms"
+        if points % 40 == 0: again += tried(); l.die(); time.sleep(.1); l.back(p); far(); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", r
+    again += tried(); stop.set(); more = threading.Thread(target=lambda: [l.point(.02) for _ in range(40)]); more.start(); [t.join(60) for t in ts]; more.join(); waits.sort()
+    assert waits[-1] < 3, f"{waits[-5:]} of {len(waits)}, {points} points"; assert again <= points * twice, f"{again} said twice with {points} points"; return f"{len(waits)} answers and {points} points, {again} said twice, half within {waits[len(waits) // 2] * 1000:.0f} ms, the last after {waits[-1] * 1000:.0f} ms"
 def soon_slow(l):
     "the same where the machine takes a while to answer"
     return soon(l, lambda i, n, s: hear(talk("LATER", f"k{i}", random.randrange(90), s=s)) == b":%d\r\n" % n)
 def soon_called(l):
     "the same where the machine takes a while, and then makes a new call to a service for each request"
-    return soon(l, lambda i, n, s: (talk("HIRE", f"k{i}", random.randrange(90), s=s), hear(s))[1].startswith(b"+paid"))
+    return soon(l, lambda i, n, s: (talk("HIRE", f"k{i}", random.randrange(90), s=s), hear(s))[1].startswith(b"+paid"), twice=3)
 def listens(port, code):
     # To a copy's address goes only what has the gate's mark.
     p = subprocess.Popen(["ip", "netns", "exec", "gate", sys.executable, "-c", f"import socket\nl=socket.socket(); l.setsockopt(1,2,1); l.setsockopt(1,36,0x7c1d); l.bind(('0.0.0.0',{port})); l.listen(); l.settimeout(3); print(flush=True)\n{code}"], stdout=subprocess.PIPE, text=True); p.stdout.readline(); return p
@@ -854,7 +862,7 @@ from gate_lost import *
 from mirrored import *
 from met import *
 from healed import *
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], last_words=[], urgent=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], last_words=[], urgent=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], no_goodbye=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], lives_on=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],

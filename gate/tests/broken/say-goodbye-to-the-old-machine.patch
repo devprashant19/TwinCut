@@ -1,5 +1,5 @@
 The gate lets go of the old machine without a word, which the copy would take for its own.
-net: under_load many_deaths
+net: no_goodbye
 
 --- a/src/sys.rs
 +++ b/src/sys.rs
