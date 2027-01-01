@@ -15,6 +15,8 @@ import { Calls, Cloud, MIB, save, show, sleep, verdictTable, Watched, type Verdi
 
 const apart = process.argv[2] === "servers";
 const script = fileURLToPath(new URL(apart ? "servers.sh" : "cluster.sh", import.meta.url));
+// One that is only reset may be back before anyone calls it dead, and this is about one that is not.
+const how = apart ? "off" : "kill";
 
 /** `twincut keep` in a loop, and what it says. */
 class Loop {
@@ -71,10 +73,12 @@ try {
   await kept.leave();
   loop = new Loop(["keep", "redis", "--port", "6379", "--every", "4"]);
   await loop.next("point", began, 60_000);
-  await sleep(4000);
+  await loop.next("point", Date.now(), 60_000);
+  // Between two points, so that the next one is of the new gate.
+  await sleep(1000);
   const at = Date.now();
-  console.log(`--- kill ${gateOn}, where the gate is`);
-  execFileSync(script, ["kill", gateOn], { stdio: "inherit" });
+  console.log(`--- ${how} ${gateOn}, where the gate is`);
+  execFileSync(script, [how, gateOn], { stdio: "inherit" });
   const put = await loop.next("protected", at, 180_000);
   const point = await loop.next("point", put.at, 60_000);
   const { address } = put as Extract<KeeperEvent, { what: "protected" }>;
@@ -92,7 +96,7 @@ try {
     software: "redis 7.4, nothing on disk",
     virtax: nodes[0]!.build,
     dead_after_s: Number(process.env.DEAD_AFTER),
-    how: apart ? "reset at once" : "killed",
+    how: apart ? "powered off for good" : "killed",
     machine_on: machineOn,
     gate_on: gateOn,
     clients_on: clientsOn,
@@ -104,7 +108,7 @@ try {
   });
   show(`# The worker with the gate was lost as well
 
-The gate was on \`${gateOn}\`, and that server was ${apart ? "reset" : "killed"}. Redis ran on, on \`${machineOn}\`. After ${((put.at - at) / 1000).toFixed(1)} s there was a new gate on \`${gate?.on}\`, at the old address. Here the clients connect again when their connection breaks.
+The gate was on \`${gateOn}\`, and that server was ${apart ? "powered off for good" : "killed"}. Redis ran on, on \`${machineOn}\`. After ${((put.at - at) / 1000).toFixed(1)} s there was a new gate on \`${gate?.on}\`, at the old address. Here the clients connect again when their connection breaks.
 
 ${verdictTable(verdict)}
 `);

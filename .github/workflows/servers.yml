@@ -2,13 +2,10 @@ name: Separate servers
 
 # Each "server" here is a runner of its own, and four of them become one Virtax cluster: one has the control node and
 # the storage pool, three are workers. Clients are connected to a Redis that TwinCut keeps, and its worker is taken
-# away three times: cut off from the network, reset, powered off. At last the worker with the gate is reset.
+# away three times: cut off from the network, reset, powered off. At last the worker with the gate is powered off too.
 # It needs no secret and no account.
 on:
   workflow_dispatch:
-  push:
-    branches: [servers]
-    paths: [live/link.py, live/servers.sh, live/shared.sh, live/workers.ts, live/gate-worker.ts, .github/workflows/servers.yml]
 
 permissions:
   contents: read
@@ -18,7 +15,7 @@ jobs:
   server:
     name: server ${{ matrix.server }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 16
     # A server that loses its power takes its job with it, and GitHub calls that a failure. The last job decides.
     continue-on-error: true
     strategy:

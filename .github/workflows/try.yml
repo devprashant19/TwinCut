@@ -10,9 +10,6 @@ on:
         type: choice
         default: in each of these ways
         options: [in each of these ways, kernel panic, hypervisor killed, removed, reset]
-  push:
-    branches: [servers]
-    paths: [live/try.ts, live/install.sh, .github/workflows/try.yml]
 
 permissions:
   contents: read

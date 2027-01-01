@@ -159,16 +159,19 @@ kill | off)
   ;;
 
 cut)
+  # AppArmor lets wg read nothing that is elsewhere.
+  before=/etc/wireguard/mesh.before
   key=$(jq -r .key "$2.json")
   for s in "${servers[@]}"; do
-    [ "$s" = "$2" ] || on "$s" "sudo sh -c 'umask 077; wg showconf mesh > /run/mesh.before; wg set mesh peer $key remove'" &
+    [ "$s" = "$2" ] || on "$s" "sudo sh -c 'umask 077; wg showconf mesh > $before; wg set mesh peer $key remove'" &
   done
   wait
   ;;
 
 join)
+  before=/etc/wireguard/mesh.before
   for s in "${servers[@]}"; do
-    [ "$s" = "$2" ] || on "$s" "sudo sh -c '[ ! -e /run/mesh.before ] || { wg syncconf mesh /run/mesh.before; rm /run/mesh.before; }'" || true
+    [ "$s" = "$2" ] || on "$s" "sudo sh -c '[ ! -e $before ] || { wg syncconf mesh $before && rm $before; }'" || echo "$s cannot be told"
   done
   ;;
 

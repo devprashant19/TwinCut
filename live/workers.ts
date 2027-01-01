@@ -76,7 +76,8 @@ try {
     const dead = calls.first(from, "dead", at);
     const round: Round = { how: LOST[how], from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, ...figures, took, ...(dead ? { worker_dead_ms: dead - at } : {}) };
     lost.push(round);
-    if (to === from || to === gate) throw new Error(`the machine came back on ${to}`);
+    // And then the machine may go on where it was.
+    if (to === gate || (to === from && !(apart && how === "kill"))) throw new Error(`the machine came back on ${to}`);
     if (how !== "off") {
       // The one that was cut off still runs the old machine when it returns.
       cluster("join", from);
