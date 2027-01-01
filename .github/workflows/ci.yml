@@ -10,16 +10,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        old: ['', '1']
+        part: [1, 2, 3]
+    env: { OLD: '${{ matrix.old }}' }
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
+        with: { fetch-depth: 0 }
       - run: |
-          pnpm install --frozen-lockfile
-          bad=0; n=0; end=$((SECONDS+1500))
-          while [ $SECONDS -lt $end ]; do n=$((n+1)); pnpm exec vitest run packages/keeper -t "stepping in front|lets go|comes back" >out 2>&1 || { bad=$((bad+1)); grep -A8 "FAIL" out | head -40; }; grep HUNG out || true; done
-          echo "$bad of $n failed"
+          [ -z "$OLD" ] || git checkout -q origin/main -- gate/src/mirror.rs
+          cd gate; T=$PWD/$(cargo test --release --locked --lib --no-run 2>&1 | grep -o "target/release/deps/[^)]*")
+          one() { end=$((SECONDS+1200)); n=0; bad=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); $T >out$1 2>&1 || { bad=$((bad+1)); sed -n '/^failures:/,/^failures:/p' out$1 | head -40 | cut -c1-300; }; done; echo "$bad of $n failed, old=$OLD"; }
+          for k in 1 2 3; do one $k & done; wait

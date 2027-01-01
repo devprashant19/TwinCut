@@ -301,9 +301,14 @@ impl Callers {
 
 /// Runs the mirror.
 pub fn serve(at: Addr, log: PathBuf, key: Key) -> Result<()> {
-    let shelf = Arc::new(Mutex::new(Shelf::open(log)?));
+    let shelf = Shelf::open(log)?;
+    receive(&TcpListener::bind((at.ip, at.port))?, shelf, &key)
+}
+
+/// Lets in all who call.
+fn receive(door: &TcpListener, shelf: Shelf, key: &Key) -> ! {
+    let shelf = Arc::new(Mutex::new(shelf));
     let callers = Arc::new(Mutex::new(Callers::default()));
-    let door = TcpListener::bind((at.ip, at.port))?;
     loop {
         let Ok((stream, from)) = door.accept() else {
             // That one is gone already, or there is no room for it now.
@@ -806,10 +811,8 @@ mod tests {
         fn mirror(&self) -> Addr {
             let door = TcpListener::bind("127.0.0.1:0").unwrap();
             let at = Addr { ip: [127, 0, 0, 1].into(), port: door.local_addr().unwrap().port() };
-            drop(door);
-            let log = self.0.join("mirror");
-            std::thread::spawn(move || serve(at, log, ours()));
-            while TcpStream::connect((at.ip, at.port)).is_err() {}
+            let shelf = Shelf::open(self.0.join("mirror")).unwrap();
+            std::thread::spawn(move || receive(&door, shelf, &ours()));
             at
         }
 
