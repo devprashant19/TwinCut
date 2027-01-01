@@ -1,0 +1,15 @@
+A kernel is known once two looks in a row have shown the same.
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -74,8 +74,8 @@
+     fn shows(&mut self, is: [u32; 2], now: Instant) -> Option<Verdict> {
+         let same = self.by.is_some_and(|by| alike(&by, &is));
+         if same || !self.sure {
+-            (self.by, self.sure, self.odd) = (self.by.filter(|_| same).or(Some(is)), same, 0);
+-            return same.then_some(Verdict::Same);
++            (self.by, self.sure, self.odd) = (self.by.filter(|_| same).or(Some(is)), true, 0);
++            return Some(Verdict::Same);
+         }
+         self.odd_since = if self.odd == 0 { now } else { self.odd_since };
+         self.odd += 1;

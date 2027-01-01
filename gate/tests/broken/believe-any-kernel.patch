@@ -3,12 +3,12 @@ net: empty_point empty_copy held_still
 
 --- a/src/pulse.rs
 +++ b/src/pulse.rs
-@@ -200,7 +200,7 @@
-             if let [Some(a), Some(b), Some(c)] = r.heard {
-                 let is = [difference(a, b), difference(a, c)];
-                 self.careful &= self.known.is_some();
--                let same = alike(self.known.get_or_insert(is), &is);
-+                let same = alike(self.known.get_or_insert(is), &is) || self.known.is_some();
-                 if same {
-                     self.odd = 0;
-                 } else {
+@@ -72,7 +72,7 @@
+ impl Kernel {
+     /// What a round shows. Nothing if one more has to tell.
+     fn shows(&mut self, is: [u32; 2], now: Instant) -> Option<Verdict> {
+-        let same = self.by.is_some_and(|by| alike(&by, &is));
++        let same = self.by.is_some_and(|by| alike(&by, &is) || self.sure);
+         if same || !self.sure {
+             (self.by, self.sure, self.odd) = (self.by.filter(|_| same).or(Some(is)), same, 0);
+             return same.then_some(Verdict::Same);
