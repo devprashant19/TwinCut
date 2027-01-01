@@ -1,0 +1,13 @@
+$ SEEDS=10000000 cargo test --release --test queued -- --nocapture
+
+
+running 2 tests
+test a_copy_takes_queued_requests_in_the_same_order has been running for over 60 seconds
+test without_a_queue_it_often_does_not has been running for over 60 seconds
+5100589 of 10000000 worlds came to an end that way
+test without_a_queue_it_often_does_not ... ok
+14719567 losses, 1919836237 answers, 107596861 waits, and at most 20 requests at once
+test a_copy_takes_queued_requests_in_the_same_order ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3471.66s
+

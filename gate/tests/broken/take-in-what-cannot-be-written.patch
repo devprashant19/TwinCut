@@ -3,10 +3,10 @@ net: full_disk
 
 --- a/src/io.rs
 +++ b/src/io.rs
-@@ -1117,9 +1117,7 @@
-         let entries = self.core.take_entries();
-         self.journal.iter_mut().for_each(|j| j.write(&entries));
-         self.note_heard(&entries);
+@@ -1179,9 +1179,7 @@
+                 self.journal = Some(j);
+             }
+         }
 -        if !self.is_stuck() {
 -            self.take_heard();
 -        }

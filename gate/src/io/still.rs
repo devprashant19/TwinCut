@@ -28,8 +28,13 @@ impl Gate {
             return Ok(true);
         }
         let mut j = self.journal.take().expect("it is stuck");
-        j.try_again(|put| self.snapshot_all(put));
+        let mut anew = false;
+        j.try_again(|put| {
+            anew = true;
+            self.snapshot_all(put)
+        });
         self.journal = Some(j);
+        self.lacks |= anew && self.core.is_trying();
         if !self.is_stuck() {
             // Nobody had a chance to be in time meanwhile.
             self.started += since.elapsed();

@@ -765,7 +765,7 @@ def found(l):
     l.die(); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live" and hear(talk("GET", "note")) == b"$4\r\ngood\r\n", r; return f"request {it['lsn']} of {of}, after {looks} looks: {it['text']}"
 def redrawn(l):
     "a request is half done when a point is taken, and the copy answers it before the gate has asked: the client hears what the copy said, to the byte"
-    told, s = [], talk("INCR", "a"); l.point(); hear(s); moments = ("after the point was ready", "after the capture", "before it", "before anyone asked for it")
+    told, s = [], talk("INCR", "a"); time.sleep(.1); l.point(); hear(s); moments = ("after the point was ready", "after the capture", "before it", "before anyone asked for it")
     def value(s): return hear(s).split(b"\r\n")[1].decode()
     for i in range(12):
         # When the machine that is lost answers: the capture is between the two waits.

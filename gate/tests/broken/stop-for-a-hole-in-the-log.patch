@@ -1,0 +1,14 @@
+What the disk did not have for certain may be missing anywhere after a power cut, and that is no damage.
+net: log_with_a_hole
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -801,7 +801,7 @@
+     let mut rest = Vec::new();
+     (&file).seek(SeekFrom::Start(end))?;
+     (&file).read_to_end(&mut rest)?;
+-    if on_disk(&rest) > 0 {
++    if on_disk(&rest) > 0 || !rest.is_empty() {
+         return Ok(false);
+     }
+     file.set_len(end)?;

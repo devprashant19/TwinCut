@@ -142,9 +142,12 @@ LOG = ["--log", "{dir}/log"]
 MUCH = [*LOG, "--hold", "256"]
 def link(l):
     sh("ip -n box link del m0", ok=True); sh("ip -n gate link add g1 type veth peer name m0; ip -n gate link set m0 netns box; ip -n gate addr add 10.77.1.1/24 dev g1; ip -n gate link set g1 up; ip netns exec gate sh -c 'echo 0 >/proc/sys/net/ipv4/conf/g1/rp_filter'; ip -n box addr add 10.77.1.2/24 dev m0; ip -n box link set m0 up")
-def starts_again(l, lost, then=link):
+def starts_again(l, lost, then=link, spoil=None):
     # The gate's own machine, with what its disk has of the log. The link goes with it, and the machine behind it stays.
-    l.kill_gate(); log = l.dir + "/log"; os.truncate(log, os.path.getsize(log) - lost); open(l.dir + "/log.boot", "w").write("another"); then(l); l.gate = l.start_gate("--resume")
+    l.kill_gate(); log = l.dir + "/log"; os.truncate(log, os.path.getsize(log) - lost)
+    if spoil:
+        with open(log, "r+b") as f: spoil(f)
+    open(l.dir + "/log.boot", "w").write("another"); then(l); l.gate = l.start_gate("--resume")
 def state_is(l, state, why="", seconds=3):
     end = time.time() + seconds
     while (r := l.ctl("status"))["state"] != state or why not in (r["why"] or ""): assert time.time() < end, r; time.sleep(.02)
@@ -155,6 +158,20 @@ def short_log(l):
     for n in range(2, 9): talk("INCR", "a", s=s); assert hear(s) == b":%d\r\n" % n
     time.sleep(.3); starts_again(l, os.path.getsize(l.dir + "/log") - before); r = state_is(l, "live"); assert r["points"] == [], r
     assert ask("INCR", "a") == b":9\r\n"; p = l.point(); ask("INCR", "a"); l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":11\r\n"; return "11, and a loss after that"
+def spoiled_log(l):
+    "the same when the log is all there and something in the middle of it is not what was written: that is no reason to stop for good"
+    s = talk("INCR", "a"); hear(s); p = l.point(); at = os.path.getsize(l.dir + "/log")
+    for n in range(2, 9): talk("INCR", "a", s=s); assert hear(s) == b":%d\r\n" % n
+    def spoil(f): f.seek(at + 40); b = f.read(1); f.seek(at + 40); f.write(bytes([b[0] ^ 16]))
+    time.sleep(.3); starts_again(l, 0, spoil=spoil); r = state_is(l, "live"); assert r["points"] == [], r
+    assert ask("INCR", "a") == b":9\r\n"; p = l.point(); ask("INCR", "a"); l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":11\r\n"; return "11, and a loss after that"
+def log_with_a_hole(l):
+    "with --sync nothing leaves before the disk has it. The blocks of what it did not have yet are written in any order, and one may be missing in the middle: the point and everything after it are still good"
+    s = talk("INCR", "a"); hear(s); p = l.point()
+    for n in range(2, 9): talk("INCR", "a", s=s); assert hear(s) == b":%d\r\n" % n
+    def spoil(f): f.seek(0, 2); f.write(bytes(512) + b"and what came behind it")
+    starts_again(l, 0, spoil=spoil); r = state_is(l, "lost"); assert [x["name"] for x in r["points"]] == [p], r
+    l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":9\r\n"; return "9, from the same point"
 def short_log_lost(l):
     "the same when the machine is lost meanwhile as well: an empty one in its place is not taken for it, and nobody is told anything"
     s = talk("INCR", "a"); hear(s); l.point(); time.sleep(.3); l.die(); starts_again(l, 1, restarted); new = talk("GET", "a")
@@ -173,4 +190,4 @@ def too_early(l):
     p = l.point(); l.machine.kill(); l.machine.wait(); r = state_is(l, "suspect", "nothing listens"); assert not r["passes"], r
     l.machine = l.start(); time.sleep(.5); assert l.ctl("status")["state"] == "suspect"; return r["why"]
 
-GATE_LOST = dict(gate_gives_up=LOG, worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG, short_log=LOG, short_log_lost=LOG, short_log_of_a_copy=LOG, too_early=[])
+GATE_LOST = dict(gate_gives_up=LOG, worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG, short_log=LOG, spoiled_log=LOG, log_with_a_hole=(*LOG, "--sync"), short_log_lost=LOG, short_log_of_a_copy=LOG, too_early=[])

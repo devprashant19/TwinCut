@@ -356,6 +356,8 @@ pub struct Gate {
     journal: Option<Journal>,
     /// Since when it stands still, because the log cannot be written.
     still: Option<Instant>,
+    /// The log was written anew while a copy was tried without some request, and does not have that one.
+    lacks: bool,
     probing: Option<Probing>,
     closing: HashSet<Id>,
     /// Those that break as soon as the machine's kernel was sent what comes before that.
@@ -473,6 +475,7 @@ impl Gate {
             control,
             journal: None,
             still: None,
+            lacks: false,
             probing: None,
             closing: HashSet::new(),
             breaking: HashSet::new(),
@@ -1168,6 +1171,14 @@ impl Gate {
         let entries = self.core.take_entries();
         self.journal.iter_mut().for_each(|j| j.write(&entries));
         self.note_heard(&entries);
+        if self.lacks && !self.core.is_trying() {
+            // The request is back, or gone for good.
+            self.lacks = false;
+            if let Some(mut j) = self.journal.take() {
+                j.rewrite(|put| self.snapshot_all(put));
+                self.journal = Some(j);
+            }
+        }
         if !self.is_stuck() {
             self.take_heard();
         }

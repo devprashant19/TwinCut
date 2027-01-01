@@ -244,11 +244,11 @@ fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>, synced: bool) -> R
     if log.exists() && std::fs::read_to_string(&written).is_ok_and(|at| at == boot) {
         return Ok(true);
     }
-    let mut from = mirror;
+    let (mut from, mut whole) = (mirror, true);
     if log.exists() {
         // It may have another mirror by now than it began with, or none.
         from = None;
-        journal::load(log, |e| {
+        whole = journal::salvage(log, |e| {
             if let Entry::Mirror { at } = e {
                 from = at.map(|(at, ..)| at);
             }
@@ -261,13 +261,13 @@ fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>, synced: bool) -> R
         journal::append(log, Entry::Mirror { at: Some((at, gate, true)) })?;
         return Ok(true);
     }
-    Ok(synced && log.exists())
+    Ok(synced && whole && log.exists())
 }
 
 /// A copy made from a log without its end could say again what was said otherwise, and nobody would notice. But the
 /// machine has everything, if it is still there. So a new log begins in front of that one. All connections are gone.
 fn go_on_without(config: &mut Config, log: &Path) -> Result<()> {
-    eprintln!("twincut-gate: this machine started again, and the end of the log may be gone with that: a new one begins");
+    eprintln!("twincut-gate: this machine started again, and some of the log may be gone with that: a new one begins");
     std::fs::remove_file(log).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
     let standing = standing::read(log);
     if let Some((at, _)) = standing {

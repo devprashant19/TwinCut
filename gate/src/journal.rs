@@ -158,6 +158,10 @@ pub enum Entry {
         at: u64,
         bytes: Vec<u8>,
     },
+    /// All but the last `behind` bytes before this is on the disk.
+    OnDisk {
+        behind: u64,
+    },
 }
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -287,6 +291,7 @@ impl Entry {
             Entry::Acked { id, to } => o.n(37).n(*id).n(*to),
             Entry::Call { ends } => o.n(38).ends(ends),
             Entry::Unread { id, at, bytes } => o.n(39).n(*id).n(*at).bytes(bytes),
+            Entry::OnDisk { behind } => o.n(40).n(*behind),
         };
         o.0
     }
@@ -341,6 +346,7 @@ impl Entry {
             37 => Entry::Acked { id: i.n()?, to: i.n()? },
             38 => Entry::Call { ends: i.ends()? },
             39 => Entry::Unread { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
+            40 => Entry::OnDisk { behind: i.n()? },
             _ => return None,
         };
         i.0.is_empty().then_some(e)
@@ -438,6 +444,8 @@ pub struct Journal {
     /// Bytes written since the gate started, over all files, and how many of them the file has.
     written: u64,
     stored: u64,
+    /// How many of them the log says are on the disk.
+    marked: u64,
     /// What it does not have yet, unless all of it is written anew.
     rest: Vec<u8>,
     stuck: Option<Stuck>,
@@ -477,6 +485,7 @@ impl Journal {
             mirror: None,
             written: 0,
             stored: 0,
+            marked: 0,
             rest: Vec::new(),
             stuck: None,
             clean: 0,
@@ -497,7 +506,12 @@ impl Journal {
     /// Writes down what happened. If the disk does not take it, this keeps it, and the gate must not do anything about it
     /// before it is written: see [`Self::stuck`].
     pub fn write(&mut self, entries: &[Entry]) {
-        let b = frames(entries);
+        let mut b = Vec::new();
+        if let Some(synced) = self.syncer.as_ref().map(|s| s.due().synced).filter(|at| *at > self.marked) {
+            self.marked = synced;
+            b = frames(&[Entry::OnDisk { behind: self.written - synced }]);
+        }
+        b.extend(frames(entries));
         self.written += b.len() as u64;
         if self.file.is_some() {
             self.rest.extend(b);
@@ -710,7 +724,7 @@ impl Journal {
         self.clean = size;
         // It says something else than the one before, so nothing that follows from it may leave before it is there.
         self.written += size;
-        (self.stored, self.stuck) = (self.written, None);
+        (self.stored, self.marked, self.stuck) = (self.written, self.written, None);
         if let Some(s) = &self.syncer {
             let mut due = s.due();
             (due.file, due.failed, due.written, due.synced) = (Some(file.clone()), None, self.written, self.written);
@@ -774,6 +788,44 @@ pub fn load(path: &Path, each: impl FnMut(Entry)) -> Result<u64> {
     let file = BufReader::with_capacity(1 << 20, File::open(path)?);
     let (end, damaged) = parse(file, each)?;
     if damaged { Err(Error::other(format!("{} is damaged at byte {end}", path.display()))) } else { Ok(end) }
+}
+
+/// Reads what a power cut left of the log. Blocks reach the disk in any order, so of what it did not have yet any part may
+/// be missing. Nothing followed from that, and it is cut off. Says whether all is there that the disk had for certain.
+pub fn salvage(path: &Path, each: impl FnMut(Entry)) -> Result<bool> {
+    let (end, damaged) = parse(BufReader::with_capacity(1 << 20, File::open(path)?), each)?;
+    if !damaged {
+        return Ok(true);
+    }
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    let mut rest = Vec::new();
+    (&file).seek(SeekFrom::Start(end))?;
+    (&file).read_to_end(&mut rest)?;
+    if on_disk(&rest) > 0 {
+        return Ok(false);
+    }
+    file.set_len(end)?;
+    file.sync_data()?;
+    Ok(true)
+}
+
+/// How much of this was on the disk, as what came later says. What is whole in there begins anywhere.
+fn on_disk(rest: &[u8]) -> u64 {
+    let (mut at, mut most) = (0, 0);
+    while at + 12 <= rest.len() {
+        let word = |i: usize| u32::from_le_bytes(rest[at + i..at + i + 4].try_into().expect("four bytes"));
+        let body = (word(4) == !word(0)).then(|| rest.get(at + 12..)?.get(..word(0) as usize)).flatten();
+        match body.filter(|b| crc(b) == word(8)).and_then(|b| Some((b.len(), Entry::decode(b)?))) {
+            Some((long, e)) => {
+                if let Entry::OnDisk { behind } = e {
+                    most = most.max((at as u64).saturating_sub(behind));
+                }
+                at += 12 + long;
+            }
+            None => at += 1,
+        }
+    }
+    most
 }
 
 /// Says where the last whole entry ends, and whether what follows is damage.
@@ -871,6 +923,7 @@ mod tests {
             Entry::Acked { id: 2, to: 9 },
             Entry::Call { ends },
             Entry::Unread { id: 2, at: 3, bytes: b"NG".to_vec() },
+            Entry::OnDisk { behind: 7 },
         ]
     }
 
@@ -918,9 +971,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_power_cut_may_take_any_part_of_what_the_disk_did_not_have_yet() {
+        let path = std::env::temp_dir().join(format!("gate-hole-{}", std::process::id()));
+        let on_disk = frames(&[out(1, 2000), out(2, 2000)]);
+        let waits = frames(&[out(3, 2000), out(4, 2000)]);
+        // It says so once the disk has the first two, and two more came in meanwhile.
+        let after = frames(&[Entry::OnDisk { behind: waits.len() as u64 }, out(5, 2000)]);
+        let whole = [&on_disk[..], &waits, &after].concat();
+        let mut left = Vec::new();
+        for at in (0..whole.len()).step_by(BLOCK as usize) {
+            let mut b = whole.clone();
+            b[at..(at + BLOCK as usize).min(whole.len())].fill(0);
+            std::fs::write(&path, &b).unwrap();
+            let good = salvage(&path, |_| ()).unwrap();
+            assert_eq!(good, at >= on_disk.len(), "a hole at {at}");
+            if good {
+                left.push(read(&path).len());
+                append(&path, out(9, 9)).unwrap();
+                assert_eq!(read(&path).last(), Some(&out(9, 9)));
+            }
+        }
+        assert_eq!((left.first(), left.last()), (Some(&2), Some(&4)), "{left:?}");
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_log_says_how_much_of_it_is_on_the_disk() {
+        let path = std::env::temp_dir().join(format!("gate-marks-{}", std::process::id()));
+        for sync in [false, true] {
+            let mut j = Journal::create(&path, sync, |put| put(out(1, 10))).unwrap();
+            let end = Instant::now() + Duration::from_secs(10);
+            for at in 2..5 {
+                j.write(&[out(at, 10)]);
+                while j.wait_for().is_some() && Instant::now() < end {
+                    std::thread::yield_now();
+                }
+            }
+            drop(j);
+            let mut entries = Vec::new();
+            load(&path, |e| entries.push(e)).unwrap();
+            let marks: Vec<_> = entries.iter().filter(|e| matches!(e, Entry::OnDisk { .. })).collect();
+            // The first is there from the start, and nobody says so of the last.
+            assert_eq!(marks, if sync { vec![&Entry::OnDisk { behind: 0 }; 2] } else { vec![] });
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
     fn read(path: &Path) -> Vec<Entry> {
         let mut entries = Vec::new();
         load(path, |e| entries.push(e)).unwrap();
+        entries.retain(|e| !matches!(e, Entry::OnDisk { .. }));
         entries
     }
 

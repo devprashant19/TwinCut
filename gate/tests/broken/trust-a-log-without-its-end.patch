@@ -7,8 +7,8 @@ net: short_log
          journal::append(log, Entry::Mirror { at: Some((at, gate, true)) })?;
          return Ok(true);
      }
--    Ok(synced && log.exists())
-+    Ok((synced || true) && log.exists())
+-    Ok(synced && whole && log.exists())
++    Ok((synced || true) && whole && log.exists())
  }
  
  /// A copy made from a log without its end could say again what was said otherwise, and nobody would notice. But the

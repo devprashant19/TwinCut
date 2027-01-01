@@ -403,6 +403,27 @@ const RECORD_BYTES: u64 = 48;
 pub struct Excuse {
     pub after: Vec<u8>,
     pub length: u64,
+    /// What it looks like, if it always looks the same. A letter may become another letter, a digit another digit, and
+    /// nothing else may differ.
+    pub shape: Option<&'static [u8]>,
+}
+
+/// RFC 9110, 5.6.7.
+const HTTP_DATE: &[u8; 29] = b"Aaa, 00 Aaa 0000 00:00:00 GMT";
+
+impl Excuse {
+    /// Whether the byte that is so far into the excused output may be another one.
+    fn allows(&self, at: u64, was: u8, is: u8) -> bool {
+        self.shape.is_none_or(|shape| {
+            let like = |b: u8| match shape[at as usize] {
+                b'0' => b.is_ascii_digit(),
+                b'A' => b.is_ascii_uppercase(),
+                b'a' => b.is_ascii_lowercase(),
+                _ => false,
+            };
+            like(was) && like(is)
+        })
+    }
 }
 
 impl std::str::FromStr for Excuse {
@@ -411,9 +432,9 @@ impl std::str::FromStr for Excuse {
     /// A known name, or TEXT*LENGTH with \\r, \\n, \\\\ and \\xHH in TEXT.
     fn from_str(s: &str) -> Result<Self, String> {
         match s {
-            "http-date" => return Ok(Self { after: b"\r\nDate: ".into(), length: 29 }),
+            "http-date" => return Ok(Self { after: b"\r\nDate: ".into(), length: 29, shape: Some(HTTP_DATE) }),
             // The process number and the key with which a query can be cancelled.
-            "postgres-key" => return Ok(Self { after: b"K\0\0\0\x0c".into(), length: 8 }),
+            "postgres-key" => return Ok(Self { after: b"K\0\0\0\x0c".into(), length: 8, shape: None }),
             _ => {}
         }
         let wrong = || format!("{s}: http-date, postgres-key or TEXT*LENGTH");
@@ -435,7 +456,7 @@ impl std::str::FromStr for Excuse {
             });
         }
         let length = length.parse().map_err(|_| wrong())?;
-        if after.is_empty() || !(1..=1024).contains(&length) { Err(wrong()) } else { Ok(Self { after, length }) }
+        if after.is_empty() || !(1..=1024).contains(&length) { Err(wrong()) } else { Ok(Self { after, length, shape: None }) }
     }
 }
 
@@ -937,6 +958,7 @@ impl Core {
             | Entry::Turn { .. }
             | Entry::Mirror { .. }
             | Entry::Acked { .. }
+            | Entry::OnDisk { .. }
             | Entry::Call { .. } => {}
         }
     }
@@ -2561,12 +2583,13 @@ impl Core {
 fn compare(excuses: &[Excuse], c: &Conn, at: u64, bytes: &[u8], n: usize) -> Result<u64, String> {
     let (mut from, mut count) = (0, 0);
     while let Some(differs) = (from < n).then(|| c.output.first_difference(at + from as u64, &bytes[from..n])).flatten() {
+        let i = (differs - at) as usize;
+        let (was, is) = (c.output.copy(differs, differs + 1)[0], bytes[i]);
         let excused = excuses.iter().any(|e| {
             let long = e.after.len() as u64;
             let first = (differs + 1).saturating_sub(e.length).max(c.output.base() + long);
-            (first..=differs).any(|start| c.output.copy(start - long, start) == e.after)
+            (first..=differs).any(|start| c.output.copy(start - long, start) == e.after && e.allows(differs - start, was, is))
         });
-        let i = (differs - at) as usize;
         if !excused {
             let was = c.output.copy(differs, (differs + 24).min(c.output.end()));
             let is = &bytes[i..(i + 24).min(bytes.len())];
@@ -2586,10 +2609,22 @@ mod tests {
     #[test]
     fn excuses_are_read_and_wrong_ones_refused() {
         let read = |s: &str| s.parse::<Excuse>();
-        assert_eq!(read("\\x00a\\r\\n\\\\*3"), Ok(Excuse { after: b"\0a\r\n\\".into(), length: 3 }));
-        assert_eq!(read("a*b*12"), Ok(Excuse { after: b"a*b".into(), length: 12 }));
+        assert_eq!(read("\\x00a\\r\\n\\\\*3"), Ok(Excuse { after: b"\0a\r\n\\".into(), length: 3, shape: None }));
+        assert_eq!(read("a*b*12"), Ok(Excuse { after: b"a*b".into(), length: 12, shape: None }));
         for wrong in ["", "*3", "a*0", "a*2000", "a", "a\\*3", "\\x0*3", "\\q*3", "http"] {
             assert!(read(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn only_a_date_is_excused_as_one() {
+        let date: Excuse = "http-date".parse().unwrap();
+        let all = |was: &[u8], is: &[u8]| {
+            was.iter().zip(is).zip(0..).filter(|((was, is), _)| was != is).all(|((was, is), at)| date.allows(at, *was, *is))
+        };
+        assert!(all(b"Thu, 31 Dec 2026 23:59:59 GMT", b"Fri, 01 Jan 2027 00:00:00 GMT"));
+        assert!(!all(b"Thu, 31 Dec 2026 23:59:59 GMT", b"Thu, 31 Dec 2026 23:59:59 CET"));
+        assert!(!all(b"order 1741 is paid and waits.", b"order 1742 is paid and waits."));
+        assert!("Date: *29".parse::<Excuse>().unwrap().allows(3, b'x', b'1'));
     }
 }
