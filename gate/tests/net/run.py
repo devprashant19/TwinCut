@@ -2,11 +2,13 @@
 """The gate on real Linux TCP, without Virtax. Needs only unprivileged namespaces:
 
     gate/tests/net/run.py [NAME ...]
+
+As root, copies get the packet rules that they get in a cluster. Most kernels let nobody else change addresses in these.
 """
 import contextlib, ctypes, itertools, json, os, random, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(HERE + "/../../.."); GATE = os.environ.get("GATE", ROOT + "/gate/target/release/twincut-gate")
 if os.environ.get("IN_NS") != "1":
-    os.execvpe("unshare", ["unshare", "-rnm", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], {**os.environ, "IN_NS": "1"})
+    os.execvpe("unshare", ["unshare", "-nm" if os.geteuid() == 0 else "-rnm", "--", sys.executable, os.path.abspath(__file__), *sys.argv[1:]], {**os.environ, "IN_NS": "1"})
 
 def sh(c, ok=False): return subprocess.run(c, shell=True, check=not ok, capture_output=True, text=True).stdout
 sh("mount --make-rprivate /; mount -t tmpfs t /run; mkdir /run/small; mount -t tmpfs -o size=1m t /run/small; ip link set lo up")
@@ -726,14 +728,26 @@ def recalled(l):
         if not told: time.sleep(.6)
         l.point(); told.append(hear(s).split()[1].decode()); assert l.charges == told, (i, l.charges[-2:], told[-2:])
     return f"{len(told)} calls and as many losses"
+def listens(port, code):
+    # To a copy's address goes only what has the gate's mark.
+    p = subprocess.Popen(["ip", "netns", "exec", "gate", sys.executable, "-c", f"import socket\nl=socket.socket(); l.setsockopt(1,2,1); l.setsockopt(1,36,0x7c1d); l.bind(('0.0.0.0',{port})); l.listen(); l.settimeout(3); print(flush=True)\n{code}"], stdout=subprocess.PIPE, text=True); p.stdout.readline(); return p
 def masked(l):
     "a copy speaks to the gate as the machine and is known by its own address; others it reaches only once it is the machine"
     l.place(3)
     if by_hand: return "NOT TESTED: this kernel lets no namespace change addresses in packet rules"
     sh("ip -n gate addr add 10.77.9.9/32 dev lo; ip -n box3 route add 10.77.9.9/32 via 10.77.1.1"); far = lambda: subprocess.run(["ip", "netns", "exec", "box3", sys.executable, "-c", "import socket; s=socket.create_connection(('10.77.9.9',700),.5); print(s.getsockname()[0], s.recv(99).decode())"], capture_output=True, text=True).stdout.split()
-    other = subprocess.Popen(["ip", "netns", "exec", "gate", sys.executable, "-c", "import socket\nl=socket.create_server(('0.0.0.0',700))\nwhile True: s,a=l.accept(); s.sendall(a[0].encode()); s.close()"])
-    try: time.sleep(.3); closed = far(); assert not closed, closed; assert not put_on("box3", "10.77.1.3", "--open"); opened = far(); assert opened and opened[1] == "10.77.1.3", opened; return "closed, then open"
+    other = listens(700, "while True: s,a=l.accept(); s.sendall(a[0].encode()); s.close()")
+    try: closed = far(); assert not closed, closed; assert not put_on("box3", "10.77.1.3", "--open"); opened = far(); assert opened and opened[1] == "10.77.1.3", opened; return "closed, then open"
     finally: other.kill(); other.wait()
+def masked_again(l):
+    "a copy of a copy gets the address that the first machine had, which its loopback has as well: the gate hears it there too"
+    l.place(3)
+    if by_hand: return "NOT TESTED: this kernel lets no namespace change addresses in packet rules"
+    def calls():
+        with listens(701, "try: print(l.accept()[1][0])\nexcept TimeoutError: print('nobody')") as p: subprocess.run(["ip", "netns", "exec", "box3", sys.executable, "-c", "import socket; socket.create_connection(('10.77.1.1',701),1)"], capture_output=True); return p.stdout.read().strip()
+    heard = [calls()]; l.die(); l.machine = None
+    for own in ("10.77.1.2", "10.77.1.4"): sh(f"ip -n box3 addr flush dev m3; ip -n box3 addr add {own}/24 dev m3; ip -n gate route replace {own}/32 dev g3"); assert not (why := put_on("box3", own)), why; heard.append(calls())
+    assert heard == ["10.77.1.3", "10.77.1.2", "10.77.1.4"], heard; return "from " + ", then ".join(heard)
 
 from gate_lost import *
 from mirrored import *
@@ -743,7 +757,7 @@ TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--pat
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
-             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
+             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
              held=["--cover", "6379"], redrawn=["--cover", "6379"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
 failed = 0
 for name in sys.argv[1:] or TESTS:

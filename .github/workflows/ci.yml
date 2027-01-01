@@ -25,6 +25,8 @@ jobs:
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
           cargo build --release --locked --manifest-path gate/Cargo.toml
           python3 gate/tests/net/run.py
+      - name: Again as root, with the packet rules of a cluster
+        run: sudo python3 gate/tests/net/run.py
 
   # Each rule of the gate is broken once, and a test has to notice.
   broken-gates:

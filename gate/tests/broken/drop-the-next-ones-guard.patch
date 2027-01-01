@@ -1,0 +1,13 @@
+Once the next second machine is expected, nothing that ends with the old one takes the protection of the new one along.
+net: next_one
+
+--- a/src/io/second.rs
++++ b/src/io/second.rs
+@@ -35,7 +35,6 @@
+     /// There will be a copy at this address. It has connections that have no sockets here, and would hear resets.
+     pub(super) fn expect(&mut self, at: Ipv4Addr) -> Result<(), String> {
+         // That one is gone or about to go. If this was noticed only later, the new one's protection would end with it.
+-        self.leave_second("another one takes its place");
+         self.guard(at).and_then(|()| self.turn_deaf(Some(at))).map_err(|e| e.to_string())
+     }
+ 

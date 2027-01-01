@@ -1,0 +1,14 @@
+A copy's own address is that of its network card, also if its loopback has the same one.
+root: masked_again
+
+--- a/src/mask.rs
++++ b/src/mask.rs
+@@ -531,7 +531,7 @@
+ /// the first machine, which is free once that one is gone.
+ fn card(own: Ipv4Addr) -> Result<(String, u32)> {
+     let all = cards()?;
+-    let on_a_network = |(name, a): &&(CString, Ipv4Addr)| *a == own && name.as_c_str() != c"lo";
++    let on_a_network = |(name, a): &&(CString, Ipv4Addr)| *a == own && !name.is_empty();
+     let (name, _) = all.iter().find(on_a_network).ok_or(Error::other(format!("no network card has the address {own}")))?;
+     Ok((name.to_string_lossy().into_owned(), index_of(name)?))
+ }

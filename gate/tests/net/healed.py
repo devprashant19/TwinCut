@@ -25,9 +25,14 @@ def healed(l):
         try: assert False, x.recv(10)
         except TimeoutError: pass
     v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, nothing was let in for {down} ms"
+def closed(): return sorted(w.split()[4] for w in sh("ip -n gate rule").split("\n") if "blackhole" in w)
+def next_one(l):
+    "the second machine is removed for another one, and the gate notices that only once it expects that one: whose connections nobody resets meanwhile"
+    l.clients("--rate", "150", seconds=6); hear(talk("SET", "a", "1")); p = l.point(); l.beside(p); l.in_step(); old = l.second
+    sh("ip -n gate link del g3"); l.place(4); assert "10.77.1.4" in closed(), closed(); time.sleep(1); assert l.ctl("status")["second"] is None; assert closed() == ["10.77.1.2", "10.77.1.4"], closed(); old.kill(); old.wait()
+    l.other = 4; l.second = l.start("--from", p, n=4); time.sleep(.3); r = l.ctl("follow", p, "at", "10.77.1.4"); assert "error" not in r, r; l.in_step(); s = change(l); assert s["machine"] == "10.77.1.4", s; assert asks(l, "a") == "1"; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes"
 def newcomer(l):
     "a machine is gone, and the next one on its network gets its address: it is a client like any other"
-    def closed(): return sorted(w.split()[4] for w in sh("ip -n gate rule").split("\n") if "blackhole" in w)
     def calls(at): return subprocess.run(["ip", "netns", "exec", "box", sys.executable, "-c", f"import socket; s=socket.create_connection(('10.77.0.2',6379),2,('{at}',0)); s.sendall({talk_bytes('GET', 'a')!r}); print(s.recv(99).decode().split()[1])"], capture_output=True, text=True).stdout.strip()
     hear(talk("SET", "a", "first")); p = l.point(); assert closed() == ["10.77.1.2"], closed(); l.beside(p); l.in_step(); assert closed() == ["10.77.1.2", "10.77.1.3"], closed(); s = change(l); assert s["machine"] == "10.77.1.3" and closed() == ["10.77.1.3"], (s, closed())
     l.wire(); sh("ip -n box route add 10.77.0.0/24 via 10.77.1.1"); assert (a := calls("10.77.1.2")) == "first", a; q = l.point()
@@ -61,4 +66,4 @@ def passed_on(l):
     l.ctl("hold", "k1"); assert "error" in l.ctl("did", str(n), "by", "k2") and "nobody asked" in l.ctl("did", str(n + 1), "by", "k1")["error"] and l.ctl("status")["asked"]["number"] == n
     s = l.ctl("did", str(n), "it was told".encode().hex(), "by", "k1"); assert s["asked"] is None and s["did"] == {"number": n, "why": "it was told"}, s
     s = l.ctl("ask", "point"); m = s["asked"]["number"]; assert m > n, s; s = l.ctl("did", str(m), "by", "k1"); assert s["did"] == {"number": m, "why": None}, s; assert "error" in l.ctl("ask") and "error" in l.ctl("did", "x"); return f"{n}, then {m}"
-HEALED = dict(healed=["--log", "{dir}/log"], newcomer=[], told_already=["--log", "{dir}/log"], told_at_last=["--log", "{dir}/log"], not_even=[], half_way=[], passed_on=[])
+HEALED = dict(healed=["--log", "{dir}/log"], newcomer=[], next_one=[], told_already=["--log", "{dir}/log"], told_at_last=["--log", "{dir}/log"], not_even=[], half_way=[], passed_on=[])

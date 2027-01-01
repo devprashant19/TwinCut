@@ -34,6 +34,8 @@ pub(super) struct Beside {
 impl Gate {
     /// There will be a copy at this address. It has connections that have no sockets here, and would hear resets.
     pub(super) fn expect(&mut self, at: Ipv4Addr) -> Result<(), String> {
+        // That one is gone or about to go. If this was noticed only later, the new one's protection would end with it.
+        self.leave_second("another one takes its place");
         self.guard(at).and_then(|()| self.turn_deaf(Some(at))).map_err(|e| e.to_string())
     }
 
@@ -50,7 +52,6 @@ impl Gate {
         if at == self.machine {
             return Err(format!("{at} is the machine itself"));
         }
-        self.leave_second("another one took its place");
         let words = |e: std::io::Error| e.to_string();
         self.expect(at)?;
         let ask = self.core.may_hold(&point)?;

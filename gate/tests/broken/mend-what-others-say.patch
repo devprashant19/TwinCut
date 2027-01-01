@@ -1,0 +1,14 @@
+Only what the gate says is meant for the machine's old address. Others answer to the one that it called them from.
+root: masked
+
+--- a/src/mask.rs
++++ b/src/mask.rs
+@@ -104,7 +104,7 @@
+         let swap = |at: u32, was: Ipv4Addr, now: Ipv4Addr| [vec![load(at), equals(true, &was.octets())], write(at, now)].concat();
+         // What others say is meant for the machine at its own address: it called them from there.
+         let of_the_gate = vec![load(SOURCE), equals(true, &gate.octets())];
+-        let mut rules = vec![(IN, [of_the_gate, swap(DESTINATION, self.own, self.face)].concat())];
++        let mut rules = vec![(IN, [of_the_gate[..0].to_vec(), swap(DESTINATION, self.own, self.face)].concat())];
+         if !self.met.is_empty() {
+             rules.push((IN, [other_than(INDEX_IN, LOOPBACK), from_a_client(gate)].concat()));
+             rules.push((OUT, [outside(), to_a_client(gate)].concat()));

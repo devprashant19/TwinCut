@@ -2,8 +2,8 @@
 //!
 //! The copy's connections have the machine's address in them, and that cannot be changed. The network under it lets it
 //! speak only as itself. So the copy keeps the machine's address, on its loopback, and its kernel puts the one in the
-//! place of the other on every packet, right behind the network card. Until this is done the copy has no way to say a
-//! word on any of these connections: its system took the address away when it gave it the new one.
+//! place of the other on every packet from and to the gate, right behind the network card. Until this is done the copy has
+//! no way to say a word on any of these connections: its system took the address away when it gave it the new one.
 //!
 //! It can reach the gate and nothing else, so that nothing it does counts twice. This runs inside the copy, once.
 //!
@@ -102,7 +102,9 @@ impl Mask {
     fn rules(&self) -> Result<()> {
         let (gate, seen) = (self.gate, seen(self.gate, self.face));
         let swap = |at: u32, was: Ipv4Addr, now: Ipv4Addr| [vec![load(at), equals(true, &was.octets())], write(at, now)].concat();
-        let mut rules = vec![(IN, swap(DESTINATION, self.own, self.face))];
+        // What others say is meant for the machine at its own address: it called them from there.
+        let of_the_gate = vec![load(SOURCE), equals(true, &gate.octets())];
+        let mut rules = vec![(IN, [of_the_gate, swap(DESTINATION, self.own, self.face)].concat())];
         if !self.met.is_empty() {
             rules.push((IN, [other_than(INDEX_IN, LOOPBACK), from_a_client(gate)].concat()));
             rules.push((OUT, [outside(), to_a_client(gate)].concat()));
@@ -525,10 +527,12 @@ fn index_of(name: &CStr) -> Result<u32> {
     }
 }
 
-/// The card with this address.
+/// The network card with this address. The loopback of a copy may have the same one: what it has there was the address of
+/// the first machine, which is free once that one is gone.
 fn card(own: Ipv4Addr) -> Result<(String, u32)> {
     let all = cards()?;
-    let (name, _) = all.iter().find(|(_, a)| *a == own).ok_or(Error::other(format!("no network card has the address {own}")))?;
+    let on_a_network = |(name, a): &&(CString, Ipv4Addr)| *a == own && name.as_c_str() != c"lo";
+    let (name, _) = all.iter().find(on_a_network).ok_or(Error::other(format!("no network card has the address {own}")))?;
     Ok((name.to_string_lossy().into_owned(), index_of(name)?))
 }
 
