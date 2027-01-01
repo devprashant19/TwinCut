@@ -64,12 +64,13 @@ try {
     let kept: Watched | undefined;
     try {
       const machine = await cloud.machine(name, `docker.io/${image.includes("/") ? "" : "library/"}${image}`, command, { memory: memory * MIB, ...(env ? { env } : {}) });
+      const said = cloud.listen(machine);
       const at = machine.devices.find((d) => d.kind === "net")!.ip;
       const speak = (to: string, flags: string) => `PASSWORD=${env?.["POSTGRES_PASSWORD"] ?? ""} python3 /counts.py ${speaks} ${to}:${port} ${flags}`;
       const up = await cloud.sh(people, speak(at, "--wait 120"), 150);
       if (up.code !== 0) {
         const { phase, ended } = await cloud.current(name);
-        console.log(`${name} is ${phase}`, ended ?? "", await cloud.said(name));
+        console.log(`${name} is ${phase}`, ended ?? "", said.slice(-60).join("\n"));
         throw new Error(`it does not answer: ${up.err.slice(-600)}`);
       }
       kept = await Watched.keep(cloud, name, { ports: [port], ...(cover ? { cover: [cover] } : {}) }, { every: 4000, keep: 3 });
@@ -86,8 +87,8 @@ try {
         await kept.next("point", then);
       }
       const { out, err } = await load;
-      const said = JSON.parse(out || `{"broken":[${JSON.stringify(err.slice(-600))}]}`) as { broken: string[]; wrong: unknown[]; there: boolean };
-      Object.assign(result, { losses: back, ...said, ok: said.broken.length === 0 && said.wrong.length === 0 && said.there && back.length === 3 });
+      const told = JSON.parse(out || `{"broken":[${JSON.stringify(err.slice(-600))}]}`) as { broken: string[]; wrong: unknown[]; there: boolean };
+      Object.assign(result, { losses: back, ...told, ok: told.broken.length === 0 && told.wrong.length === 0 && told.there && back.length === 3 });
     } catch (error) {
       const why = kept?.events.findLast((e) => e.what === "given-up" || e.what === "refused");
       Object.assign(result, { ok: false, why: why && "why" in why ? why.why : String(error).slice(0, 900) });

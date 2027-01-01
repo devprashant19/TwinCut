@@ -58,6 +58,7 @@ The runs with three workers need only one server too. [`live/cluster.sh`](../liv
 ./live/cluster.sh up
 pnpm tsx live/workers.ts 4                  # lose the machine's worker
 pnpm tsx live/gates.ts 4                    # lose the gate's
+pnpm tsx live/inside.ts 4                   # lose either, with the keepers in the cluster
 ```
 
 ## Without Virtax

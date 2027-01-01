@@ -62,7 +62,7 @@ On a cluster of your own, `VIRTAX_API` and `VIRTAX_API_KEY` say which one. To ke
 pnpm twincut keep redis --port 6379
 ```
 
-It prints an address, and clients connect there. Now kill the machine in any way you like. [More to try](docs/try.md) has a machine to begin with, the runs from the table above, a cluster of three workers on one server, and what works without Virtax.
+It prints an address, and clients connect there. Now kill the machine in any way you like. With `--in-cluster` the command ends at once, and two machines in the cluster go on with it. [More to try](docs/try.md) has a machine to begin with, the runs from the table above, a cluster of three workers on one server, and what works without Virtax.
 
 ## How it works
 
@@ -118,7 +118,8 @@ What took most of the work:
 | The shared pool, and a say in where a machine goes | Machine, gate, second machine and mirror are on different workers. A copy starts on any that is left |
 | Networks | A scene has one of its own, with nobody else in it and no way out |
 | Events, streamed exec, files | How the keeper hears of a loss, reads the gate's state as it changes, and installs the gate |
-| Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on. A second keeper can stand by |
+| Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on |
+| Secrets, restarts, rules for what goes out, moves of a running machine | With `--in-cluster` two machines on different workers are the keepers. Each can reach the API and nothing else, and each sees to it that the other is there |
 
 [What we saw of Virtax](docs/virtax-notes.md) says what we learned about it on the way.
 

@@ -2,9 +2,13 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { connect, type Client } from "virtax";
-import { closeScenes, Gate, isKept, Keeper, Past, startOver, unprotect, type Cover, type GateOptions, type Input, type KeeperEvent, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
+import { closeScenes, dismiss, Gate, inCluster, isKept, Keeper, Past, Staff, staffOf, startOver, unprotect, type Cover, type GateOptions, type Input, type KeeperEvent, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
 
 const PROGRAM = fileURLToPath(new URL("../../../gate/target/release/twincut-gate", import.meta.url));
+
+/** Whether this runs in a machine of the cluster, as one of the keepers there, and then from one file. */
+const INSIDE = inCluster() !== undefined;
+const BUNDLE = INSIDE ? process.argv[1]! : fileURLToPath(new URL("../dist/keeper.mjs", import.meta.url));
 
 export const KEEP_USAGE = `\
 Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
@@ -28,12 +32,16 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --sync                        wait for the disk before passing anything on
       --mirror                      keep the log on another worker as well, before passing anything on: then clients
                                     stay connected when the gate's worker is lost
+      --in-cluster                  keep it from two machines in the cluster, on different workers, instead of from
+                                    here: one is at work, and when it is lost the other goes on and makes another
+      --api ADDRESS                 the cluster's API as its machines reach it, if that is not VIRTAX_API
       --address IP                  the gate's own address, to have the one of an earlier gate
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
                                     (with --port, also when the gate is gone for good: it gets a new one)
   twincut status NAME               what the gate sees now
+  twincut events NAME               what the keepers in the cluster have said
   twincut scene NAME WHEN           show the machine as it was, in a machine of its own that reaches nobody: it lives
                                     everything again up to that moment, while the one that is kept goes on
       --before TEXT                 right before the last request that holds TEXT
@@ -52,7 +60,7 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --even-if-lost                also when no machine is there: nothing brings it back after that
 `;
 
-export const KEEP_COMMANDS = new Set(["keep", "status", "scene", "bisect", "rewind", "start-over", "unkeep"]);
+export const KEEP_COMMANDS = new Set(["keep", "status", "events", "scene", "bisect", "rewind", "start-over", "unkeep"]);
 
 export async function keep(what: string, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -82,6 +90,8 @@ export async function keep(what: string, args: string[]): Promise<number> {
       history: { type: "string" },
       "gate-memory": { type: "string" },
       address: { type: "string" },
+      "in-cluster": { type: "boolean", default: false },
+      api: { type: "string" },
       "even-if-lost": { type: "boolean", default: false },
     },
   });
@@ -105,19 +115,22 @@ export async function keep(what: string, args: string[]): Promise<number> {
       ...(values["gate-memory"] ? { memory: number("--gate-memory", values["gate-memory"]) << 20 } : {}),
     };
   };
+  const say = values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(`${new Date(e.at).toISOString().slice(11, 23)} ${inWords(e)}`);
   const options = {
     every: number("--every", values.every) * 1000,
     pause: number("--pause", values.pause) * 1000,
     keep: number("--points", values.points),
     standby: values.standby,
     ...(values.history ? { history: number("--history", values.history) * 1000 } : {}),
-    tell: values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(`${new Date(e.at).toISOString().slice(11, 23)} ${inWords(e)}`),
+    tell: say,
   };
   const client = await connect();
   try {
     switch (what) {
       case "status":
         return await status(client, name);
+      case "events":
+        return await events(client, name);
       case "rewind": {
         const to = values.at ? { place: number("--at", values.at, Number.MAX_SAFE_INTEGER) } : values.before;
         if (!to) throw new Error("--before says which request: a piece of it that no later one holds. Or --at, as bisect says it");
@@ -142,7 +155,16 @@ export async function keep(what: string, args: string[]): Promise<number> {
         (await startOver(client, name, gate(), options)).stop();
         return 0;
       default: {
-        const keeper = (await isKept(client, name)) ? await Keeper.resume(client, name, options) : await Keeper.protect(client, name, gate(), options);
+        const staff = values["in-cluster"] ? { staff: staffFor(client, name, args, values.gate, values.api) } : {};
+        // Those that are there go by other words, or by another key.
+        if (values["in-cluster"] && !INSIDE) await dismiss(client, name);
+        // From outside it is kept only until those in the cluster are there.
+        const tell = (e: KeeperEvent) => {
+          say(e);
+          if (e.what === "staffed" && !INSIDE) keeper.stop();
+        };
+        const all = { ...options, ...staff, tell };
+        const keeper: Keeper = (await isKept(client, name)) ? await Keeper.resume(client, name, all) : await Keeper.protect(client, name, gate(), all);
         for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => keeper.stop());
         return (await keeper.run()) === "stopped" ? 0 : 1;
       }
@@ -150,6 +172,27 @@ export async function keep(what: string, args: string[]): Promise<number> {
   } finally {
     await client.close();
   }
+}
+
+/** The same words as here, so that one of them can also make a new gate if it has to. */
+function staffFor(client: Client, name: string, args: readonly string[], gate: string, api = process.env["VIRTAX_API"] ?? ""): Staff {
+  if (!fs.existsSync(BUNDLE)) throw new Error(`${BUNDLE} is not there: pnpm build makes it`);
+  return new Staff(client, name, {
+    program: fs.readFileSync(BUNDLE),
+    files: { "twincut-gate": fs.readFileSync(gate) },
+    words: ["keep", ...args, ...(INSIDE ? [] : ["--gate", "/twincut/twincut-gate"])],
+    api,
+    key: process.env["VIRTAX_API_KEY"] ?? "",
+  });
+}
+
+async function events(client: Client, name: string): Promise<number> {
+  const staff = await staffOf(client, name);
+  if (staff.length === 0) throw new Error(`no keeper of ${name} runs in the cluster`);
+  const said: { at: Date; line: string }[] = [];
+  for (const { machine } of staff) for await (const { at, line } of client.machine.logs(machine)) said.push({ at, line: `${machine.on.padEnd(8)} ${line}` });
+  for (const { line } of said.sort((a, b) => a.at.getTime() - b.at.getTime())) console.log(line);
+  return 0;
 }
 
 async function looking(client: Client, name: string, look: (past: Past) => Promise<number>): Promise<number> {
@@ -206,7 +249,8 @@ async function status(client: Client, name: string): Promise<number> {
   const gate = await Gate.find(client, name);
   if (!gate) throw new Error(`${name} has no gate`);
   const s = await gate.status();
-  console.log(JSON.stringify({ address: gate.address, ...s }, null, 2));
+  const keepers = (await staffOf(client, name)).map(({ as, machine }) => ({ machine: machine.id, on: machine.on, at_work: as === s.keeper }));
+  console.log(JSON.stringify({ address: gate.address, ...s, ...(keepers.length > 0 ? { keepers } : {}) }, null, 2));
   return s.state === "live" ? 0 : 1;
 }
 
@@ -262,6 +306,10 @@ export function inWords(e: KeeperEvent): string {
       return `the log is kept on ${e.on} as well`;
     case "no-mirror":
       return `the log is kept at the gate only: ${e.why}`;
+    case "staffed":
+      return `kept from inside the cluster, by keepers on ${e.on.join(" and ")}`;
+    case "short-staffed":
+      return `another keeper is needed, and cannot be made yet: ${e.why}`;
     case "given-up":
       return `GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;
   }

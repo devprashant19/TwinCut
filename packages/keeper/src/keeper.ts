@@ -6,6 +6,7 @@ import { place } from "./place.js";
 import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
 import { Second, type SecondEvent } from "./second.js";
+import { dismiss, inCluster, type Staff, type StaffEvent } from "./staff.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -27,6 +28,8 @@ export interface KeeperOptions {
    * first one is lost. It takes as much memory and work as the first one.
    */
   readonly standby?: boolean;
+  /** Keepers that run in the cluster. Whoever is at work sees to it that they are there. */
+  readonly staff?: Staff;
   readonly tell?: (event: KeeperEvent) => void;
 }
 
@@ -61,6 +64,7 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "gate-lost"; readonly why: string }
   | { readonly what: "gate-back"; readonly on: NodeName; readonly took: number }
   | MirrorEvent
+  | StaffEvent
 );
 
 type Said<E> = E extends unknown ? Omit<E, "at"> : never;
@@ -112,7 +116,7 @@ export class Keeper {
   private taken = 0;
   /** The point that the machine last came back from, and until when it is kept beside the newest ones. */
   private proven = { point: "", until: 0 };
-  private readonly id = randomUUID().slice(0, 8);
+  private readonly id = inCluster() ?? randomUUID().slice(0, 8);
   private running = false;
   /** Whoever asks for the machine to be brought back while that is under way waits for the same thing. */
   private recovering: Promise<boolean> | undefined;
@@ -125,6 +129,7 @@ export class Keeper {
   private opened: string | undefined;
   private readonly mirror: Mirror;
   private tending: Promise<void> | undefined;
+  private staffing: Promise<void> | undefined;
   /** The gate is another one, and was told nothing yet. */
   private isNew = false;
   /** Ends when the gate is another one. */
@@ -247,6 +252,7 @@ export class Keeper {
     // Another keeper let a second machine take over, and did not get further.
     if (status.machine !== this.kept.ip && (status.state === "live" || status.state === "suspect")) await this.settle(status.machine);
     this.tend(status);
+    this.seeToStaff();
     const why = await this.trouble(status);
     if (why !== undefined) {
       try {
@@ -285,6 +291,16 @@ export class Keeper {
         if (this.tending === tending) this.tending = undefined;
       });
     this.tending = tending;
+  }
+
+  private seeToStaff(): void {
+    const { staff } = this.options;
+    if (!staff) return;
+    this.staffing ??= this.seat
+      .taken()
+      .then((machine) => staff.tend(this.gate.machine, machine, (event) => this.tell(event)))
+      .catch(() => undefined)
+      .finally(() => (this.staffing = undefined));
   }
 
   /** The gate's machine is lost. Another one gets its address and the log that the mirror has, and brings the machine back. */
@@ -811,6 +827,8 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   const points = await client.point.list({ labels });
   if (!evenIfLost && points.length > 0 && !(await runs(client, name)))
     throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
+  // They would bring back what goes here.
+  await dismiss(client, name);
   await forgetGate(client, name);
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
   await new Seat(client, { name } as Kept).clearSecond();
@@ -831,6 +849,8 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
   const old = await Gate.find(client, name);
   const point = await newest(client, name);
   if (!point) throw new Error(`${name} has no point`);
+  // They may still try to bring back what is given up here.
+  await dismiss(client, name);
   const kept = fromLabels(point.labels) ?? (await old?.kept());
   if (!kept) throw new Error(`${name} has no gate, and its point does not say how the machine was made`);
   if (old && (await answers(old))) await (await Keeper.resume(client, name, options)).replace(point);

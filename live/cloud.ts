@@ -4,7 +4,7 @@ import { connect, type Client, type MachineId, type NetworkId, type NodeName, ty
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
 import { History, learn, note } from "./evidence.js";
 
-export { History, save } from "./evidence.js";
+export { History, note, save } from "./evidence.js";
 
 /** What the live tests share: machines on one network, and ways to lose one. */
 export const MIB = 1 << 20;
@@ -129,11 +129,14 @@ export class Cloud {
     console.log(`sysrq ${key}: ${said.trim()}`);
   }
 
-  /** The last that the machine's command wrote. */
-  async said(name: string): Promise<string> {
-    const text: string[] = [];
-    for await (const { line } of this.client.machine.logs(await this.current(name), { tail: 60 })) text.push(line);
-    return text.join("\n");
+  /** All that the machine's command writes from now on. Once it has ended, nobody can be asked any more. */
+  listen(machine: OciMachine): readonly string[] {
+    const said: string[] = [];
+    const listening = async () => {
+      for await (const { line } of this.client.machine.logs(machine, { follow: true })) said.push(line);
+    };
+    void listening().catch((error: unknown) => said.push(String(error)));
+    return said;
   }
 
   async drop(name?: string): Promise<void> {

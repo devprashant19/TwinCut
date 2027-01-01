@@ -59,6 +59,10 @@ importers:
       virtax:
         specifier: 0.1.29
         version: 0.1.29
+    devDependencies:
+      esbuild:
+        specifier: ^0.28.0
+        version: 0.28.2
 
   apps/web:
     dependencies:

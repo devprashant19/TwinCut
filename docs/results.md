@@ -11,6 +11,7 @@ The figures come from the runs [52934326880](https://github.com/devprashant19/Tw
 - [Many requests at once](#many-requests-at-once)
 - [The whole worker gone](#the-whole-worker-gone)
 - [The gate's worker gone](#the-gates-worker-gone)
+- [Nobody outside](#nobody-outside)
 - [Parts of TwinCut killed](#parts-of-twincut-killed)
 - [A shop and Postgres](#a-shop-and-postgres)
 - [Nine kinds of server](#nine-kinds-of-server)
@@ -87,6 +88,12 @@ Eight clients that never connect again: 269,089 writes told, 0 gone, 0 doubled, 
 <!-- gates -->
 There is no run yet.
 <!-- /gates -->
+
+## Nobody outside
+
+<!-- inside -->
+There is no run yet.
+<!-- /inside -->
 
 ## Parts of TwinCut killed
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connect, VirtaxError, type Client, type Machine, type NetworkId } from "virtax";
+import { connect, VirtaxError, type Client, type Machine, type NetworkId, type OciMachine } from "virtax";
 import { control, type Control, type FakeEntry, type FakeExec, type FakeRan } from "virtax/testing";
-import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, startOver, unprotect, type KeeperEvent, type KeeperOptions, type Looked, type Moment } from "./testing.js";
+import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, type KeeperEvent, type KeeperOptions, type Looked, type Moment } from "./testing.js";
 
 /** How far the gate's clock is from the one here. */
 const AHEAD = -1_000_000;
@@ -1313,6 +1313,101 @@ describe("keeper", () => {
       await startOver(client, "redis", mirrored, options);
       expect([await count(GATE_FOR), await count(MIRROR_FOR), named("gate-lost").length]).toEqual([1, 0, 0]);
       expect((await client.machine.list()).map((m) => m.id)).not.toContain(old);
+    });
+  });
+
+  describe("with keepers in the cluster", () => {
+    const words = ["keep", "redis", "--port", "6379", "--in-cluster"];
+    const staffed = (more: Partial<ConstructorParameters<typeof Staff>[2]> = {}) => ({
+      ...options,
+      staff: new Staff(client, "redis", { program: new Uint8Array([2]), words, files: { "twincut-gate": new Uint8Array([3]) }, api: "10.9.9.9", key: "the key", ...more }),
+    });
+    const staff = async () => (await client.machine.list({ labels: { [KEEPER_FOR]: "redis" } })).filter((m): m is OciMachine => m.kind === "oci");
+    const places = async () => (await staff()).map((m) => m.on).sort();
+    const isStaffed = (times = 1) => () => named("staffed").length >= times;
+
+    it("has two of them on different workers, with the key as a secret and a way to the API alone", async () => {
+      await during(await Keeper.protect(client, "redis", program, staffed()), () => until(isStaffed()));
+      expect(named("staffed")).toMatchObject([{ on: ["worker-1", "worker-2"] }]);
+      const [store, ...others] = await client.secret.listStores();
+      expect(others).toEqual([]);
+      for (const one of await staff()) {
+        expect(one.env).toMatchObject({ VIRTAX_API: "10.9.9.9", VIRTAX_API_KEY: { store: store!.id, name: "api-key" } });
+        expect(JSON.stringify(one)).not.toContain("the key");
+        expect(one.args.slice(-words.length)).toEqual(words);
+        expect(one.devices.find((d) => d.kind === "net")).toMatchObject({
+          egress: [
+            { action: "allow", to: "10.9.9.9/32", protocol: "tcp", ports: [7400] },
+            { action: "deny", to: "0.0.0.0/0" },
+          ],
+        });
+        expect([...(await client.machine.fs.read(one, "/twincut/keeper.mjs"))]).toEqual([2]);
+        expect([...(await client.machine.fs.read(one, "/twincut/twincut-gate"))]).toEqual([3]);
+      }
+    });
+
+    it("makes another in place of one that stopped, and of one whose worker is gone", async () => {
+      const third = { ...cloud.state["members"][1], node: { worker: { name: "worker-3", at: "10.0.0.13" } } };
+      cloud.state["members"].push(third);
+      await during(await Keeper.protect(client, "redis", program, staffed()), async () => {
+        await until(isStaffed());
+        // The machine is on the first worker and its gate on the second.
+        expect(await places()).toEqual(["worker-2", "worker-3"]);
+        const [one] = await staff();
+        await client.machine.stop(one!, { force: true, wait: true });
+        await until(async () => (await staff()).length === 2 && !(await staff()).some((m) => m.id === one!.id));
+        third.health = "HEALTH_DEAD";
+        await until(async () => (await places()).join() === "worker-1,worker-2");
+      });
+      expect(await client.secret.listStores()).toHaveLength(1);
+    }, 20_000);
+
+    it("moves one of two that are on the same worker once there is another worker", async () => {
+      const [, second] = cloud.state["members"];
+      const moved = vi.spyOn(client.machine, "move");
+      const keeper = await Keeper.protect(client, "redis", program, staffed());
+      second.health = "HEALTH_DEAD";
+      await during(keeper, async () => {
+        await until(isStaffed());
+        expect(await places()).toEqual(["worker-1", "worker-1"]);
+        const before = (await staff()).map((m) => m.id).sort();
+        second.health = "HEALTH_ALIVE";
+        await until(isStaffed(2));
+        expect([await places(), (await staff()).map((m) => m.id).sort()]).toEqual([["worker-1", "worker-2"], before]);
+        // One that cannot be moved is made again.
+        const [one] = (await staff()).filter((m) => m.on === "worker-2");
+        await client.machine.move(one!, { to: "worker-1" });
+        moved.mockRejectedValueOnce(new Error("it cannot be moved"));
+        await until(async () => (await places()).join() === "worker-1,worker-2" && !(await staff()).every((m) => before.includes(m.id)));
+      });
+    }, 20_000);
+
+    it("takes away one whose maker died before it had its program", async () => {
+      const keeper = await Keeper.protect(client, "redis", program, staffed({ count: 1 }));
+      vi.spyOn(client.machine.fs, "rename").mockRejectedValueOnce(new Error("the keeper died"));
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        await during(keeper, async () => {
+          await until(async () => named("short-staffed").length === 1);
+          const [half] = await staff();
+          // It is seen once more before its time is up.
+          for (let n = 0; n < 200 && named("staffed").length === 0; n++) {
+            vi.advanceTimersByTime(6_000);
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          expect(named("staffed")).toHaveLength(1);
+          expect((await staff()).map((m) => m.id)).not.toContain(half!.id);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("takes them away first, with the key", async () => {
+      await during(await Keeper.protect(client, "redis", program, staffed()), () => until(isStaffed()));
+      await unprotect(client, "redis");
+      expect((await client.machine.list()).map((m) => m.name)).toEqual(["redis"]);
+      expect([await client.secret.listStores(), await client.disk.list({ labels: { [KEEPER_FOR]: "redis" } })]).toEqual([[], []]);
     });
   });
 });

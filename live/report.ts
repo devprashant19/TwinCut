@@ -80,10 +80,13 @@ interface Workers {
   rounds: (Round & { from: string; to: string; fed_again: number; noticed_ms: number; both?: boolean })[];
   verdict: Verdict;
 }
+interface Inside { rounds: { how: string; worker: string; lost: string[]; back_ms: number }[]; verdict: Verdict }
 const workers = read<Workers>("workers");
 const workersStandby = maybe<Workers>("workers-standby");
 // The worker of the gate, and the log on another one.
 const gates = maybe<Workers>("gates");
+// Two workers in turn, with the keepers in the cluster as well.
+const inside = maybe<Inside>("inside");
 const software = maybe<{ losses_each: number; clients: number; results: { software: string; ok: boolean; answers?: number; longest_wait_s?: number; losses?: { back_ms: number }[]; cover?: object; because?: string; why?: string }[] }>("software");
 const past = maybe<{ rounds: { inputs: number; looks: number; took_ms: number; scene: { connections: number } }[]; beside: number; verdict: Verdict }>("past");
 interface Speed { worker: string; rows: { way: string; connections: number; pipeline: number; requests_per_second: number; p50_ms: number; rounds: number[] }[] }
@@ -128,7 +131,7 @@ const none = (v: Verdict) => `${n(v.acknowledged_writes)} writes told, ${v.forgo
 const summed = (v: Verdict, waited = `${v.longest_wait_s.toFixed(1)} s`) => [n(v.acknowledged_writes), n(v.forgotten ?? NaN), n(v.doubled), v.breaks || v.broken, waited];
 
 /** One line for each kind of loss. Only runs whose clients never connect again. */
-const kindsOfLoss: [string, string, (Losses | Workers | undefined)][] = [
+const kindsOfLoss: [string, string, (Losses | Workers | Inside | undefined)][] = [
   ["The machine: kernel panic, reset, hypervisor killed, removed", "killed-in-four-ways", strict],
   [`The same, ${long.rounds.length} times in a row`, "killed-in-four-ways", long],
   ["The machine, with a second one in step (`--standby`)", "with-a-second-machine", standby],
@@ -136,6 +139,7 @@ const kindsOfLoss: [string, string, (Losses | Workers | undefined)][] = [
   ["The whole worker of the machine, killed or cut off", "the-whole-worker-gone", workers],
   ["The same, with a second machine on another worker", "the-whole-worker-gone", workersStandby],
   ["The worker of the gate, with the log on another one (`--mirror`)", "the-gates-worker-gone", gates],
+  ["Either of two workers that all of TwinCut is on (`--in-cluster`)", "nobody-outside", inside],
 ];
 const summary = table(
   ["What was lost", "Times", "Half were back within", "Writes told", "Gone", "Doubled", "Connections broken", "Longest wait"],
@@ -244,6 +248,17 @@ ${table(
 Eight clients that never connect again: ${none(gates.verdict)}.`
   : "There is no run yet.";
 
+const alone = inside
+  ? `The same cluster again. The command that keeps the machine has ended, and what goes on with it is in the cluster as well. The clients are on one worker. We took the other two away in turn, with everything that was there:
+
+${table(
+  ["What happened to the worker", "What was on it", "All of it was back after"],
+  inside.rounds.map((r) => [away(r), r.lost.join(", "), s(r.back_ms)]),
+)}
+
+The keeper at work was lost ${inside.rounds.filter((r) => r.lost.includes("the keeper at work")).length} times, and the other one went on. Eight clients that never connect again: ${none(inside.verdict)}.`
+  : "There is no run yet.";
+
 const w = rewind.verdict;
 const back = `**Redis after \`FLUSHALL\`**: ${n(w.keys_before)} keys, then ${w.keys_after_flushall} that was written since. After \`twincut rewind\`, ${n(w.keys_after_rewind)} again, in ${s(w.took_ms)}.`;
 
@@ -304,7 +319,7 @@ const tried = ["```", ...shown.map((l) => `${new Date(l.at).toISOString().slice(
 
 const PAGES: Record<string, Record<string, string>> = {
   "README.md": { tried, summary, price },
-  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, rewind: back, past: culprits, controls: needed, cost, refusals },
+  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, inside: alone, rewind: back, past: culprits, controls: needed, cost, refusals },
 };
 for (const [page, blocks] of Object.entries(PAGES)) {
   const raw = fs.readFileSync(at(page), "utf8");
