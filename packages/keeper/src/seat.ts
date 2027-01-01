@@ -1,4 +1,4 @@
-import { failed, type BlockDevice, type Client, type DiskId, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
+import { failed, type Arrival, type BlockDevice, type Client, type DiskId, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
 import { FOR, onceFree, type Kept } from "./gate.js";
 
 /** What a machine is made from: a copy of each disk of the point. */
@@ -12,8 +12,17 @@ const WAIT = { wait: true } as const;
 /** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
 const WORKER_GONE_MS = 180_000;
 
+/** What a worker says of a copy of a machine that has seen a newer processor than its own. The cluster does not look at that when it places one. */
+const UNFIT = "processor lacks features";
+
+/** No worker that is there can run the machine. That says nothing against a point, and another worker may come. */
+class NoneFits extends Error {}
+
 /** The place of the machine that is kept: its name, its address and its labels, whichever machine is there now. */
 export class Seat {
+  /** Workers that lack something that the machine has seen. It is shown the same processor for life, so they will never do. */
+  private readonly unfit = new Set<NodeName>();
+
   constructor(
     private readonly client: Client,
     readonly kept: Kept,
@@ -56,12 +65,19 @@ export class Seat {
   async start({ image, blocks }: Copies, choose: (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>): Promise<NodeName | undefined> {
     const { name, labels, network, nic, ip, egress, names } = this.kept;
     const net = this.client.machine.device.net({ name: nic, network, ip, egress, names });
-    const full = new Set<NodeName>();
+    const full = new Set(this.unfit);
     let on = await choose(full);
     for (;;) {
+      if (!on && this.unfit.size > 0) throw new NoneFits(`${[...this.unfit].join(" and ")} cannot run it, since its processor lacks features that the machine has seen, and no other worker has room`);
       try {
         const where = on ? { on } : {};
-        const made = await onceFree(() => this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks], ...where }, WAIT));
+        const made = await this.unlessUnfit((signal) => onceFree(() => this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks], ...where }, { wait: true, signal })));
+        if (!made) {
+          await this.clear();
+          for (const worker of this.unfit) full.add(worker);
+          on = await choose(full);
+          continue;
+        }
         if (!("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
         return made.arrived.on;
       } catch (error) {
@@ -69,6 +85,26 @@ export class Seat {
         full.add(on);
         on = await choose(full);
       }
+    }
+  }
+
+  /** Waits for the copy to run. Its worker would try again for minutes, so this stops when the worker says that it never can. */
+  private async unlessUnfit(make: (signal: AbortSignal) => Promise<Arrival>): Promise<Arrival | undefined> {
+    const never = new AbortController();
+    const look = setInterval(() => {
+      void this.taken().then((copy) => {
+        if (!copy?.waiting?.includes(UNFIT)) return;
+        this.unfit.add(copy.on);
+        never.abort();
+      }, () => undefined);
+    }, 200);
+    try {
+      return await make(never.signal);
+    } catch (error) {
+      if (never.signal.aborted) return undefined;
+      throw error;
+    } finally {
+      clearInterval(look);
     }
   }
 
@@ -97,6 +133,7 @@ export async function sweepDisks(client: Client, labels: Record<string, string>,
 
 /** Whether a call failed for something that passes, such as a cluster without room. That says nothing against a point. */
 export function passes(error: unknown): boolean {
+  if (error instanceof NoneFits) return true;
   if (failed(error)) {
     const { class: kind, code } = error.failure;
     return (kind === "exhausted" || kind === "unavailable" || code === "address-taken") && code !== "closed" && code !== "cancelled";
@@ -116,8 +153,9 @@ export async function removeMachine(client: Client, machine: OciMachine["id"], d
   for (let tries = 0; ; ) {
     try {
       const { phase, wanted } = await client.machine.get(machine);
-      // Asked again every second, in case a machine that was just crashing did not take notice.
-      if (phase !== "stopped" && (wanted !== "stopped" || Date.now() - asked > 1000)) {
+      // One that could not be started yet is stopped, but not wanted so. And one is asked again every second, in case
+      // it was just crashing and did not take notice.
+      if (wanted !== "stopped" || (phase !== "stopped" && Date.now() - asked > 1000)) {
         asked = Date.now();
         await client.machine.stop(machine, { force: true });
       }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connect, VirtaxError, type Client, type NetworkId } from "virtax";
+import { connect, VirtaxError, type Arrival, type Client, type CreateMachine, type Machine, type NetworkId, type Waiting } from "virtax";
 import { control, type Control, type FakeExec, type FakeRan } from "virtax/testing";
 import { FOR, GATE_FOR, Keeper, startOver, unprotect, type KeeperEvent, type KeeperOptions } from "./testing.js";
 
@@ -502,6 +502,53 @@ describe("keeper", () => {
     // It may take more than one try until the address is free.
     expect([...new Set(create.mock.calls.map(([{ on }]) => on))]).toEqual(["worker-1", "worker-2"]);
     expect(events.map((e) => e.what)).not.toContain("refused");
+  });
+
+  /** From now on no copy starts on these workers, whose processors are older. Says which ones were made there. */
+  const older = (...workers: string[]) => {
+    const made: string[] = [];
+    const create = client.machine.create.bind(client.machine) as (options: CreateMachine, waiting?: Waiting) => Promise<Arrival>;
+    const spy = vi.spyOn(client.machine, "create").mockImplementation((async (options: CreateMachine, waiting: Waiting) => {
+      if (!workers.includes(options.on!)) return create(options, waiting);
+      const { id } = (await create(options)) as unknown as Machine;
+      made.push(id);
+      Object.assign(cloud.state["machines"].get(id), { phase: "PHASE_STOPPED", waiting: "its worker could not start it, once since 00:43 UTC: processor 0: this host's processor lacks features the machine uses: leaf 0x7.0 Edx 0x3c14000; it is started again at 00:44 UTC" });
+      return new Promise((_, reject) => waiting.signal!.addEventListener("abort", () => reject(waiting.signal!.reason as Error)));
+    }) as never);
+    return { spy, made };
+  };
+
+  it("goes to another worker when the processor of the first one is too old, and does not ask that one again", async () => {
+    const keeper = await protect();
+    const stop = vi.spyOn(client.machine, "stop");
+    const { spy, made } = older("worker-1");
+    await during(keeper, async () => {
+      for (const losses of [1, 2]) {
+        gate.state = "suspect";
+        await until(() => named("recovered").length === losses);
+      }
+    });
+    expect(spy.mock.calls.map(([{ on }]) => on).filter((on, i, all) => on !== all[i - 1])).toEqual(["worker-1", "worker-2"]);
+    // The cluster removes none that is still wanted to run.
+    expect(made).toHaveLength(1);
+    expect(stop.mock.calls.map(([machine]) => machine)).toContain(made[0]);
+    expect(named("recovered")).toMatchObject([{ recovery: { to: "worker-2" } }, { recovery: { to: "worker-2" } }]);
+    expect(named("refused")).toEqual([]);
+  });
+
+  it("waits for a worker whose processor will do, and holds that against no point", async () => {
+    const keeper = await protect();
+    const [, other] = cloud.state["members"];
+    other.health = "HEALTH_DEAD";
+    older("worker-1");
+    await during(keeper, async () => {
+      gate.state = "suspect";
+      await until(() => named("waiting").length === 1);
+      other.health = "HEALTH_ALIVE";
+      await until(() => named("recovered").length === 1);
+    });
+    expect(named("waiting")).toMatchObject([{ why: expect.stringContaining("worker-1 cannot run it") as string }]);
+    expect([...named("refused"), ...named("given-up")]).toEqual([]);
   });
 
   it("waits for a cluster without room, and holds that against no point", async () => {

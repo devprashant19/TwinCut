@@ -103,6 +103,8 @@ The keeper puts the gate on another worker than the machine, if there is one ([`
 
 A point is used only once it is ready, which means that all of it is in the pool, where every worker can read it. A copy on another worker therefore starts like any other. What takes long is to be rid of the old machine. Its address is free only when it has been removed, and Virtax refuses to remove a machine that its worker has not stopped, until it calls the worker dead (`dead_after`). The keeper asks again and again until then, and does not wait to hear that the machine stopped, since nobody is there to say so.
 
+Workers can have different processors. A machine is shown the same processor for life, and a copy only runs where there is all of it. Virtax places copies without looking at that, and a worker that lacks something tries again and again. So the keeper reads what the worker says of the copy, leaves it after the first try, and goes to another one.
+
 A silent worker need not be dead. It may be cut off from the others and run the old machine all along. That machine cannot do harm: clients speak to the gate, and the gate let go of the old machine before the copy was made. When the worker is reached again, Virtax tells it that the machine is gone, and it stops it some seconds later. Until then two machines say that they have one address, and Virtax sends what is meant for it to the new one. The old one has had no input since it was cut off, so what it sends again was said by the copy long before, and the gate's kernel drops it as a repetition. Software that talks without being asked, by a clock, could get a few bytes in at the wrong moment here. If the old one reaches a service by itself and not through the gate, that is not covered.
 
 ## Calls to services
