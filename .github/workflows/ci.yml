@@ -19,6 +19,6 @@ jobs:
       - run: |
           [ -z "$OLD" ] || git checkout -q origin/main -- gate/src/mirror.rs
           cd gate; cargo test --release --locked --lib --no-run >build 2>&1 || { tail -30 build; exit 1; }
-          cat build | tail -3; T=$(ls -t $PWD/target/release/deps/twincut_gate-* | grep -v '[.]' | head -1); $T | tail -3
-          one() { end=$((SECONDS+1200)); n=0; bad=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); $T >out$1 2>&1 || { bad=$((bad+1)); sed -n '/^failures:/,/^failures:/p' out$1 | head -40 | cut -c1-300; }; done; echo "$bad of $n failed, old=$OLD"; }
+          cat build | tail -3; T=$(sed -n 's/.*Executable unittests src.lib.rs (\(.*\))$/\1/p' build); case $T in /*) ;; *) T=$PWD/$T;; esac; echo "the program is $T"; test -f "$T"; "$T" mirror:: | grep "7 passed"; 
+          one() { end=$((SECONDS+1200)); n=0; bad=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); $T mirror:: >out$1 2>&1 || { bad=$((bad+1)); sed -n '/^failures:/,/^failures:/p' out$1 | head -40 | cut -c1-300; }; done; echo "$bad of $n failed, old=$OLD"; }
           for k in 1 2 3; do one $k & done; wait
