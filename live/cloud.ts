@@ -110,6 +110,19 @@ export class Cloud {
     return Promise.race([bring(), late]).catch((error: unknown) => ({ history: { none: error instanceof Error ? error.message : String(error) } }));
   }
 
+  /** What is still there of a machine that is not kept any more. Something that was just let go of may take a moment. */
+  async leftovers(name: string): Promise<string[]> {
+    const { machine, point, disk } = this.client;
+    for (let tries = 0; ; tries++) {
+      const all = await Promise.all([machine.list(), point.list(), disk.list()]);
+      const left = all.flatMap((some, i) =>
+        some.filter((one) => Object.entries(one.labels ?? {}).some(([label, of]) => label.startsWith("twincut") && of === name)).map((one) => `${["machine", "point", "disk"][i]} ${one.name ?? one.id}`),
+      );
+      if (left.length === 0 || tries === 10) return left;
+      await sleep(1000);
+    }
+  }
+
   /** The newest one of this name: the one whose place it took may still be there for a while. */
   async current(name: string): Promise<OciMachine> {
     const machine = (await this.client.machine.list({ name })).sort((a, b) => a.made.getTime() - b.made.getTime()).at(-1);
@@ -279,6 +292,8 @@ export class Watched {
     const log = await this.cloud.sh(this.gate.machine, "tail -c 2000 /twincut/out");
     if (log.out.trim()) console.log(`the gate said: ${log.out}`);
     await unprotect(this.cloud.client, this.name, { evenIfLost: true });
+    const left = await this.cloud.leftovers(this.name);
+    if (left.length > 0) throw new Error(`this was left of it: ${left.join(", ")}`);
   }
 }
 

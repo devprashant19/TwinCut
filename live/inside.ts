@@ -134,7 +134,7 @@ try {
 
   console.log(await twincut("events", "redis"));
   await twincut("unkeep", "redis");
-  const left = [...(await machine.list()).map((m) => m.name).filter((name) => name?.startsWith("redis-")), ...(await secret.listStores()).map((s) => s.name)];
+  const left = [...(await machine.list()).map((m) => m.name).filter((name) => name?.startsWith("redis-")), ...(await secret.listStores()).map((s) => s.name), ...(await cloud.leftovers("redis"))];
   const wrong = !verdict.ok ? "the clients were told something wrong" : left.length > 0 ? `this was left: ${left.join(", ")}` : undefined;
   save("inside", { ...about, rounds: lost, left, verdict, history }, wrong);
   console.table(lost);

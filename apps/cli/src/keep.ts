@@ -183,7 +183,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
           if (!found.changed) return 0;
           if (what === "audit") return 1;
           if (found.changed.clean.refused) throw new Error("clients were told of it already, so it cannot be undone without them: rewind goes back further, and disconnects them");
-          from = found.changed.clean.point;
+          from = found.changed.from;
         }
         await heal(keeper, name, from);
         return 0;
@@ -384,10 +384,10 @@ async function audit(client: Client, past: Past, name: string, command: readonly
     console.log(`\nNobody changed ${name} from inside since the oldest of ${found.points} points, seen with ${spent}: what came in through the gate explains all of it.`);
     return found;
   }
-  const { clean, since } = found.changed;
+  const { clean, since, from } = found.changed;
   console.log(`\n${name} was changed from inside between ${clock(clean.taken)} and ${clock(since.taken)}, seen with ${spent}. No request did that.`);
   if (clean.refused) console.log(`Clients were told of it: ${clean.refused}`);
-  else console.log(`  before  ${short(clean.print!)}\n  now     ${short(since.print!)}\n\nundo it, with everybody connected   twincut heal ${name} --from ${clean.point}`);
+  else console.log(`  before  ${short(clean.print!)}\n  now     ${short(since.print!)}\n\nundo it, with everybody connected   twincut heal ${name} --from ${from}`);
   return found;
 }
 

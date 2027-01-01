@@ -66,8 +66,9 @@ export class Mirror {
     }
     const machine = await theMirror(this.client, this.name);
     if (mirror === "alone") {
-      if (machine) await this.spend(machine);
-      else if (Date.now() >= this.next) {
+      // It may have joined since the gate said so.
+      if (machine && (await gate.status()).mirror === "alone") await this.spend(machine);
+      else if (!machine && Date.now() >= this.next) {
         await this.add(gate, keeper).catch((error: unknown) => this.complain(reason(error)));
       }
       return;

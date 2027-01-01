@@ -91,9 +91,11 @@ export interface Audit {
   readonly looks: number;
   /**
    * The machine was changed by something that did not come in through the gate, between these two points. The first is
-   * the newest one without it. If that one was refused, clients were told of the change already.
+   * the newest one without it. If that one was refused, clients were told of the change already. It may have been taken
+   * while somebody was at it, with a command in memory that was not done yet. So `from`, where to go back to, is the
+   * point before that one, if there is one.
    */
-  readonly changed?: { readonly clean: Lived; readonly since: Lived };
+  readonly changed?: { readonly clean: Lived; readonly since: Lived; readonly from: string };
 }
 
 export interface AuditOptions {
@@ -299,7 +301,7 @@ export class Past {
       if (first >= 0) since = seen[first]!;
       clean = (first < 0 ? seen.at(-1) : seen[first - 1]) ?? clean;
     }
-    return { points: names.length, looks, changed: { clean, since } };
+    return { points: names.length, looks, changed: { clean, since, from: names[Math.max(0, clean.i - 1)]! } };
   }
 
   /**

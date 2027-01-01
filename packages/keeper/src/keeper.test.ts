@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, VirtaxError, type Arrival, type Client, type CreateMachine, type DiskId, type Machine, type NetworkId, type OciMachine, type Waiting } from "virtax";
 import { control, type Control, type FakeEntry, type FakeExec, type FakeRan } from "virtax/testing";
-import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, Room, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, WAS, type Audit, type KeeperEvent, type KeeperOptions, type Lived, type Looked, type Moment } from "./testing.js";
+import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, Mirror, MIRROR_FOR, passes, Past, removeMachine, Room, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, WAS, type Audit, type KeeperEvent, type KeeperOptions, type Lived, type Looked, type Moment } from "./testing.js";
 
 /** How far the gate's clock is from the one here. */
 const AHEAD = -1_000_000;
@@ -173,6 +173,10 @@ class FakeGate {
         if (!this.points.includes(point)) return `there is no point ${point}`;
         if (!(await this.taken(more[1]!))) return "nothing runs at the address";
         [this.second, this.secondWhy] = [{ at: more[1]!, point, state: "following", late: 3 }, null];
+        return undefined;
+      case "leave":
+        if (point !== "by" || more[0] !== this.keeper) return `keeper ${this.keeper} is at work`;
+        this.second = null;
         return undefined;
       case "take-over":
         this.state = "lost";
@@ -964,11 +968,38 @@ describe("keeper", () => {
     const spy = vi.spyOn(client.machine, "create").mockRejectedValue(new VirtaxError({ class: "exhausted", code: "no-room" }));
     await expect(protect()).rejects.toThrow();
     expect(await disks()).toEqual([]);
+    expect((await client.machine.list()).map((m) => [m.name, m.labels])).toEqual([["redis", { team: "a" }]]);
     spy.mockRestore();
     await protect();
     expect(await disks()).toHaveLength(1);
     await unprotect(client, "redis");
     expect(await disks()).toEqual([]);
+  });
+
+  it("takes away the second machine that another keeper left behind, and tells the gate", async () => {
+    await protect();
+    const from = await client.image.oci("docker.io/library/redis:7.4-alpine");
+    const second = await client.machine.create({ name: "redis-second", labels: { [SECOND_FOR]: "redis" }, from, devices: [client.machine.device.net({ network: net })] }, { wait: true });
+    gate.second = { at: ipOf(await client.machine.get(second.arrived))!, point: gate.points[0]!, state: "following", late: 3 };
+    await during(await resume(), () => until(async () => gate.second === null && (await count(SECOND_FOR)) === 0));
+    expect(gate.heard.filter((words) => words.startsWith("leave"))).toEqual(["leave"]);
+    expect(named("lost")).toEqual([]);
+  });
+
+  it("does not hold it against a point that a machine before it does not stop", async () => {
+    await protect();
+    const machine = (await kept())!;
+    vi.spyOn(client.machine, "remove").mockRejectedValue(new VirtaxError({ class: "conflict", code: "wrong-phase" } as never));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const gone = removeMachine(client, machine.id).then(() => undefined, (error: unknown) => error);
+    const clock = setInterval(() => vi.advanceTimersByTime(60_000), 10);
+    try {
+      expect(passes(await gone)).toBe(true);
+    } finally {
+      clearInterval(clock);
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 
   it("goes to a worker with room, and no further than the numbers say", async () => {
@@ -1160,6 +1191,20 @@ describe("keeper", () => {
       }
       expect(hours).toBeGreaterThan(20);
       expect(said.length).toBeLessThan(10);
+    });
+
+    it("tries less and less often when points come to nothing, and looks how much room there is", async () => {
+      filled(() => 47);
+      const keeper = await Keeper.protect(client, "redis", program, { ...options, every: 10_000 });
+      await until(() => named("little-room").length === 1);
+      const pool = vi.mocked(client.cluster.pool);
+      pool.mockClear();
+      vi.spyOn(client.machine, "capture").mockRejectedValue(new Error("the disk is full"));
+      await after(keeper, 200);
+      expect(named("no-point").length).toBeGreaterThan(2);
+      expect(named("no-point").length).toBeLessThan(10);
+      expect(pool.mock.calls.length).toBeGreaterThan(1);
+      vi.restoreAllMocks();
     });
 
     it("goes on when the pool cannot be asked", async () => {
@@ -1690,7 +1735,7 @@ describe("keeper", () => {
       const { all } = await points(12);
       for (const from of [1, 6, 11]) {
         const { audit: found, lived } = await audit((point) => (all.indexOf(point) < from ? "100" : "1000000"));
-        expect(found).toMatchObject({ points: 12, looks: lived.length, changed: { clean: { point: all[from - 1], print: "100" }, since: { point: all[from], print: "1000000" } } });
+        expect(found).toMatchObject({ points: 12, looks: lived.length, changed: { clean: { point: all[from - 1], print: "100" }, since: { point: all[from], print: "1000000" }, from: all[Math.max(0, from - 2)] } });
         expect(lived.length).toBeLessThanOrEqual(2 + 3 + 3);
       }
       await nothingLeft();
@@ -1700,7 +1745,7 @@ describe("keeper", () => {
       const { all } = await points(6);
       gate.refuses = new Set(all.slice(0, 4).flatMap((point) => [point, `${point} paced`]));
       const { audit: found } = await audit(() => "");
-      expect(found.changed).toMatchObject({ clean: { point: all[3], refused: "output byte 7 differs" }, since: { point: all[4], print: "" } });
+      expect(found.changed).toMatchObject({ clean: { point: all[3], refused: "output byte 7 differs" }, since: { point: all[4], print: "" }, from: all[2] });
       await nothingLeft();
     });
 
@@ -2390,6 +2435,16 @@ describe("keeper", () => {
       expect(text(cloud.files(door.id), "/twincut/run")).toMatch(/^mirror=.*\n.*--resume\nexec .* --key \/twincut\/key --mirror \$mirror \$again\n$/);
     });
 
+    it("leaves a mirror alone that joined right after the gate said that it has none", async () => {
+      await during(await protect(), () => until(() => named("mirrored").length === 1));
+      const mirror = (await theMirror())!;
+      const keeper = await resume();
+      const before = JSON.parse(gate.status()) as { mirror: string };
+      await new Mirror(client, "redis", () => undefined).tend(keeper["gate"], { ...before, mirror: "alone" } as never, gate.keeper!);
+      expect((await theMirror())?.id).toBe(mirror.id);
+      expect(await count(MIRROR_FOR)).toBe(1);
+    });
+
     it("gives the gate, its mirror, and all that come after them one key, and says it nowhere else", async () => {
       anotherWorker("worker-3");
       const key = (m?: { id: string }) => Buffer.from(cloud.files(m!.id).get("/twincut/key")?.bytes ?? []);
@@ -2666,6 +2721,16 @@ describe("keeper", () => {
         expect([...(await client.machine.fs.read(one, "/twincut/keeper.mjs"))]).toEqual([2]);
         expect([...(await client.machine.fs.read(one, "/twincut/twincut-gate"))]).toEqual([3]);
       }
+    });
+
+    it("leaves no disk behind each time that one of them cannot be made", async () => {
+      const create = client.machine.create.bind(client.machine) as (...a: unknown[]) => unknown;
+      let tries = 0;
+      const spy = vi.spyOn(client.machine, "create").mockImplementation(((...a: [{ name: string }]) => (a[0].name === "redis-keeper" && ++tries ? Promise.reject(new VirtaxError({ class: "exhausted", code: "no-room" })) : create(...a))) as never);
+      await during(await Keeper.protect(client, "redis", program, staffed()), () => until(() => tries > 0));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(await client.disk.list({ labels: { [KEEPER_FOR]: "redis" } })).toEqual([]);
+      spy.mockRestore();
     });
 
     describe("when the API is a name", () => {

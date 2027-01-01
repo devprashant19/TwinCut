@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, inside, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_MEMORY, GateLost, HOME, inside, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
 import { Room } from "./room.js";
@@ -185,6 +185,8 @@ export class Keeper {
   private readonly room: Room;
   /** How many points in a row were not ready in time. */
   private unready = 0;
+  /** How many captures in a row came to nothing. */
+  private missed = 0;
   private pruned = 0;
   private pruning: Promise<void> | undefined;
   private readonly keep: number;
@@ -219,6 +221,8 @@ export class Keeper {
   private readonly mirror: Mirror;
   private tending: Promise<void> | undefined;
   private staffing: Promise<void> | undefined;
+  /** No second machine is left from an earlier keeper. */
+  private isAlone = false;
   /** The gate is another one, and was told nothing yet. */
   private isNew = false;
   /** Workers on which a copy took too long to catch up, for a gate on this one. */
@@ -306,7 +310,9 @@ export class Keeper {
     const made = await place(client, { needs: machine.needs, memory, apart: [machine.on] })
       .then((on) => Gate.create(client, kept, { ...gate, ...(address ? { address } : {}) }, memory, on))
       .catch(async (error: unknown) => {
-        await sweepDisks(client, { [GATE_FOR]: name }).catch(() => undefined);
+        // Nothing is kept then, and the machine is as it was.
+        await forgetGate(client, name).catch(() => undefined);
+        await client.machine.update(machine, { labels: machine.labels ?? {} }).catch(() => undefined);
         throw error;
       });
     const keeper = new Keeper(client, made, { ...kept, gate: made.address }, options);
@@ -422,6 +428,12 @@ export class Keeper {
       }
     }
     this.patience = 0;
+    if (!this.second && !this.undoing && !this.isAlone && this.running) {
+      // An earlier keeper had one, or was about to undo something.
+      if (status.second) await this.gate.command("leave", "by", this.id);
+      await this.seat.clearSecond();
+      this.isAlone = true;
+    }
     if (status.asked) await this.serve(status.asked);
     if (status.state !== "live" || this.resting !== undefined) {
       // It is paused, or was until just now.
@@ -836,7 +848,7 @@ export class Keeper {
       await this.gate.command("mark-end", name);
       this.tookReady = Math.round(performance.now() - began);
       this.unready = 0;
-      this.room.look();
+      this.missed = 0;
       this.tell({ what: "point", point: name, answered: Math.round(answered), ready: this.tookReady });
       return name;
     } catch (error) {
@@ -849,9 +861,12 @@ export class Keeper {
         if (point) await this.client.point.remove(point).catch(() => undefined);
       }
       this.tell({ what: "no-point", why: reason(error) });
-      this.nextPoint = Date.now() + Math.min(this.every, 1000);
+      // Each try takes room in the pool, also one that came to nothing.
+      this.nextPoint = Date.now() + Math.min(this.every * this.room.times, 1000 * 2 ** Math.min(this.missed++, 10));
       this.barred = Date.now() + Math.min(this.every, REFUSED_MS);
       return undefined;
+    } finally {
+      this.room.look();
     }
   }
 

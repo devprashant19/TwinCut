@@ -244,7 +244,11 @@ export class Staff {
         args: [`until [ -e ${PROGRAM} ]; do sleep 0.1; done; exec node ${PROGRAM} "$@"`, "keeper", ...options.words],
         devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: this.rules() })],
       },
-    );
+    ).catch(async (error: unknown) => {
+      // The next try makes a disk of its own.
+      await sweepDisks(client, labels).catch(() => undefined);
+      throw error;
+    });
     // Whoever waited for this has given it up by now.
     if (signal.aborted) return this.remove(id);
     this.half = id;

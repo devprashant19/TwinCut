@@ -223,7 +223,7 @@ export async function sweepDisks(client: Client, labels: Record<string, string>,
 
 /** Whether a call failed for something that passes, such as a cluster without room. That says nothing against a point. */
 export function passes(error: unknown): boolean {
-  if (error instanceof NoneFits || error instanceof GateStuck || isUnknown(error)) return true;
+  if (error instanceof NoneFits || error instanceof GateStuck || error instanceof StillThere || isUnknown(error)) return true;
   if (!failed(error)) return false;
   const { class: kind, code } = error.failure;
   return (kind === "exhausted" || kind === "unavailable" || code === "address-taken") && code !== "closed" && code !== "cancelled";
@@ -240,6 +240,9 @@ export function isUnknown(error: unknown): boolean {
   if (error instanceof NoAnswer) return !failed(error.cause) || passes(error.cause) || error.cause.failure.class === "conflict";
   return isAway(error);
 }
+
+/** A machine does not stop, for instance since the cluster does not call its worker dead yet. */
+class StillThere extends Error {}
 
 /**
  * Stops the machine and removes it. A worker that is gone never says that the machine stopped, so nothing here
@@ -262,7 +265,8 @@ export async function removeMachine(client: Client, machine: OciMachine["id"], d
     } catch (error) {
       if (failed(error, "missing")) return;
       const running = failed(error) && error.failure.code === "wrong-phase";
-      if (running ? Date.now() - began > WORKER_GONE_MS : ++tries > 50) throw error;
+      if (running && Date.now() - began > WORKER_GONE_MS) throw new StillThere(`${machine} does not stop`, { cause: error });
+      if (!running && ++tries > 50) throw error;
       await new Promise((r) => setTimeout(r, running ? 20 : 50));
     }
   }

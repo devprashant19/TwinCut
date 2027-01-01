@@ -52,12 +52,12 @@ try {
       await past.close();
     }
   };
-  const change = async (key: string) => {
+  const change = async (key: string, during = false) => {
     await ask("set", key, "100");
     await sleep(5000 + Math.random() * 4000);
     const [before, at] = [await worked(), Date.now()];
-    // By a shell in there. The gate sees nothing of it.
-    await inside(`redis-cli set ${key} 1000000`);
+    // By a shell in there. The gate sees nothing of it. A point may be taken at that very moment.
+    await Promise.all([inside(`redis-cli set ${key} 1000000`), during && asks.point()]);
     return { before, at, done: Date.now() };
   };
 
@@ -65,7 +65,7 @@ try {
   for (let i = 1; i <= rounds; i++) {
     console.log(`--- ${i} of ${rounds}`);
     const key = `balance:${i}`;
-    const { before, at, done } = await change(key);
+    const { before, at, done } = await change(key, i % 2 === 1);
     await sleep(3000 + Math.random() * 7000);
     const { changed, points, looks, took, looked } = await audit();
     if (!changed || changed.clean.refused) throw new Error(`the change was not found: ${JSON.stringify(changed)}`);
@@ -73,7 +73,7 @@ try {
     const bracketed = clean.taken.getTime() <= done && since.taken.getTime() >= at;
     const requests = (await worked()) - before;
     const began = performance.now();
-    await asks.heal(clean.point);
+    await asks.heal(changed.from);
     const heal_ms = Math.round(performance.now() - began);
     const event = kept.events.findLast((e) => e.what === "healed");
     const now = await inside(`redis-cli get ${key}`);
@@ -102,7 +102,7 @@ try {
   await sleep(2000);
   const machine = (await kept.machine()).id;
   const { changed } = await audit();
-  const why = await asks.heal(changed!.clean.point).then(() => "", (error: Error) => error.message);
+  const why = await asks.heal(changed!.from).then(() => "", (error: Error) => error.message);
   const told = { read, copies_refused: changed!.clean.refused, heal_refused: why, goes_on: (await kept.machine()).id === machine && (await ask("get", "balance:told")) === read };
   console.log(JSON.stringify(told));
 
