@@ -99,6 +99,13 @@ interface SteppedIn extends Losses {
   mirror: boolean;
   stepped_in: { met: number; passing: number; pause_ms: number; watched: { answers: number; longest_wait_ms: number; half_within_ms: number } };
 }
+interface Healed {
+  rounds: { points: number; looks: number; audit_ms: number; between_ms: number; requests_since: number; heal_ms: number; pause_ms: number }[];
+  told: { read: string; heal_refused: string };
+  losses: number;
+  verdict: Verdict;
+}
+const healed = (["heal", "heal-standby"] as const).flatMap((name) => maybe<Healed>(name) ?? []);
 const steppedIn = (["step-in", "step-in-queued", "step-in-mirror"] as const).flatMap((name) => maybe<SteppedIn>(name) ?? []);
 interface Speed { worker: string; rows: { way: string; connections: number; pipeline: number; requests_per_second: number; p50_ms: number; rounds: number[] }[] }
 const speed = read<Speed>("speed");
@@ -327,6 +334,19 @@ ${table(
 The judge begins with the first answer, which the machine gave before there was a gate.`
   : "There is no run yet.";
 
+const undone = healed.length
+  ? `Eight clients ask Redis without a pause. Somebody gets a shell in the machine and gives one key another value. No request shows it, and every point taken after that has it too. \`audit\` finds between which two points it was. \`heal\` lets a machine from before it hear all that clients said since, and gives it the other one's place:
+
+${table(
+  ["Points to choose from", "Copies that were looked at", "The audit took", "It was narrowed down to", "Requests since the change", "Undone after", "Nothing was let in for"],
+  healed.flatMap((h) => h.rounds).map((r) => [r.points, r.looks, s(r.audit_ms), s(r.between_ms), n(r.requests_since), s(r.heal_ms), `${n(r.pause_ms)} ms`]),
+)}
+
+The value was the old one again each time, in the machine and for clients, and a second audit found nothing. In between the machine was lost ${sum(healed.map((h) => h.losses))} times as well. ${healed.map((h) => none(h.verdict)).join("; and in the other run ")}.
+
+In the last round of each run a client read the changed value before anyone undid it. That cannot be taken back, so \`heal\` refused, and the machine went on as it was.`
+  : "There is no run yet.";
+
 const ways = (["direct", "strict", "queued", "free", "strict-sync"] as const).filter((way) => speed.rows.some((r) => r.way === way));
 const NAMES = { direct: "straight to Redis", strict: "through the gate", queued: "`--turns queued`", free: "`--turns free`", "strict-sync": "`--sync`" };
 const of = (from: Speed, way: string, c: number, p = 1) => from.rows.find((r) => r.way === way && r.connections === c && r.pipeline === p);
@@ -373,7 +393,7 @@ const tried = ["```", ...shown.map((l) => `${new Date(l.at).toISOString().slice(
 
 const PAGES: Record<string, Record<string, string>> = {
   "README.md": { tried, summary, price },
-  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, inside: alone, apart: separately, rewind: back, past: culprits, "in-place": inFront, controls: needed, cost, refusals },
+  "docs/results.md": { from, redis, second, crowd, other, software: servers, broken, workers: moved, gates: gateGone, inside: alone, apart: separately, rewind: back, past: culprits, heal: undone, "in-place": inFront, controls: needed, cost, refusals },
 };
 for (const [page, blocks] of Object.entries(PAGES)) {
   const raw = fs.readFileSync(at(page), "utf8");

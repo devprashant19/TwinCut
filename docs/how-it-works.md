@@ -35,6 +35,8 @@ Virtax answers a capture call in some milliseconds, and the point is ready some 
 
 With the point the gate notes a **low** mark: the first record that the machine's kernel had not acknowledged at `mark-begin`. Everything before it is in the point for certain. The log from the low mark of the oldest kept point on is what has to be kept.
 
+The gate also notes how much the machine had said on each connection at both marks. Where that is the same number, nothing was said in between, so it is known how far the machine was. A copy that was started may have said more by the time it is asked. That part is then said again and compared like the rest. A copy that says less than is known is refused.
+
 A client that ends its side while a point is being taken makes a case that cannot be told apart afterwards. The gate holds such an end back until the point is ready.
 
 ## Asking the copy
@@ -78,6 +80,10 @@ Some are gone without a word, because their host lost its power or its network. 
 A copy that draws a random number draws another one than the machine did, says something else and is refused. For an answer like that there is only one safe moment to tell it: when a point holds it, because no copy will ever have to say it again.
 
 `--cover PORT` names a port whose answers wait for that, and `--cover-opening PORT` holds back only the first few of each connection, which is where TLS and passwords have their random numbers. The gate writes such an answer down, tells the keeper that somebody waits, and passes it on once a point that began after it is ready. The keeper takes points one right after the other as long as anyone waits. If the machine is lost first, nobody has heard the answer, so whatever the copy says in its place is as good.
+
+One thing would spoil this. Virtax answers the capture call before the moment that the point shows is surely over, and a copy runs on from that moment before anyone can ask it. If the machine gave a covered answer in between, the point might lie in the middle of it. The copy would have written the rest with other random numbers, and its kernel would only say how far it is, not that it is another answer. So while a point is being taken, the gate takes nothing from the machine on covered connections: it closes the window of each of them, lets no request in, and leaves new calls at the door ([`hush.rs`](../gate/src/io/hush.rs)). The machine writes its answer into its own kernel, where the point has it whole or not at all. Once the point is ready the gate opens the windows and takes what is there.
+
+What is left is an answer with a random number on a port that was *not* named, given in the very moment of a capture. There the copy's word counts for how far it was.
 
 So the client waits for a point, some hundred milliseconds, and only on the ports that were named. `--excuse` is for the milder case: a date in a header, which may differ because nobody sends it back.
 
@@ -207,6 +213,16 @@ A point and the log are also a record of every moment since that point. `twincut
 
 It finds what one request did. If something broke only through two requests together, it names the second one. It reaches back as far as the points do: `--history` keeps older ones for that, spaced over the time that was asked for, as long as the log fits in the gate's memory.
 
+## Changed from inside
+
+All that the machine is told comes through the gate, except for what somebody does in it: a shell, a program that was put there. The log says nothing of that, and every point taken afterwards has it. But the log is what makes it show. Two copies, one from an old point and one from a new one, are alike once both have heard the same requests. Where they are not, something else changed the machine in between.
+
+`audit` starts copies from the oldest and the newest point, lets each hear everything up to now, and runs a command of yours in both that prints what should be compared. If that differs, it looks at the points between, several at once, until two neighbours are left ([`scene.ts`](../packages/keeper/src/scene.ts)). A copy that is refused counts as different too, because then a client was told something that does not follow from the requests. Without a command, that is all it looks for. The machine itself is not touched. What the command prints has to follow from the requests alone. A time or a memory address in it would look like a change.
+
+`heal` takes the last point from before the change. A second machine from there catches up beside the one that lives, as with [`--standby`](#a-second-machine), and every byte it says is compared with what clients were told. Once it is level, the gate stops letting requests in, waits until both have answered the same, and lets the new one take the other's place. Nobody loses a connection or a write, and the points that hold the change are given up, so that no later loss brings it back.
+
+If a client was told of the change, the copy from before it says something else. It is refused, and the machine goes on as it is. A number that somebody has seen cannot be taken back behind their back. `rewind` is left for that, and it breaks connections openly.
+
 ## How much is kept
 
 The log from the oldest point on is held in the gate's memory, up to `--hold` MiB. The keeper sets that to a quarter of the gate's machine, so 128 MiB of 512. When the log is longer, the gate gives up points, the oldest first, and at last the only one. The keeper takes the next point early once what came after the newest one fills a quarter of the room, at most once a second. So a machine that moves less than about 64 MB in a second always has a point. One that moves much more may have none, and is lost if it dies then.
@@ -274,6 +290,7 @@ It tries the newest point, then the older ones, then the newest one again at the
 - [`live/`](../live) does it on Virtax with Redis, Postgres and Node.js, and kills machines in four ways: kernel panic, reset, the hypervisor's process killed, the machine removed.
 - [`live/workers.ts`](../live/workers.ts) does it on a cluster of three workers, each a container on one server, and takes away the one that the machine is on: it is killed, or it is cut off, lives on and comes back. [`live/gates.ts`](../live/gates.ts) takes away the one that the gate is on. [`live/gate-worker.ts`](../live/gate-worker.ts) does that where nothing mirrors the log, so that connections break. In [`live/inside.ts`](../live/inside.ts) the keepers run in the cluster too, and two workers are lost in turn with whatever is on them.
 - [`servers.yml`](../.github/workflows/servers.yml) does the same on servers that are really apart. Each is a runner of its own at GitHub, and they join an encrypted network that the run makes for itself ([`link.py`](../live/link.py)). The machine's server is cut off and comes back, then the gate's, and last the one that has both is powered off for good.
+- [`live/heal.ts`](../live/heal.ts) changes a value from a shell in the machine while clients write, looks for it with `audit`, undoes it with `heal`, and lets the same judge read what the clients were told. In the end a client reads the changed value first, and then `heal` has to refuse.
 - [`try.yml`](../.github/workflows/try.yml) is for trying it in a fork, with one click. It tells on the page of the run what happened, and leaves what the clients wrote down for anyone to judge.
 - [`live/controls.ts`](../live/controls.ts) loses machines behind the gate as it is, and in the same ways behind gates that were built with four of those patches: one takes any kernel for the machine's, one does not ask a copy how far it is, one lets several requests in at a time, and one compares nothing. No switch of the gate does that.
 - [`proof/check.py`](../proof/check.py) reads what the clients wrote down and says whether one server, asked every question once, could have given those answers. Each live run keeps all of that next to its verdict ([`history.py`](../proof/history.py) has the form), with the version of Virtax, the gate's commit, the kernel, the processor, and each copy that was refused. `python3 proof/check.py evidence/live/` judges it again without a cluster. [`test_check.py`](../proof/test_check.py) spoils a history in eleven ways, and each has to be found for what it is.

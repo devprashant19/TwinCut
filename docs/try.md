@@ -57,6 +57,23 @@ pnpm twincut bisect redis -- sh -c 'test "$(redis-cli get limit)" = 100'
 
 It reaches back as far as the points do. `keep --history` keeps older ones for that.
 
+## A change that no request made
+
+Somebody with a shell in the machine can change what it holds, and the log says nothing of it. Keep it with `--history 600`, change something behind its back, and ask whether that shows. `MACHINE` is the id that `vx machine list` shows for it, and the command prints what is to be compared:
+
+```sh
+vx machine exec MACHINE -- redis-cli set limit 1000000
+pnpm twincut audit redis -- redis-cli get limit
+```
+
+`audit` names the two points between which it was done. This undoes it while everybody stays connected:
+
+```sh
+pnpm twincut heal redis -- redis-cli get limit
+```
+
+It does not if a client was told of the change already. Then only `rewind` is left.
+
 ## The runs behind the figures
 
 ```sh
@@ -65,6 +82,7 @@ pnpm tsx live/plain.ts 12                   # the same with an ordinary restore
 pnpm tsx live/software.ts redis postgres    # one kind of server after the other
 pnpm tsx live/past.ts 3                     # find the request that broke it
 pnpm tsx live/step-in.ts 6                  # step in front of a machine in use, then lose it
+pnpm tsx live/heal.ts 4                     # change something from inside, find it and undo it
 ```
 
 There are also `orders.ts`, `postgres.ts`, `faults.ts`, `over.ts`, `rewind.ts`, `controls.ts` and `speed.ts`. Each begins with what it does.

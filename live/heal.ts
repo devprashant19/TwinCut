@@ -29,7 +29,7 @@ try {
   const inside = async (command: string) => (await cloud.sh(await kept.machine(), command, 20)).out.trim();
   const worked = async () => Number(/total_commands_processed:(\d+)/.exec(await inside("redis-cli info stats"))?.[1]);
 
-  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 45 + 30} --rate 150 --grace 60 --out /history.jsonl`);
+  const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds ${rounds * 80 + 60} --rate 150 --grace 60 --out /history.jsonl`);
   let over = false;
   load.finally(() => (over = true)).catch(() => undefined);
   // Who wants something of the keeper at work is somebody else, as on a command line.
@@ -43,7 +43,8 @@ try {
       const found = await past.audit(async ({ machine }) => (await cloud.sh(machine, PRINT, 60)).out.trim(), { tell: (one) => lived.push(one) });
       const took = Math.round(performance.now() - began);
       console.log(`${found.points} points, ${found.looks} looks, ${took} ms: ${JSON.stringify(found.changed ?? "nothing")}`);
-      return { ...found, took };
+      const first = lived.reduce((a, b) => (a.taken < b.taken ? a : b));
+      return { ...found, took, looked: lived.map((one) => ({ taken: one.taken.getTime(), changed: one.print !== first.print, took_ms: one.took })) };
     } finally {
       await past.close();
     }
@@ -63,7 +64,7 @@ try {
     const key = `balance:${i}`;
     const { before, at, done } = await change(key);
     await sleep(3000 + Math.random() * 7000);
-    const { changed, points, looks, took } = await audit();
+    const { changed, points, looks, took, looked } = await audit();
     if (!changed || changed.clean.refused) throw new Error(`the change was not found: ${JSON.stringify(changed)}`);
     const { clean, since } = changed;
     const bracketed = clean.taken.getTime() <= done && since.taken.getTime() >= at;
@@ -83,7 +84,9 @@ try {
     }
     const later = await ask("get", key);
     const right = bracketed && now === "100" && later === "100" && !again.changed;
-    const round = { points, looks, audit_ms: took, between_ms: since.taken.getTime() - clean.taken.getTime(), requests_since: requests, heal_ms, pause_ms: event?.what === "healed" ? event.pause : -1, right };
+    // When each of them was taken, as seen from the change.
+    const seen = looked.map(({ taken, ...rest }) => ({ since_change_ms: taken - at, ...rest })).sort((a, b) => a.since_change_ms - b.since_change_ms);
+    const round = { points, looks, seen, audit_ms: took, between_ms: since.taken.getTime() - clean.taken.getTime(), requests_since: requests, heal_ms, pause_ms: event?.what === "healed" ? event.pause : -1, right };
     console.log(JSON.stringify({ ...round, now, later, bracketed, again: again.changed }));
     healed.push(round);
     if (!right) throw new Error("it is not as if that had never been done");

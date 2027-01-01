@@ -12,11 +12,14 @@ The figures come from the runs [52934326880](https://github.com/devprashant19/Tw
 - [The whole worker gone](#the-whole-worker-gone)
 - [The gate's worker gone](#the-gates-worker-gone)
 - [Nobody outside](#nobody-outside)
+- [On separate servers](#on-separate-servers)
 - [Parts of TwinCut killed](#parts-of-twincut-killed)
 - [A shop and Postgres](#a-shop-and-postgres)
 - [Nine kinds of server](#nine-kinds-of-server)
+- [In front of a machine in use](#in-front-of-a-machine-in-use)
 - [Back to a moment that no point holds](#back-to-a-moment-that-no-point-holds)
 - [The request that broke it](#the-request-that-broke-it)
+- [Changed from inside](#changed-from-inside)
 - [Without one of the safeguards](#without-one-of-the-safeguards)
 - [What it costs](#what-it-costs)
 - [When requests race](#when-requests-race)
@@ -172,6 +175,12 @@ There is no run yet.
 <!-- past -->
 There is no run yet.
 <!-- /past -->
+
+## Changed from inside
+
+<!-- heal -->
+There is no run yet.
+<!-- /heal -->
 
 ## Without one of the safeguards
 

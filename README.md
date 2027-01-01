@@ -108,6 +108,8 @@ What took most of the work:
 | `keep --standby` | A second machine does everything again beside the first one, on another worker, and takes over within a second |
 | `scene redis --before TEXT` | The machine as it was right before a request, in a network of its own that reaches nobody. The one that everybody uses goes on |
 | `bisect redis -- CHECK` | Finds the one request that broke something, by letting copies live up to one moment after the other |
+| `audit redis -- COMMAND` | Finds out whether somebody changed the machine from inside, where no request shows it, and between which two points |
+| `heal redis -- COMMAND` | Undoes that, and nothing else: all that clients wrote since stays, and so do their connections |
 | `rewind redis --before FLUSHALL` | The machine itself goes back to right before a request |
 
 ## What it uses of Virtax
@@ -140,7 +142,7 @@ What took most of the work:
 
   [All figures](docs/results.md#what-it-costs), also for a server on which it is worse.
 - **With strict turns a request that takes long holds the others up**, for up to a second (`--patience`). After that they may race. So may the requests behind an answer that has begun and is still being made, such as a long stream. If a race then ends another way in the copy, the copy is refused.
-- **Randomness and clocks need `--cover` or `--excuse`.** Without them, a recovery is refused if a client was told such an answer since the point: TLS in the machine, session keys, `now()`, what is left of a time to live. An answer that is covered waits for the next point, for some 100 ms or more.
+- **Randomness and clocks need `--cover` or `--excuse`.** Without them, a recovery is refused if a client was told such an answer since the point: TLS in the machine, session keys, `now()`, what is left of a time to live. An answer that is covered waits for the next point, for some 100 ms or more. Most such answers on a port that you did not name are noticed and refused. One that falls into the moment of a capture may not be.
 - **When every point is refused, clients go on waiting.** Nobody is told anything wrong, but nobody gets an answer either. `twincut start-over` then goes back to the newest point the ordinary way, and what came after it is gone. Clients also wait while no worker has room for a copy, or while the cluster does not answer.
 - **Only a machine that is lost, or in which nothing listens any more, is brought back.** When something in the machine holds the port and starts a crashed program again, its clients see what they would see without TwinCut.
 - **Clients connect to the gate.** Without `--in-place`, an ingress or a name that pointed at the machine has to point there. With it, clients wait once while the gate steps in, connections that the machine made itself begin anew, and it does not go together with `--service`. New connections are let in one after the other at each port.
@@ -155,7 +157,7 @@ What took most of the work:
 | --- | --- |
 | [`gate/`](gate) | The gate, in Rust. `libc` is its only dependency |
 | [`packages/keeper/`](packages/keeper) | The keeper, a library over the Virtax SDK |
-| [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `scene`, `bisect`, `rewind`, `start-over`, `unkeep` |
+| [`apps/cli/`](apps/cli) | `twincut keep`, `status`, `scene`, `bisect`, `audit`, `heal`, `rewind`, `start-over`, `unkeep` |
 | [`live/`](live) | The tests on Virtax. [They run](.github/workflows/live.yml) whenever the gate, the keeper or the tests change on `main` |
 | [`proof/`](proof) | The clients that write down what they are told, the form in which that is kept, and the checker. It needs Python alone, and [spoiled histories](proof/test_check.py) test it |
 | [`evidence/`](evidence/live) | What those tests saved. All figures come from here |
