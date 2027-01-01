@@ -40,6 +40,11 @@ def gate_burns(l):
     mirrored(l); t = Traffic(l, 6); c = talk("INCR", "late"); hear(c); time.sleep(1.5); p = l.point(); time.sleep(1); house_burns(l); talk("INCR", "late", s=c); new_house(l, wait=1); machine_goes(l); s = l.recover(p); assert s["state"] == "live", s
     c.settimeout(10); assert hear(c) == b":2\r\n"
     return t.end()
+def woken(l):
+    "a client speaks while there is no gate for seven seconds, and its kernel would say that again only after twelve: the next gate has it do so at once"
+    mirrored(l); t = Traffic(l, 6); c = talk("INCR", "late"); hear(c); time.sleep(.5); p = l.point(); house_burns(l); said = time.time(); talk("INCR", "late", s=c); new_house(l, wait=7)
+    machine_goes(l); s = l.recover(p); assert s["state"] == "live", s; c.settimeout(20); assert hear(c) == b":2\r\n"; took = time.time() - said; assert took < 10, took
+    return f"heard after {took:.1f} s; {t.end()}"
 def both_burn(l):
     "the gate's machine and the one behind it are lost together, and then the gate's machine starts again without the end of its log"
     mirrored(l); t = Traffic(l, 6); time.sleep(1.5); p = l.point(); time.sleep(1); machine_goes(l); house_burns(l); new_house(l, same=True); s = l.recover(p); assert s["state"] == "live", s
@@ -130,4 +135,4 @@ def told_too_much(l):
     except ConnectionResetError: pass
     assert hear(b) == b":2\r\n" and ask("INCR", "a") == b":2\r\n"; return "one of two"
 
-MIRRORED = dict(gate_burns=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH)
+MIRRORED = dict(gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH)
