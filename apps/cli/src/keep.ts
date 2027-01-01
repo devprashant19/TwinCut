@@ -156,7 +156,9 @@ export async function keep(what: string, args: string[]): Promise<number> {
       case "rewind": {
         const to = values.at ? { place: number("--at", values.at, Number.MAX_SAFE_INTEGER) } : values.before;
         if (!to) throw new Error("--before says which request: a piece of it that no later one holds. Or --at, as bisect says it");
-        return (await (await Keeper.resume(client, name, options)).rewind(to)) ? 0 : 1;
+        if (await (await Keeper.resume(client, name, options)).rewind(to)) return 0;
+        console.error(`${name} is not back yet, and goes on with that as long as somebody keeps it: twincut status ${name} says how far it is`);
+        return 1;
       }
       case "scene": {
         if (values.close) {
@@ -319,7 +321,10 @@ async function events(client: Client, name: string): Promise<number> {
 }
 
 async function looking<T>(client: Client, name: string, look: (past: Past) => Promise<T>): Promise<T> {
-  const past = await Past.of(client, name);
+  const enough = new AbortController();
+  // What it made is taken away first.
+  onceAsked("the machines that were looking are being taken away", () => void enough.abort(new Error("it was called off")));
+  const past = await Past.of(client, name, enough.signal);
   try {
     return await look(past);
   } finally {
@@ -458,6 +463,10 @@ export function inWords(e: KeeperEvent): string {
       return `keeper ${e.keeper} is at work. This one goes on once that one is gone, and until then nothing that it was told counts`;
     case "resting":
       return `the machine is ${e.phase}: its clients wait until it goes on, and no points are taken`;
+    case "too-early":
+      return `${e.why}, and there is no point to go back to yet. So the machine is left as it is: its clients wait, and go on with it once it is well`;
+    case "new-log":
+      return "the gate's own machine started again, and the end of its log may be gone with that. The machine has all that clients were told and goes on. Connections broke, and the next point comes at once";
     case "too-far":
       return `a copy on ${e.worker} would need ${(e.left / 1000).toFixed(0)} s more, since it is ${e.round_trip_ms.toFixed(0)} ms away from the gate and back. Another one is made that is nearer`;
     case "refused":

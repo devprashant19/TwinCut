@@ -40,6 +40,8 @@ export interface Asked {
 export interface GateStatus {
   readonly state: GateState;
   readonly why: string | null;
+  /** It is suspect, and that may pass by itself. Without a point it is all there is, so nobody takes its place. */
+  readonly passes?: boolean;
   readonly connections: number;
   readonly clients: number;
   /** How many connections wait with something to say that a point has to hold first. */
@@ -119,8 +121,8 @@ export const MET = `${HOME}/met`;
 /** What a program in such a machine has to be told besides. */
 export const metBy = (kept: Kept): readonly string[] => (isInPlace(kept) ? ["--met", MET] : []);
 
-/** The time is in a point's name, so that it needs no other place. */
-export const pointName = (name: string, count: number): string => `${name}-${Date.now().toString(36)}-${count}`;
+/** The time is in a point's name, so that it needs no other place. It is always after that of the one before. */
+export const pointName = (name: string, count: number, after = 0): string => `${name}-${Math.max(Date.now(), after + 1).toString(36)}-${count}`;
 export const takenAt = (point: string): number => parseInt(point.split("-").at(-2) ?? "0", 36);
 
 /** What a label holds, and how many of them this may take. */

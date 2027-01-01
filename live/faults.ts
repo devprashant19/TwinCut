@@ -145,6 +145,18 @@ const FAULTS: readonly Fault[] = [
     },
   },
   {
+    name: "the gate's machine dies, and with it the end of its log",
+    held: false,
+    strike: async (cloud, _, kept) => {
+      const at = Date.now();
+      cloud.killHypervisor(kept.gate.machine);
+      // The machine goes on, and nothing of what clients were told is asked of that log.
+      const again = await kept.next("new-log", at, 90_000);
+      await kept.next("point", again.at);
+      return kept;
+    },
+  },
+  {
     name: "the gate's machine dies, with --sync",
     held: false,
     sync: true,

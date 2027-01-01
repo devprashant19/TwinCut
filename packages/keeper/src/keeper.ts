@@ -67,6 +67,10 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "standing-by"; readonly keeper: string }
   /** Somebody paused the machine. Clients wait until it goes on. */
   | { readonly what: "resting"; readonly phase: "paused" | "hibernated" }
+  /** There is no point to go back to yet, and the machine may come to itself. So it is left as it is. */
+  | { readonly what: "too-early"; readonly why: string }
+  /** The gate's own machine started again without the end of its log. The machine has everything and goes on behind a new one. */
+  | { readonly what: "new-log" }
   /** The copy is so far from the gate that it would still need `left` milliseconds, so another one is made that is nearer. */
   | { readonly what: "too-far"; readonly worker: NodeName; readonly round_trip_ms: number; readonly left: number }
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
@@ -151,6 +155,9 @@ const NOTICED_MS = 5_000;
 /** A machine stands still for a moment while a point is taken of it. Only after this long somebody has paused it. */
 const PAUSED_MS = 1_000;
 
+/** How long to wait after a point that did not come about, while clients wait for one. */
+const REFUSED_MS = 250;
+
 /** How often to look whether somebody said what to do with a machine that no point brought back. */
 const GIVEN_UP_MS = 1_000;
 
@@ -186,6 +193,12 @@ export class Keeper {
   private alarm: (() => void) | undefined;
   private alarmed = false;
   private nextPoint = 0;
+  /** Not before then, also when clients wait for one. */
+  private barred = 0;
+  /** How far the gate's log went at the last look. */
+  private logged = 0;
+  /** When the newest point was taken, as its name says. */
+  private latest = 0;
   private lastPoint = 0;
   private taken = 0;
   /** The point that the machine last came back from, and until when it is kept beside the newest ones. */
@@ -224,6 +237,8 @@ export class Keeper {
   /** Since when the machine is paused, and until when the gate may not know yet that it goes on. */
   private resting: number | undefined;
   private waking = 0;
+  /** It was said that there is no point to go back to yet. */
+  private early = false;
 
   private constructor(
     private readonly client: Client,
@@ -373,6 +388,11 @@ export class Keeper {
       return true;
     }
     this.leader = this.id;
+    // Another keeper's clock may be ahead of this one's, and the newest point has to be the one that looks so.
+    for (const { name } of status.points) this.latest = Math.max(this.latest, takenAt(name));
+    // A log only grows.
+    if (status.log.end < this.logged) this.tell({ what: "new-log" });
+    this.logged = status.log.end;
     if (status.log.stuck) {
       // It takes no commands until then, and everybody stays connected.
       await this.wait(`the gate's log cannot be written: ${status.log.stuck}`);
@@ -409,8 +429,9 @@ export class Keeper {
       return true;
     }
     if (!this.undoing) this.second?.tend(status, this.seat, this.find);
-    if (Date.now() >= this.due(status)) await this.takePoint();
-    else if (!this.alarmed) await this.quiet(Math.min(this.undoing ? 50 : 1000, this.nextPoint - Date.now()));
+    const due = this.due(status);
+    if (Date.now() >= due) await this.takePoint();
+    else if (!this.alarmed) await this.quiet(Math.min(this.undoing ? 50 : 1000, due - Date.now()));
     return true;
   }
 
@@ -485,6 +506,7 @@ export class Keeper {
       try {
         this.gate = await nextGate(this.client, this.kept.name);
         this.isNew = true;
+        this.logged = 0;
         // It knows nothing of the second machine, whose connections went with the last gate as well.
         this.second?.over();
         this.undoing = undefined;
@@ -516,7 +538,7 @@ export class Keeper {
    * can wait for longer, but for those clients.
    */
   private due({ log, points, held, behind }: GateStatus): number {
-    if (held > 0) return 0;
+    if (held > 0) return this.barred;
     // A machine that is busy with its points has no time for its clients.
     const { times } = this.room;
     if ((behind ?? 0) * this.pace > this.pauses * times) return Math.min(this.nextPoint, this.lastPoint + 4 * this.tookReady);
@@ -587,10 +609,16 @@ export class Keeper {
     switch (status.state) {
       case "live":
         this.waking = 0;
+        this.early = false;
         if (!machine) return "the machine was removed";
         return machine.phase === "stopped" ? "the machine stopped" : undefined;
       case "suspect":
         if (machine?.phase === "running" && Date.now() < this.waking) return undefined;
+        if (machine?.phase === "running" && status.passes) {
+          if (!this.early) this.tell({ what: "too-early", why: status.why ?? "the machine is not itself" });
+          this.early = true;
+          return undefined;
+        }
         return status.why ?? "the machine is not itself";
       case "lost":
         return status.why ?? "it was lost before this keeper looked";
@@ -796,7 +824,8 @@ export class Keeper {
     this.nextPoint = this.lastPoint + this.every * this.room.times;
     const machine = await this.seat.taken();
     if (!machine) return undefined;
-    const name = pointName(this.kept.name, ++this.taken);
+    const name = pointName(this.kept.name, ++this.taken, this.latest);
+    this.latest = takenAt(name);
     const began = performance.now();
     let point: OciPoint | undefined;
     try {
@@ -821,6 +850,7 @@ export class Keeper {
       }
       this.tell({ what: "no-point", why: reason(error) });
       this.nextPoint = Date.now() + Math.min(this.every, 1000);
+      this.barred = Date.now() + Math.min(this.every, REFUSED_MS);
       return undefined;
     }
   }
@@ -1071,7 +1101,8 @@ export class Keeper {
     if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
     let attempts = await this.insist(() => this.attempts(points));
-    let last = "there is no point to go back to";
+    const hopeless = attempts.length === 0;
+    let last = `${why}, and there is no point to go back to`;
     let from: NodeName | undefined;
     /** Workers that went silent with what they had. The cluster may take half a minute to say so. */
     const silent = new Set<NodeName>();
@@ -1143,8 +1174,9 @@ export class Keeper {
         attempts = await this.insist(() => this.attempts(again.points));
       }
     }
-    // A copy that was refused is of no use to anyone.
-    await this.seat.clear().then(() => this.sweep()).catch(() => undefined);
+    // A copy that was refused is of no use to anyone. But if there was nothing to make one from, what is there is the
+    // machine itself, and all that is left of it.
+    if (!hopeless) await this.seat.clear().then(() => this.sweep()).catch(() => undefined);
     this.giveUp(last);
     await this.insist(() => this.gate.giveUp(last));
     return false;
@@ -1259,7 +1291,7 @@ export class Keeper {
 
   private async sweep(alone = () => this.alone()): Promise<void> {
     // The disks of a machine that is just being made look like nobody's.
-    if (!this.second?.busy) await this.seat.sweep(alone);
+    if (!this.wearer.busy) await this.seat.sweep(alone);
   }
 
   private tell(event: Said<KeeperEvent>): void {

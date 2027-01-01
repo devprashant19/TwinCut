@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Client, NetworkId, OciMachine, OciPoint } from "virtax";
+import type { Client, OciMachine, OciPoint } from "virtax";
 import { FOR, Gate, HOME, metBy, SCENE_FOR, takenAt, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import { removeMachine, Seat, sweepDisks } from "./seat.js";
@@ -119,16 +119,18 @@ export class Past {
     private readonly words: readonly string[],
     /** What the gate's clock says, less what the one here does. */
     private readonly ahead: number,
+    private readonly signal: AbortSignal | undefined,
   ) {
     this.beat = setInterval(() => void this.pin(this.held).catch(() => undefined), (HELD_S * 1000) / 4);
     this.beat.unref();
   }
 
-  static async of(client: Client, name: string): Promise<Past> {
+  /** Once `signal` says so, no more machines are made, and whoever looks hears of it when those that are there are gone. */
+  static async of(client: Client, name: string, signal?: AbortSignal): Promise<Past> {
     const gate = await Gate.find(client, name);
     if (!gate) throw new Error(`${name} has no gate`);
     const [{ now }, kept, words] = await Promise.all([gate.up(), gate.kept(), gate.words()]);
-    const past = new Past(client, gate, kept, words, now - Date.now());
+    const past = new Past(client, gate, kept, words, now - Date.now(), signal);
     await past.hold();
     return past;
   }
@@ -196,22 +198,21 @@ export class Past {
     const points = (await this.client.point.list({ labels: { [FOR]: name } })) as OciPoint[];
     const point = points.find((p) => p.name === from);
     if (!point) throw new Error(`${from} is not there any more`);
-    let network: NetworkId | undefined;
-    let machine: OciMachine | undefined;
-    const close = async () => {
-      if (machine) await removeMachine(this.client, machine.id, "all");
-      else await sweepDisks(this.client, labels);
-      if (network) await this.client.network.remove(network);
-    };
+    // What was asked for may be there although no answer came. So this goes by what the cluster has.
+    const close = async () => void (await patiently(() => clear(this.client, { [`${SCENE_FOR}-id`]: id })));
+    const go = () => this.signal?.throwIfAborted();
     try {
+      go();
       // Nobody else is on that network, and nothing gets out of it. So whatever it does there is done to nobody.
-      network = (await this.client.network.create({ name: `${name}-scene-${id}`, labels })).id;
+      const network = (await this.client.network.create({ name: `${name}-scene-${id}`, labels })).id;
       const seat = new Seat(this.client, { ...this.kept, network, egress: false });
       const [copies, live] = await Promise.all([seat.copies(point, labels), new Seat(this.client, this.kept).taken()]);
       lap("copied");
+      go();
       const wish = { needs: point.needs, memory: point.shape.memory, apart: live?.on ? [live.on] : [] };
-      machine = await seat.startScene(copies, (full) => place(this.client, { ...wish, full }), { name: `${name}-scene-${id}`, labels });
+      const machine = await seat.startScene(copies, (full) => place(this.client, { ...wish, full }), { name: `${name}-scene-${id}`, labels });
       lap("started");
+      go();
       const program = await this.gate.lend(machine);
       const [root, there] = [{ user: "root" }, `${HOME}/scene`];
       await this.client.machine.fs.write(machine, there, log, root);
@@ -220,6 +221,7 @@ export class Past {
       if (code !== 0) throw new Refused(Buffer.from(errors).toString().trim());
       await this.client.machine.fs.remove(machine, there, root);
       lap("played");
+      go();
       return { machine, point: from, next, played: JSON.parse(Buffer.from(output).toString()) as Scene["played"], took, close };
     } catch (error) {
       await close().catch(() => undefined);
@@ -284,7 +286,7 @@ export class Past {
       tell(lived);
       return { ...lived, i };
     };
-    const [oldest, newest] = await Promise.all([live(0), live(names.length - 1)]);
+    const [oldest, newest] = await together([live(0), live(names.length - 1)]);
     if (newest.refused) throw new Error(`not even a copy of the newest point does what the machine did: ${newest.refused}`);
     const alike = (one: Lived) => one.print === oldest.print;
     if (alike(newest)) return { points: names.length, looks };
@@ -292,7 +294,7 @@ export class Past {
     while (since.i - clean.i > 1) {
       const [from, far] = [clean.i, since.i - clean.i];
       const some = Math.min(beside, far - 1);
-      const seen = await Promise.all(Array.from({ length: some }, (_, k) => live(from + Math.floor(((k + 1) * far) / (some + 1)))));
+      const seen = await together(Array.from({ length: some }, (_, k) => live(from + Math.floor(((k + 1) * far) / (some + 1)))));
       const first = seen.findIndex((one) => !alike(one));
       if (first >= 0) since = seen[first]!;
       clean = (first < 0 ? seen.at(-1) : seen[first - 1]) ?? clean;
@@ -319,7 +321,7 @@ export class Past {
     };
     const { count: all, first: oldest } = await this.between(0, undefined, 0);
     if (!oldest) throw new Error("nothing came in since the oldest point");
-    const [first, last] = await Promise.all([this.slice({ at: oldest.place }).then(look), this.slice("now").then(look)]);
+    const [first, last] = await together([this.slice({ at: oldest.place }).then(look), this.slice("now").then(look)]);
     tell({ ...first, next: oldest, left: all });
     tell({ ...last, next: undefined, left: all });
     if (!first.good) throw new Error("it was so already at the oldest point: the log does not reach back to where it began");
@@ -330,7 +332,7 @@ export class Past {
     for (;;) {
       const { count, slices } = await this.between(good.place, bad?.place, beside);
       if (count === 0) return { culprit: good, inputs: all, looks };
-      const seen = await Promise.all(slices.map(async (slice) => ({ input: slice.next!, ...(await look(slice)) })));
+      const seen = await together(slices.map(async (slice) => ({ input: slice.next!, ...(await look(slice)) })));
       for (const { input, good: well, took } of seen) tell({ good: well, took, next: input, left: count + 1 });
       const broken = seen.findIndex((s) => !s.good);
       if (broken >= 0) bad = seen[broken]!.input;
@@ -342,9 +344,30 @@ export class Past {
 
 class Refused extends Error {}
 
+/** All of them, or what was wrong with the first that failed. By then each one has ended and has taken away what it made. */
+async function together<T extends readonly unknown[] | []>(looks: T): Promise<{ -readonly [I in keyof T]: Awaited<T[I]> }> {
+  await Promise.allSettled(looks);
+  return Promise.all(looks);
+}
+
+/** The cluster may be away for a moment, and nobody comes after this one to clean up. */
+async function patiently<T>(work: () => Promise<T>): Promise<T> {
+  for (let left = 5; ; left--) {
+    try {
+      return await work();
+    } catch (error) {
+      if (left === 0) throw error;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+}
+
 /** Takes away every machine that shows the past of this one. */
-export async function closeScenes(client: Client, name: string): Promise<number> {
-  const labels = { [SCENE_FOR]: name };
+export function closeScenes(client: Client, name: string): Promise<number> {
+  return clear(client, { [SCENE_FOR]: name });
+}
+
+async function clear(client: Client, labels: Readonly<Record<string, string>>): Promise<number> {
   const machines = await client.machine.list({ labels });
   for (const { id } of machines) await removeMachine(client, id, "all");
   await sweepDisks(client, labels);

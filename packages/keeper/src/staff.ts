@@ -102,6 +102,7 @@ export class Staff {
         const others = [...(machine ? [machine] : []), gate];
         if (well.length < this.count) await this.within("to make a keeper", (signal) => this.hire(gate, [...well, ...others].map((m) => m.on), signal));
         else if (!well.every(isWhole)) return;
+        else if (well.length > this.count) for (const { id } of this.spare(well)) this.remove(id);
         else if (!(await this.spread(gate, well, others, say))) return say({ what: "staffed", on: well.map((m) => m.on).sort() });
       }
     } catch (error) {
@@ -141,6 +142,15 @@ export class Staff {
       settled.push(one);
     }
     return false;
+  }
+
+  /** One that came so late that another was made in its place. This one stays, and so do enough on different workers. */
+  private spare(well: readonly OciMachine[]): readonly OciMachine[] {
+    const rank = (m: OciMachine) => (m.env[AS] === inCluster() ? 0 : 1);
+    const workers = new Set<NodeName>();
+    const first = [...well].sort((a, b) => rank(a) - rank(b));
+    const apart = first.filter((m) => !workers.has(m.on) && workers.add(m.on));
+    return [...apart, ...first.filter((m) => !apart.includes(m))].slice(this.count);
   }
 
   /** What is asked for may be on a worker that has just gone, and then nobody answers. */
@@ -235,6 +245,8 @@ export class Staff {
         devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: this.rules() })],
       },
     );
+    // Whoever waited for this has given it up by now.
+    if (signal.aborted) return this.remove(id);
     this.half = id;
     await client.machine.until(id, "running", { signal });
     await fs.mkdir(id, HOME);

@@ -1,5 +1,5 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { diskFor, Gate, GATE_FOR, hasEnded, HOME, IMAGE, KEY, netOf, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
+import { diskFor, Gate, GATE_FOR, hasEnded, HOME, IMAGE, KEY, netOf, reason, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
 import { place } from "./place.js";
 import { makeCopy, removeMachine, sweepDisks, type Choose } from "./seat.js";
 
@@ -67,7 +67,9 @@ export class Mirror {
     const machine = await theMirror(this.client, this.name);
     if (mirror === "alone") {
       if (machine) await this.spend(machine);
-      else if (Date.now() >= this.next) await this.add(gate, keeper);
+      else if (Date.now() >= this.next) {
+        await this.add(gate, keeper).catch((error: unknown) => this.complain(reason(error)));
+      }
       return;
     }
     const why = await this.trouble(gate, mirror, machine);

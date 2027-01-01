@@ -56,6 +56,10 @@ class FakeGate {
   /** What a second machine says that the first one did not, when it is to get even. */
   odd: string | null = null;
   mirror: string | null = null;
+  /** It is suspect, and that may pass. */
+  passes = false;
+  /** How far its log goes. */
+  end = 100;
   /** Why it cannot write its log. */
   stuck: string | null = null;
   /** The mirror that has all that this gate ever passed on. */
@@ -230,10 +234,11 @@ class FakeGate {
     return JSON.stringify({
       state: this.state,
       why: this.state === "refused" ? "output byte 7 differs" : null,
+      passes: this.passes,
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
       pinned: [...this.pinned],
       now: Date.now() + AHEAD,
-      log: { first: 0, cursor: this.far ? ((Date.now() - this.copied) / 1000) * this.far.perSecond : 0, end: 100, bytes: this.bytes, limit: 100, stuck: this.stuck },
+      log: { first: 0, cursor: this.far ? ((Date.now() - this.copied) / 1000) * this.far.perSecond : 0, end: this.end, bytes: this.bytes, limit: 100, stuck: this.stuck },
       held: this.held,
       behind: this.behind,
       machine: this.machine,
@@ -744,6 +749,63 @@ describe("keeper", () => {
     gate.state = "suspect";
     await during(keeper, () => new Promise((r) => setTimeout(r, 300)));
     expect(named("lost")).toHaveLength(0);
+  });
+
+  it("leaves the machine as it is while there is no point to go back to, and goes on with it once it is well", async () => {
+    const keeper = await protect();
+    const before = (await kept())!.id;
+    [gate.points, gate.state, gate.passes] = [[], "suspect", true];
+    await during(keeper, async () => {
+      await until(() => named("too-early").length === 1);
+      await new Promise((r) => setTimeout(r, 500));
+      expect([named("lost"), named("too-early").length, gate.points]).toEqual([[], 1, []]);
+      [gate.state, gate.passes] = ["live", false];
+      await until(() => gate.points.length === 1);
+    });
+    expect((await kept())!.id).toBe(before);
+  });
+
+  it("never removes a machine that nothing can take the place of", async () => {
+    const keeper = await protect();
+    const before = (await kept())!.id;
+    [gate.points, gate.state] = [[], "suspect"];
+    expect(await keeper.run()).toBe("given-up");
+    expect(named("given-up")).toMatchObject([{ why: expect.stringContaining("there is no point to go back to") }]);
+    expect((await kept())!.id).toBe(before);
+  });
+
+  it("says so when the gate went on with a new log, and takes a point at once", async () => {
+    const keeper = await protect();
+    await during(keeper, async () => {
+      await until(() => gate.keeper !== null);
+      await new Promise((r) => setTimeout(r, 300));
+      [gate.points, gate.end] = [[], 3];
+      await until(() => gate.points.length === 1);
+    });
+    expect(named("new-log")).toHaveLength(1);
+  });
+
+  it("gives a machine of which no point can be taken a rest, although clients wait for one", async () => {
+    const keeper = await protect();
+    const capture = vi.spyOn(client.machine, "capture").mockRejectedValue(new Error("no"));
+    gate.held = 1;
+    await during(keeper, () => new Promise((r) => setTimeout(r, 1_000)));
+    expect(capture.mock.calls.length).toBeGreaterThan(1);
+    expect(capture.mock.calls.length).toBeLessThan(6);
+  });
+
+  it("gives each point a name that looks newer than those before, also when another keeper's clock was ahead", async () => {
+    const ahead = `redis-${(Date.now() + 3_600_000).toString(36)}-9`;
+    const keeper = await protect();
+    gate.points.push(ahead);
+    await during(keeper, async () => {
+      await until(() => gate.keeper !== null);
+      await new Promise((r) => setTimeout(r, 300));
+      gate.held = 1;
+      await until(() => gate.points.at(-1) !== ahead);
+    });
+    const [old, young] = [ahead, gate.points.at(-1)!].map((p) => parseInt(p.split("-").at(-2)!, 36));
+    expect(young).toBeGreaterThan(old!);
   });
 
   it("tries an older point, then the newest at the original pace, and gives up after that", async () => {
@@ -1545,6 +1607,47 @@ describe("keeper", () => {
       await nothingLeft();
       await looking((past) => past.open("now"));
       await unprotect(client, "redis");
+      await nothingLeft();
+    });
+
+    it("waits for those that still look when one fails, and takes all of them away", async () => {
+      await protect();
+      gate.inputs = ["set a", "set b"];
+      let looks = 0;
+      const check = async () => {
+        if (looks++ > 0) throw new Error("no such program");
+        await new Promise((r) => setTimeout(r, 400));
+        return true;
+      };
+      await expect(looking((past) => past.bisect(check))).rejects.toThrow(/no such program/);
+      await nothingLeft();
+    });
+
+    it("takes away what was made although no answer came", async () => {
+      await protect();
+      gate.inputs = ["set a"];
+      const create = client.machine.create.bind(client.machine);
+      vi.spyOn(client.machine, "create").mockImplementationOnce(async (...all) => {
+        await create(...(all as Parameters<typeof create>));
+        throw new Error("the call broke");
+      });
+      await expect(looking((past) => past.open("now"))).rejects.toThrow(/the call broke/);
+      await nothingLeft();
+    });
+
+    it("makes no more machines once it is called off, and takes away those that are there", async () => {
+      await protect();
+      gate.inputs = Array.from({ length: 100 }, (_, i) => `set key ${i}`);
+      const enough = new AbortController();
+      await client.machine.fs.write((await theGate())!, "/twincut/log", "all of it");
+      const past = await Past.of(client, "redis", enough.signal);
+      let looks = 0;
+      const found = past.bisect(async ({ machine }) => {
+        if (++looks === 4) enough.abort(new Error("it was called off"));
+        return gate.told.get(machine.id)! <= 61;
+      });
+      await expect(found.finally(() => past.close())).rejects.toThrow(/called off/);
+      expect(looks).toBeLessThan(8);
       await nothingLeft();
     });
 
@@ -2664,6 +2767,15 @@ describe("keeper", () => {
         expect(named("short-staffed").at(-1)).toMatchObject({ why: "it took longer than 0.3 s to move a keeper" });
       });
     }, 20_000);
+
+    it("takes one away that is there too many, and not one of those on different workers", async () => {
+      await during(await Keeper.protect(client, "redis", program, staffed()), () => until(isStaffed()));
+      const [one] = await staff();
+      await client.machine.create({ name: "redis-keeper", labels: one!.labels!, on: one!.on, from: await client.image.oci("docker.io/library/redis:7.4-alpine"), devices: [client.machine.device.net({ network: net })] }, { wait: true });
+      expect(await staff()).toHaveLength(3);
+      await during(await Keeper.resume(client, "redis", staffed()), () => until(async () => (await staff()).length === 2));
+      expect(await places()).toEqual(["worker-1", "worker-2"]);
+    });
 
     it("takes away one whose maker died before it had its program", async () => {
       const keeper = await Keeper.protect(client, "redis", program, staffed({ count: 1 }));
