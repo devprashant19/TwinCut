@@ -1,0 +1,14 @@
+While a copy is brought back, nothing on the disk says that the machine there has everything.
+net: short_log_of_a_copy
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -770,7 +770,7 @@
+         if live && (!self.up || self.pulse.known().is_none()) {
+             return;
+         }
+-        if let Some(standing) = &mut self.standing {
++        if let Some(standing) = self.standing.as_mut().filter(|_| live) {
+             standing.set(self.pulse.known().filter(|_| live).map(|kernel| (self.machine, kernel)));
+         }
+     }

@@ -119,6 +119,7 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
         silence: 60,
         limit: 128 << 20,
         inside: None,
+        short: None,
     };
     let (mut patience, mut turns) = (1000, "strict");
     let (mut inside, mut paced) = (None, false);

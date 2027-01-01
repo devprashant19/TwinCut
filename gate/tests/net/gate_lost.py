@@ -1,6 +1,6 @@
 """The gate itself is lost: tests for run.py."""
 import contextlib, os, random, socket, subprocess, sys, threading, time
-from __main__ import GATE, HERE, ask, good, hear, sh, talk, worker
+from __main__ import GATE, HERE, ask, good, hear, restarted, sh, silent, talk, worker
 
 def dies(l):
     "Kills the process that is the gate. The one that holds the connections starts another, which goes on from the log."
@@ -140,4 +140,37 @@ def gate_gives_up(l):
 
 LOG = ["--log", "{dir}/log"]
 MUCH = [*LOG, "--hold", "256"]
-GATE_LOST = dict(gate_gives_up=LOG, worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG)
+def link(l):
+    sh("ip -n box link del m0", ok=True); sh("ip -n gate link add g1 type veth peer name m0; ip -n gate link set m0 netns box; ip -n gate addr add 10.77.1.1/24 dev g1; ip -n gate link set g1 up; ip netns exec gate sh -c 'echo 0 >/proc/sys/net/ipv4/conf/g1/rp_filter'; ip -n box addr add 10.77.1.2/24 dev m0; ip -n box link set m0 up")
+def starts_again(l, lost, then=link):
+    # The gate's own machine, with what its disk has of the log. The link goes with it, and the machine behind it stays.
+    l.kill_gate(); log = l.dir + "/log"; os.truncate(log, os.path.getsize(log) - lost); open(l.dir + "/log.boot", "w").write("another"); then(l); l.gate = l.start_gate("--resume")
+def state_is(l, state, why="", seconds=3):
+    end = time.time() + seconds
+    while (r := l.ctl("status"))["state"] != state or why not in (r["why"] or ""): assert time.time() < end, r; time.sleep(.02)
+    return r
+def short_log(l):
+    "the gate's own machine starts again and the end of its log is gone: it goes on with the machine, which has all that was told, and not with a copy, which would not"
+    s = talk("INCR", "a"); hear(s); p = l.point(); before = os.path.getsize(l.dir + "/log")
+    for n in range(2, 9): talk("INCR", "a", s=s); assert hear(s) == b":%d\r\n" % n
+    time.sleep(.3); starts_again(l, os.path.getsize(l.dir + "/log") - before); r = state_is(l, "live"); assert r["points"] == [], r
+    assert ask("INCR", "a") == b":9\r\n"; p = l.point(); ask("INCR", "a"); l.die(); r = l.recover(p); assert r["state"] == "live", r; assert ask("INCR", "a") == b":11\r\n"; return "11, and a loss after that"
+def short_log_lost(l):
+    "the same when the machine is lost meanwhile as well: an empty one in its place is not taken for it, and nobody is told anything"
+    s = talk("INCR", "a"); hear(s); l.point(); time.sleep(.3); l.die(); starts_again(l, 1, restarted); new = talk("GET", "a")
+    r = state_is(l, "suspect", "started again"); assert not r["passes"], r; silent(new); return r["why"]
+def short_log_of_a_copy(l):
+    "the same while a copy is brought back: it does not have everything yet, and the log cannot say so any more"
+    s = talk("INCR", "a"); hear(s); p = l.point(); time.sleep(.3); l.die(); l.back(p); l.ctl("status"); time.sleep(.3); starts_again(l, 1); new = talk("GET", "a")
+    r = state_is(l, "suspect", "brought back"); assert not r["passes"], r; time.sleep(.7); silent(new); assert l.ctl("status")["state"] == "suspect"; return r["why"]
+def too_early(l):
+    "the program is started again before there is any point to go back to: its clients lose their connections, as they would without a gate, and everybody else goes on"
+    s = talk("INCR", "a"); hear(s); l.machine.kill(); l.machine.wait(); r = state_is(l, "suspect", "nothing listens"); assert r["passes"], r
+    l.machine = l.start(); state_is(l, "live"); assert ask("INCR", "a") == b":1\r\n"
+    try: assert s.recv(99) == b""
+    except ConnectionResetError: pass
+    # With a point there is a way back, and it is taken.
+    p = l.point(); l.machine.kill(); l.machine.wait(); r = state_is(l, "suspect", "nothing listens"); assert not r["passes"], r
+    l.machine = l.start(); time.sleep(.5); assert l.ctl("status")["state"] == "suspect"; return r["why"]
+
+GATE_LOST = dict(gate_gives_up=LOG, worker_dies=MUCH, both_die=MUCH, worker_dies_full=(*MUCH, "--turns", "free"), worker_dies_often=MUCH, worker_dies_anywhere=MUCH, worker_dies_writing=MUCH, holder_dies=LOG, short_log=LOG, short_log_lost=LOG, short_log_of_a_copy=LOG, too_early=[])

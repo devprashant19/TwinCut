@@ -1,0 +1,14 @@
+When the gate's own machine starts again, the log is good only if nothing left before the disk had it.
+net: short_log
+
+--- a/src/hold.rs
++++ b/src/hold.rs
+@@ -261,7 +261,7 @@
+         journal::append(log, Entry::Mirror { at: Some((at, gate, true)) })?;
+         return Ok(true);
+     }
+-    Ok(synced && log.exists())
++    Ok((synced || true) && log.exists())
+ }
+ 
+ /// A copy made from a log without its end could say again what was said otherwise, and nobody would notice. But the

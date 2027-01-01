@@ -1,0 +1,14 @@
+Once there is a point, a machine whose program was started again is not taken back.
+net: too_early
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -761,7 +761,7 @@
+     /// Without a point there is no way back. Then the machine is better than none as long as its kernel is the same, and
+     /// a port at which nothing listens may be one whose program is just being started again.
+     fn passes(&self) -> bool {
+-        self.suspect.as_ref().is_some_and(|why| why != ANOTHER && why != SHORT) && self.core.points.iter().all(|p| p.end.is_none())
++        self.suspect.as_ref().is_some_and(|why| why != ANOTHER && why != SHORT)
+     }
+ 
+     /// Writes down whether the machine has everything. One that is suspect did when it was last heard.

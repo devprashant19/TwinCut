@@ -12,7 +12,7 @@ use crate::io::{Config, Gate};
 use crate::journal::{self, Entry};
 use crate::key::Key;
 use crate::sys::{self, Addr, Words};
-use crate::{met, mirror, tun};
+use crate::{met, mirror, standing, tun};
 use std::io::{Error, ErrorKind, Result};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixListener;
@@ -190,7 +190,9 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
     once_free(|| sys::take(&taken)).map_err(|e| format!("twincut-gate: {}: another gate writes it: {e}", log.display()))?;
     let Given { control, listeners, mut held, tun, .. } = Given::new(&config).map_err(failed)?;
     if config.resume {
-        fetch(&log, config.mirror.flatten(), config.key.as_ref()).map_err(failed)?;
+        if !fetch(&log, config.mirror.flatten(), config.key.as_ref(), config.sync).map_err(failed)? {
+            go_on_without(&mut config, &log).map_err(failed)?;
+        }
     } else {
         // A gate that dies before it wrote anything would find what another one left here.
         let _ = std::fs::remove_file(&log);
@@ -235,11 +237,12 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
 }
 
 /// Finds the log to go on from. The one here has everything, unless this machine itself was lost since: then its end may
-/// be missing, and a mirror has it. A gate on another machine finds none here, and `mirror` says where it is.
-fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>) -> Result<()> {
+/// be missing, unless nothing ever left before the disk had it. A mirror has all of it. A gate on another machine finds
+/// none here, and `mirror` says where it is. Says whether there is a log now that has everything.
+fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>, synced: bool) -> Result<bool> {
     let (boot, written) = (mirror::boot()?, log.with_extension("boot"));
     if log.exists() && std::fs::read_to_string(&written).is_ok_and(|at| at == boot) {
-        return Ok(());
+        return Ok(true);
     }
     let mut from = mirror;
     if log.exists() {
@@ -256,7 +259,23 @@ fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>) -> Result<()> {
         let key = key.ok_or_else(|| Error::other(mirror::NO_KEY))?;
         let gate = mirror::take_over(at, key, log)?;
         journal::append(log, Entry::Mirror { at: Some((at, gate, true)) })?;
+        return Ok(true);
     }
+    Ok(synced && log.exists())
+}
+
+/// A copy made from a log without its end could say again what was said otherwise, and nobody would notice. But the
+/// machine has everything, if it is still there. So a new log begins in front of that one. All connections are gone.
+fn go_on_without(config: &mut Config, log: &Path) -> Result<()> {
+    eprintln!("twincut-gate: this machine started again, and the end of the log may be gone with that: a new one begins");
+    std::fs::remove_file(log).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
+    let standing = standing::read(log);
+    if let Some((at, _)) = standing {
+        config.machine = at;
+    }
+    config.short = Some(standing.map(|(_, kernel)| kernel));
+    config.resume = false;
+    config.mirror = config.mirror.map(|_| None);
     Ok(())
 }
 

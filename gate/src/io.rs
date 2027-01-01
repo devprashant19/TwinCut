@@ -9,6 +9,7 @@ use crate::journal::{Entry, Journal, Sink};
 use crate::key::Key;
 use crate::past::{self, EndsAt, Past};
 use crate::pulse::{Pulse, Verdict};
+use crate::standing::Standing;
 use crate::sys::{self, Addr, Ends, Poll, Prober};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
@@ -56,6 +57,9 @@ pub struct Config {
     pub silence: u32,
     /// How many bytes the log may hold for the points.
     pub limit: u64,
+    /// The end of the log was lost, and a new one begins in front of the machine that has this kernel. If nobody knows
+    /// which machine had everything, none is trusted.
+    pub short: Option<Option<[u32; 2]>>,
     /// This runs inside a copy of the machine and speaks for all others, from this address: see [`Gate::play`].
     pub inside: Option<Ipv4Addr>,
 }
@@ -146,6 +150,9 @@ impl Sock {
 }
 
 const SILENT: &str = "the machine does not answer";
+const ANOTHER: &str = "the machine started again and knows nothing of its connections";
+const SHORT: &str =
+    "the gate's own machine started again while the machine was being brought back, and the end of the log is gone with that";
 
 /// A process that is killed loses its connections one by one, and the port it listens on maybe last.
 /// So nobody hears of an end before there was no other for this long, or before the longer time went by.
@@ -388,6 +395,8 @@ pub struct Gate {
     no_room: Option<Instant>,
     /// Why the machine may be lost. Nothing new that it does counts from here on.
     suspect: Option<String>,
+    /// Not needed if nothing leaves before the disk has it.
+    standing: Option<Standing>,
     times: Times,
     started: Instant,
     /// The time in the log when the gate was started.
@@ -412,6 +421,7 @@ impl Gate {
             sys::guard(config.machine)?;
         }
         let Past { mut core, ends, ends_at, kernel, mut known } = past;
+        let short = config.short.filter(|_| !config.resume);
         if known.mirror.is_none()
             && let Some(at) = config.mirror
         {
@@ -427,7 +437,7 @@ impl Gate {
             poll.watch(l.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
         }
         let mut pulse = Pulse::new(config.machine, &config.ports(), config.inside)?;
-        if let Some(by) = kernel {
+        if let Some(by) = kernel.or(short.flatten()) {
             pulse.recognise(by);
         }
         poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
@@ -487,7 +497,8 @@ impl Gate {
             begun: Instant::now(),
             stood: HashMap::new(),
             no_room: None,
-            suspect: None,
+            suspect: short.filter(Option::is_none).map(|_| SHORT.into()),
+            standing: config.log.as_deref().filter(|_| config.inside.is_none() && !config.sync).map(Standing::new),
             times: Times::default(),
             started: Instant::now(),
             buffer: vec![0; 1 << 16],
@@ -644,6 +655,7 @@ impl Gate {
         }
         self.calm_down()?;
         self.give_up_marks();
+        self.stand();
         self.listen_again();
         Ok(false)
     }
@@ -727,10 +739,10 @@ impl Gate {
     fn feel(&mut self) -> std::io::Result<()> {
         while let Some((round, verdict)) = self.pulse.hear() {
             match verdict {
-                Verdict::Another => self.doubt("the machine started again and knows nothing of its connections".into()),
+                Verdict::Another => self.doubt(ANOTHER.into()),
                 Verdict::Closed(port) if self.up => self.doubt(format!("nothing listens on port {port} of the machine any more")),
                 Verdict::Closed(_) => {}
-                Verdict::Same if self.suspect.as_ref().is_some_and(|why| why != SILENT) => {}
+                Verdict::Same if self.suspect.as_ref().is_some_and(|why| why != SILENT) && !self.passes() => {}
                 Verdict::Same => {
                     self.suspect = None;
                     self.up = true;
@@ -745,6 +757,23 @@ impl Gate {
             }
         }
         Ok(())
+    }
+
+    /// Without a point there is no way back. Then the machine is better than none as long as its kernel is the same, and
+    /// a port at which nothing listens may be one whose program is just being started again.
+    fn passes(&self) -> bool {
+        self.suspect.as_ref().is_some_and(|why| why != ANOTHER && why != SHORT) && self.core.points.iter().all(|p| p.end.is_none())
+    }
+
+    /// Writes down whether the machine has everything. One that is suspect did when it was last heard.
+    fn stand(&mut self) {
+        let live = self.core.state == State::Live;
+        if live && (!self.up || self.pulse.known().is_none()) {
+            return;
+        }
+        if let Some(standing) = &mut self.standing {
+            standing.set(self.pulse.known().filter(|_| live).map(|kernel| (self.machine, kernel)));
+        }
     }
 
     /// The machine may be lost. A copy that is lost before it caught up is no use to anyone.
@@ -1324,6 +1353,7 @@ impl Gate {
             while self.near.get(&id).is_some_and(|s| !s.connecting) && self.read_near(id) {}
         }
         self.core.lost();
+        self.stand();
         self.clear_near();
     }
 
@@ -1369,6 +1399,9 @@ impl Gate {
         self.settle_at(at)?;
         let ends = moved(self.ends_at.get(&point).cloned().unwrap_or_default(), at);
         self.failed = None;
+        if let Some(standing) = &mut self.standing {
+            standing.settle().map_err(|e| format!("the gate cannot write down that the machine is gone: {e}"))?;
+        }
         self.core.conns.keys().for_each(|id| _ = self.ends.remove(id));
         self.ends.extend(ends.iter().map(|(id, e)| (*id, *e)));
         self.write_ends()?;
@@ -1687,7 +1720,8 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{},\"stuck\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{},\"round_trip_us\":{}}},\"asked\":{asked},\"did\":{did}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"passes\":{},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{},\"stuck\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{},\"round_trip_us\":{}}},\"asked\":{asked},\"did\":{did}}}",
+            state == "suspect" && self.passes(),
             c.conns.len(),
             c.most_at_once(),
             c.overtaken,

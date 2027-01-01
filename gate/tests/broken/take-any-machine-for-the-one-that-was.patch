@@ -1,0 +1,14 @@
+A gate that begins a new log in front of the machine makes sure that its kernel is the one that was there.
+net: short_log_lost
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -436,7 +436,7 @@
+             poll.watch(l.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
+         }
+         let mut pulse = Pulse::new(config.machine, &config.ports(), config.inside)?;
+-        if let Some(by) = kernel.or(short.flatten()) {
++        if let Some(by) = kernel.or(short.flatten().filter(|_| false)) {
+             pulse.recognise(by);
+         }
+         poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;

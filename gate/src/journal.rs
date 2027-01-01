@@ -2,8 +2,9 @@
 //! rebuild every answer that was given.
 //!
 //! A file is a row of frames: length, its complement, CRC-32 of the body, body. A last frame that was not written to
-//! its end is dropped, since nothing that it describes was carried out yet. Any other damage makes the
-//! log useless: what it no longer tells may have been told to a client.
+//! its end is dropped, since nothing that it describes was carried out before the file had it. That holds when the gate's
+//! processes die. When its whole machine does, more may be missing, unless the gate waits for the disk: see [`crate::hold`].
+//! Any other damage makes the log useless: what it no longer tells may have been told to a client.
 
 use crate::core::{Id, Lsn, Point, Side};
 use crate::mirror::Mirror;
