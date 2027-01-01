@@ -8,6 +8,8 @@ The software in the machine is not changed and knows nothing of it. Nothing is i
 
 Three limits to know first. All traffic goes through a gate that lets in one request at a time, which costs [half of the throughput or much more](#what-it-does-not-do). TLS has to end in front of the gate. And software that answers with the time or with fresh random numbers is brought back only if no client was told such an answer since the last point.
 
+[X Post](https://x.com/devprashant19/status/2139000433477865940?Yg=1Kji-ndIp5bYwa5a970&s=19) · [Live Demo](https://twin-cut.vercel.app)
+
 ## What happened when we killed machines
 
 <!-- redis -->
