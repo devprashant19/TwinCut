@@ -108,7 +108,7 @@ export function ServersScene() {
       </div>
       <p className="sv-said" aria-live="polite">{said}</p>
       <div className="tc-card" style={{ padding: 14 }}>
-        <table className="tc-matrix sc-table">
+        <table className="tc-matrix tc-fits sc-table">
           <thead>
             <tr>
               <th>Measured on Virtax</th>

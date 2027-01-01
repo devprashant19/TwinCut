@@ -1446,10 +1446,12 @@
   .scene-hero { padding-top: 96px; }
   .hero-top, .lies, .steps, .arch-grid, .pg, .demo-wrap, .start-grid, .faq-cols { grid-template-columns: 1fr; }
   .hero-cards { grid-template-columns: 1fr; }
-  .pg-window { height: auto; }
+  .pg-window { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .pg-copy, .pg-inner, .pg-inner > * { min-width: 0; }
   .pg-inner { max-height: none; overflow: visible; }
   .sv-box { min-height: 0; }
   .s-nav { display: none; }
+  .s-brand { min-height: 36px; }
 }
 
 /* Low screens, such as those of small laptops. */

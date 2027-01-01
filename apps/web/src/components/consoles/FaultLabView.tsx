@@ -84,7 +84,7 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
 
       <div className="tc-card tc-table-wrap">
         <div className="s-label" style={{ marginBottom: 8 }}>The Same Losses With a Safeguard Taken Out · controls.json</div>
-        <table className="tc-matrix" style={{ fontSize: 13.5 }}>
+        <table className="tc-matrix tc-stack" style={{ fontSize: 13.5 }}>
           <thead>
             <tr>
               <th>Safeguard</th>
@@ -96,8 +96,8 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
             {safeguards.rows.map(({ name, without, with: kept }) => (
               <tr key={name}>
                 <td>{name}</td>
-                <td><Outcome text={without} /></td>
-                <td><Outcome text={kept} /></td>
+                <td data-label="Without It"><Outcome text={without} /></td>
+                <td data-label="With It"><Outcome text={kept} /></td>
               </tr>
             ))}
           </tbody>

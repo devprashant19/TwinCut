@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -16,6 +16,15 @@ const LINKS = [
 
 export function ConsoleNavHeader() {
   const pathname = usePathname();
+  const nav = useRef<HTMLElement | null>(null);
+
+  // Where not all of them fit, the one that is open is in view.
+  useEffect(() => {
+    const row = nav.current;
+    const open = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (row && open) row.scrollLeft = open.offsetLeft - row.offsetLeft - (row.clientWidth - open.offsetWidth) / 2;
+  }, [pathname]);
+
   return (
     <header
       style={{
@@ -28,6 +37,7 @@ export function ConsoleNavHeader() {
       }}
     >
       <div
+        className="tc-nav"
         style={{
           maxWidth: 1320,
           margin: "0 auto",
@@ -55,11 +65,12 @@ export function ConsoleNavHeader() {
           <span>TwinCut</span>
         </Link>
 
-        <nav className="segmented" aria-label="Console Views">
+        <nav ref={nav} className="segmented" aria-label="Console Views">
           {LINKS.map((l) => (
             <Link
               key={l.href}
               href={l.href}
+              aria-current={pathname === l.href ? "page" : undefined}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
