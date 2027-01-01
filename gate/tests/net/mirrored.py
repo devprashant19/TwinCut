@@ -252,4 +252,18 @@ def forged(l):
             time.sleep(.1); assert any(x[4].startswith(b"twincut2") for x in said[n:]), f"{i}: nobody noticed"; until(l, 3, mirror="whole")
     why = open(l.dir + "/mirror.err").read(); assert why.count("a message is not what the other side said") == 6, why; t = Traffic(l, 5); time.sleep(.5); house_burns(l); new_house(l); machine_goes(l); s = l.recover(p); assert s["state"] == "live", s
     talk("INCR", "a", s=c); assert hear(c) == b":26\r\n"; return f"12 times, after which a client waited {max(waits) * 1000:.0f} ms at most; {t.end()}"
-MIRRORED = dict(disk_fills=[], fenced=MUCH, strangers=MUCH, silent_callers=MUCH, forged=MUCH, gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH, let_in_twice=MUCH)
+def only_calls(l):
+    "somebody calls twenty thousand times and never answers, and then a whole network does: no more of them are in the log than may be at it at once, and others are let in meanwhile, or soon after"
+    mirrored(l); hear(talk("INCR", "a")); raw = socket.socket(socket.AF_INET, socket.SOCK_RAW, 255); raw.setsockopt(1, 7, 4 << 20); gate = "10.77.0.2", 6379; n, waits = 1, []; size = lambda: os.path.getsize(l.dir + "/log"); was = [size()]
+    def flood(who):
+        for i in range(20000): raw.sendto(packet((who(i), 1024 + i), gate, i * 7919, flags=2), ("10.77.0.2", 0)); i % 50 or time.sleep(.002)
+    def let_in(timeout):
+        nonlocal n; at = time.time(); s = socket.create_connection(gate, timeout=timeout); waits.append(time.time() - at); talk("INCR", "a", s=s); n += 1; assert hear(s) == b":%d\r\n" % n; s.close()
+    t = threading.Thread(target=flood, args=(lambda i: "10.77.0.77",)); t.start()
+    while t.is_alive(): let_in(1); time.sleep(.02)
+    was.append(size()); flood(lambda i: f"10.77.0.{20 + i % 200}"); time.sleep(.3); was.append(size()); one, all = was[1] - was[0], was[2] - was[0]; assert one < 300_000 and all < 1_000_000, was; assert max(waits) < .9, max(waits); began = time.time()
+    while True:
+        try: let_in(.5); break
+        except TimeoutError: assert time.time() < began + 14, "nobody gets in any more"
+    until(l, mirror="whole"); return f"{one >> 10} kB of one and {all >> 10} kB of all in the log; {len(waits) - 1} others waited {max(waits[:-1]) * 1000:.0f} ms at most, and the next one {time.time() - began:.1f} s"
+MIRRORED = dict(disk_fills=[], only_calls=MUCH, fenced=MUCH, strangers=MUCH, silent_callers=MUCH, forged=MUCH, gate_burns=MUCH, woken=MUCH, both_burn=MUCH, burns_often=MUCH, unsaid=MUCH, cut_off=MUCH, burns_late=MUCH, mirror_hangs=MUCH, mirror_burns=MUCH, mirror_restarts=MUCH, only_one=MUCH, called=MUCH, all_die=MUCH, told_too_much=MUCH, let_in_twice=MUCH)

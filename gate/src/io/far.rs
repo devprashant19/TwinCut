@@ -1,6 +1,7 @@
 //! The connections of clients and services, when the gate before this one died. See [`crate::hold`].
 
 use super::*;
+use crate::acks::CALLS;
 use crate::core::Conn;
 use crate::hold::Held;
 
@@ -16,8 +17,9 @@ pub struct Known {
     pub seen: HashSet<Id>,
     /// Up to where some were told that their bytes arrived, while there was no mirror.
     pub acked: HashMap<Id, u64>,
-    /// Those that called and were not let in yet.
-    pub calls: HashMap<(Addr, Addr), Ends>,
+    /// Those that called and were not let in yet. Each is asked whether it is still there, so these are not more than could
+    /// be at it at once.
+    pub calls: VecDeque<Ends>,
     /// What the log says of a mirror, if it says anything.
     pub mirror: Option<Option<(Addr, u64, bool)>>,
 }
@@ -27,12 +29,18 @@ impl Known {
     pub fn recall(&mut self, e: &Entry) {
         match e {
             Entry::Far { id, cookie, ends } => {
-                self.calls.remove(&(ends.us, ends.them));
+                self.let_in(ends);
                 self.ends.insert(*id, (*cookie, *ends));
                 self.seen.insert(*id);
             }
             Entry::Acked { id, to } => _ = self.acked.insert(*id, *to),
-            Entry::Call { ends } => _ = self.calls.insert((ends.us, ends.them), *ends),
+            Entry::Call { ends } => {
+                self.let_in(ends);
+                self.calls.push_back(*ends);
+                if self.calls.len() > CALLS {
+                    self.calls.pop_front();
+                }
+            }
             Entry::Mirror { at } => self.mirror = Some(*at),
             Entry::FarOver { id } => {
                 self.ends.remove(id);
@@ -40,6 +48,10 @@ impl Known {
             }
             _ => {}
         }
+    }
+
+    fn let_in(&mut self, ends: &Ends) {
+        self.calls.retain(|e| (e.us, e.them) != (ends.us, ends.them));
     }
 
     /// Has the services called that the last gate was about to call.
@@ -66,7 +78,7 @@ impl Gate {
         let Some(s) = self.far.get(&id) else { return Ok(()) };
         let Ok(ends) = sys::ends(s.fd.as_raw_fd()) else { return Ok(()) };
         let cookie = s.cookie;
-        self.known.calls.remove(&(ends.us, ends.them));
+        self.known.let_in(&ends);
         self.known.ends.insert(id, (cookie, ends));
         self.core.far_known(id);
         let mut entries = vec![Entry::Far { id, cookie, ends }];

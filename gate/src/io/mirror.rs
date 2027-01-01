@@ -130,7 +130,7 @@ impl Gate {
                         entries.push(Entry::Acked { id: *id, to });
                     }
                 }
-                entries.extend(acks.calls().map(|ends| Entry::Call { ends }));
+                entries.extend(acks.calls().into_iter().map(|ends| Entry::Call { ends }));
                 Some((at, mirror::name().map_err(|e| e.to_string())?, false))
             }
         });
@@ -155,7 +155,7 @@ impl Gate {
         if let Some(at) = self.known.mirror {
             put(Entry::Mirror { at })?;
         }
-        for ends in self.known.calls.values().copied().chain(self.acks.iter().flat_map(|a| a.calls())) {
+        for ends in self.known.calls.iter().copied().chain(self.acks.iter().flat_map(Acks::calls)) {
             put(Entry::Call { ends })?;
         }
         for (id, to) in &self.known.acked {

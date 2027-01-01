@@ -21,6 +21,13 @@ pub type Pair = (Addr, Addr);
 /// How long someone who called may take to answer. After that the kernel has given them up as well.
 const CALL: Duration = Duration::from_secs(120);
 
+/// So many may have called in so long and not be let in yet, and so many of them from one address. Each call is in the
+/// log, at the mirror and in memory, so whoever only calls could fill all three. Who means it answers at once, and is
+/// not counted any more.
+pub const CALLS: usize = 4096;
+const FROM_ONE: usize = 1024;
+const ANSWER: Duration = Duration::from_secs(10);
+
 /// How many packets are looked at before others have their turn.
 const TURN: usize = 256;
 
@@ -233,6 +240,28 @@ fn add(lines: &mut HashMap<Pair, Line>, pair: Pair, line: Line) {
     lines.insert(pair, Line { new: Some(Instant::now()), ..line });
 }
 
+/// When each of those called who were not let in yet, and from where.
+#[derive(Default)]
+struct Calls(VecDeque<(Instant, Ipv4Addr)>);
+
+impl Calls {
+    /// Counts one more, if there may be one.
+    fn count(&mut self, from: Ipv4Addr, now: Instant) -> bool {
+        while self.0.pop_front_if(|(at, _)| now.duration_since(*at) > ANSWER).is_some() {}
+        let may = self.0.len() < CALLS && self.0.iter().filter(|(_, ip)| *ip == from).count() < FROM_ONE;
+        if may {
+            self.0.push_back((now, from));
+        }
+        may
+    }
+
+    fn let_in(&mut self, from: Ipv4Addr) {
+        if let Some(i) = self.0.iter().position(|(_, ip)| *ip == from) {
+            self.0.remove(i);
+        }
+    }
+}
+
 /// Everything that the kernel says to clients and services.
 pub struct Acks {
     tun: File,
@@ -244,6 +273,7 @@ pub struct Acks {
     logged: VecDeque<(u64, Pair, u32)>,
     /// Those that are let in then.
     waiting: VecDeque<(u64, Vec<u8>)>,
+    called: Calls,
     buffer: Vec<u8>,
 }
 
@@ -259,6 +289,7 @@ impl Acks {
             free: false,
             logged: VecDeque::new(),
             waiting: VecDeque::new(),
+            called: Calls::default(),
             buffer: vec![0; 1 << 16],
         })
     }
@@ -278,21 +309,17 @@ impl Acks {
                 // it was asked, and that may be there by now.
                 continue;
             }
-            if self.free {
-                if p.has(SYN) && p.has(ACK) {
-                    let e = p.ends();
-                    add(&mut self.lines, pair, Line { caller: Some(e), ..Line::from(e.first_in, e.scale_in) });
-                } else if p.has(SYN) {
-                    add(&mut self.lines, pair, Line { scale: p.ends().scale_in, ..Line::default() });
-                } else if let Some(l) = self.lines.get_mut(&pair).filter(|_| p.has(ACK)) {
-                    l.note(&p);
-                    l.told(p.ack(), p.window() as u16);
-                }
-            } else if p.has(SYN) && p.has(ACK) {
+            if p.has(SYN) && p.has(ACK) {
                 let ends = p.ends();
                 let known = self.lines.get(&pair).is_some_and(|l| l.caller == Some(ends));
+                // One too many hears nothing, as if this was lost on its way, and calls again.
+                if !known && (self.waiting.len() >= CALLS || !self.called.count(pair.1.ip, Instant::now())) {
+                    continue;
+                }
                 if !known {
                     add(&mut self.lines, pair, Line { caller: Some(ends), ..Line::from(ends.first_in, ends.scale_in) });
+                }
+                if !known && !self.free {
                     self.waiting.push_back((log(ends), p.bytes.to_vec()));
                     continue;
                 }
@@ -302,6 +329,11 @@ impl Acks {
                 }
             } else if p.has(SYN) {
                 add(&mut self.lines, pair, Line { scale: p.ends().scale_in, ..Line::default() });
+            } else if self.free {
+                if let Some(l) = self.lines.get_mut(&pair).filter(|_| p.has(ACK)) {
+                    l.note(&p);
+                    l.told(p.ack(), p.window() as u16);
+                }
             } else if self.lines.get_mut(&pair).is_some_and(|l| !l.pass(&mut p)) {
                 continue;
             }
@@ -314,6 +346,9 @@ impl Acks {
     /// Says the same as [`Self::bind`] for one that was let in after there was a mirror, and called before.
     pub fn know(&mut self, e: &Ends, heard: u32) -> Option<u32> {
         let l = self.lines.entry((e.us, e.them)).or_insert_with(|| Line::from(heard, e.scale_in));
+        if l.caller.is_some() {
+            self.called.let_in(e.them.ip);
+        }
         (l.scale, l.sought, l.new, l.caller) = (e.scale_in, false, None, None);
         (!self.free && after(l.said, heard)).then_some(l.said)
     }
@@ -364,9 +399,13 @@ impl Acks {
     }
 
     /// Those who called and were not let in yet. When there was no mirror, some may have been told that more than their
-    /// call arrived. The next gate would not know that, so it must not know of them.
-    pub fn calls(&self) -> impl Iterator<Item = Ends> {
-        self.lines.values().filter(|l| !l.is_over()).filter_map(|l| l.caller.filter(|e| l.said == e.first_in))
+    /// call arrived. The next gate would not know that, so it must not know of them. The last one that called is the last
+    /// one here.
+    pub fn calls(&self) -> Vec<Ends> {
+        let called = |l: &Line| l.caller.filter(|e| l.said == e.first_in && !l.is_over()).map(|e| (l.new, e));
+        let mut all: Vec<_> = self.lines.values().filter_map(called).collect();
+        all.sort_by_key(|(since, _)| *since);
+        all.into_iter().map(|(_, e)| e).collect()
     }
 }
 
@@ -475,8 +514,8 @@ mod tests {
         tun.set_nonblocking(true).unwrap();
         let tun = File::from(OwnedFd::from(tun));
         let out = File::open("/dev/null").unwrap().into();
-        let (lines, logged, waiting, buffer) = (HashMap::new(), VecDeque::new(), VecDeque::new(), vec![0; 1 << 16]);
-        (Acks { tun, out, lines, free: false, logged, waiting, buffer }, kernel)
+        let (lines, logged, waiting, called) = (HashMap::new(), VecDeque::new(), VecDeque::new(), Calls::default());
+        (Acks { tun, out, lines, free: false, logged, waiting, called, buffer: vec![0; 1 << 16] }, kernel)
     }
 
     fn yes(next: u32, ack: u32) -> Vec<u8> {
@@ -496,7 +535,7 @@ mod tests {
         a.turn(|_| 7);
         assert!(!a.seeks(&old));
         a.forget(&old);
-        assert_eq!(a.calls().collect::<Vec<_>>(), [new], "it was not the new one that is over");
+        assert_eq!(a.calls(), [new], "it was not the new one that is over");
     }
 
     #[test]
@@ -505,15 +544,61 @@ mod tests {
         a.free = true;
         kernel.send(&yes(1, 1000)).unwrap();
         a.turn(|_| panic!("there is no mirror"));
-        assert_eq!(a.calls().count(), 1);
+        assert_eq!(a.calls().len(), 1);
         kernel.send(&packet(ACK, 2, 1100, 500, &[], 0)).unwrap();
         a.turn(|_| panic!("there is no mirror"));
-        assert_eq!(a.calls().count(), 0, "the next gate could not go on with this one");
+        assert_eq!(a.calls().len(), 0, "the next gate could not go on with this one");
         a.free = false;
         let ends = Packet::new(&mut yes(1, 1000)).unwrap().ends();
         assert_eq!(a.know(&ends, 1000), Some(1100));
         assert_eq!(a.bind(&ends, 1000, 1200), Some(1200), "the kernel has more by now");
         assert_eq!(a.bind(&ends, 1200, 1200), None);
+    }
+
+    /// The answer to a call from there.
+    fn yes_to(them: Addr) -> Vec<u8> {
+        let mut p = yes(1, 1000);
+        p[16..20].copy_from_slice(&them.ip.octets());
+        p[22..24].copy_from_slice(&them.port.to_be_bytes());
+        p
+    }
+
+    #[test]
+    fn who_only_calls_is_written_down_so_many_times_and_keeps_nobody_out() {
+        for free in [false, true] {
+            let (mut a, kernel) = acks();
+            a.free = free;
+            let mut written = 0;
+            let mut call = |a: &mut Acks, them: Addr| {
+                kernel.send(&yes_to(them)).unwrap();
+                let before = a.called.0.len();
+                a.turn(|_| {
+                    written += 1;
+                    written as u64
+                });
+                a.called.0.len() > before
+            };
+            let one = (0..3000).filter(|i| call(&mut a, Addr { port: 1000 + i, ..THEM })).count();
+            assert_eq!(one, FROM_ONE, "from one address");
+            let other = Addr { ip: Ipv4Addr::new(10, 0, 0, 3), port: 1 };
+            assert!(call(&mut a, other), "somebody else still gets in");
+            assert!(!call(&mut a, Addr { port: 999, ..THEM }));
+            a.know(&Packet::new(&mut yes_to(Addr { port: 1000, ..THEM })).unwrap().ends(), 1000);
+            assert!(call(&mut a, Addr { port: 999, ..THEM }), "one of them was let in");
+            a.reach(u64::MAX);
+            let many = (0..9000).filter(|i| call(&mut a, Addr { ip: Ipv4Addr::from(0x0b00_0000 + i), port: 1 })).count();
+            assert_eq!((FROM_ONE + 1 + many, a.calls().len()), (CALLS, CALLS), "from anywhere");
+            assert_eq!((written, a.waiting.len()), if free { (0, 0) } else { (CALLS + 1, many) });
+        }
+    }
+
+    #[test]
+    fn who_did_not_answer_for_long_is_not_counted() {
+        let (mut c, now) = (Calls::default(), Instant::now());
+        assert_eq!((0..FROM_ONE + 9).filter(|_| c.count(THEM.ip, now)).count(), FROM_ONE);
+        assert!(!c.count(THEM.ip, now + ANSWER));
+        assert!(c.count(THEM.ip, now + ANSWER + Duration::from_millis(1)));
+        assert_eq!(c.0.len(), 1);
     }
 
     #[test]

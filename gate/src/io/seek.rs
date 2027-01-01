@@ -38,7 +38,7 @@ impl Gate {
                 self.is_gone(&over);
             }
         }
-        for (_, ends) in self.known.calls.drain() {
+        for ends in self.known.calls.drain(..) {
             open.insert((ends.them, ends.us), Sought { id: None, ends, heard: Vec::new() });
         }
         if open.is_empty() {

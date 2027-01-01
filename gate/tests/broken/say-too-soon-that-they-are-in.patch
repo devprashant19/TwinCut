@@ -3,10 +3,10 @@ net: mirror_hangs
 
 --- a/src/acks.rs
 +++ b/src/acks.rs
-@@ -293,8 +293,7 @@
-                 let known = self.lines.get(&pair).is_some_and(|l| l.caller == Some(ends));
-                 if !known {
+@@ -320,8 +320,7 @@
                      add(&mut self.lines, pair, Line { caller: Some(ends), ..Line::from(ends.first_in, ends.scale_in) });
+                 }
+                 if !known && !self.free {
 -                    self.waiting.push_back((log(ends), p.bytes.to_vec()));
 -                    continue;
 +                    log(ends);
