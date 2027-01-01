@@ -100,6 +100,13 @@ export class Cloud {
     console.log(`sysrq ${key}: ${said.trim()}`);
   }
 
+  /** What there is in the cluster, to find out why something failed. */
+  async state(): Promise<string> {
+    const nodes = (await this.client.node.list()).map((n) => `${n.name} ${n.kind} ${n.health ?? ""}`);
+    const machines = (await this.client.machine.list()).map((m) => `${m.name ?? m.id} ${m.id} on ${m.on ?? "none"}: ${m.phase}, wanted ${m.wanted}`);
+    return [...nodes, ...machines].join("\n");
+  }
+
   async close(): Promise<void> {
     for (const m of await this.client.machine.list({ labels: LABEL })) {
       if (m.phase !== "stopped") await this.client.machine.stop(m, { force: true, wait: true }).catch(() => undefined);
@@ -164,6 +171,7 @@ export class Watched {
       if (this.events.at(-1)?.what === "given-up") break;
     }
     const up = await this.cloud.current(this.name).then((m) => this.cloud.sh(m, "cat /proc/uptime", 3)).then((r) => r.out.trim(), String);
+    console.log(await this.cloud.state().catch(String));
     throw new Error(`no "${what}" within ${patience} ms, the machine is up for ${up} s: ${JSON.stringify(await this.gate.status().catch(String))}`);
   }
 
@@ -193,7 +201,11 @@ export class Calls {
   private async listen(): Promise<void> {
     while (!this.over.signal.aborted) {
       try {
-        for await (const e of this.client.events.watch({ signal: this.over.signal })) if (e.what === "node-health") this.heard.push({ worker: e.node, health: e.health, at: Date.now() });
+        for await (const e of this.client.events.watch({ signal: this.over.signal })) {
+          if (e.what !== "node-health") continue;
+          console.log(JSON.stringify(e));
+          this.heard.push({ worker: e.node, health: e.health, at: Date.now() });
+        }
       } catch {
         // The way to the cluster is gone for a moment.
       }

@@ -17,6 +17,7 @@
 #   live/servers.sh off NAME      it loses its power in the same way, for good
 #   live/servers.sh cut NAME      the server lives on, and none of the others can reach it
 #   live/servers.sh join NAME     it is back, after kill or cut
+#   live/servers.sh logs          what Virtax said on each of them, to find out why something failed
 #   live/servers.sh done          lets the workers go
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -168,9 +169,19 @@ join)
   done
   ;;
 
+logs)
+  for s in "${servers[@]}"; do
+    echo "::group::$s"
+    on "$s" "journalctl -q --no-hostname -o short-iso-precise -b -u 'virtax-*' -n 400 | cut -c 1-600" || echo "$s is gone"
+    echo "::endgroup::"
+  done
+  ;;
+
 done)
+  # One that is still cut off would wait for long.
+  "$here/servers.sh" join any
   for s in "${workers[@]}"; do on "$s" "touch $work/done" || echo "$s is gone"; done
   ;;
 
-*) echo "card, role, meet, stay, up, who, kill, off, cut, join or done?" >&2; exit 2 ;;
+*) echo "card, role, meet, stay, up, who, kill, off, cut, join, logs or done?" >&2; exit 2 ;;
 esac

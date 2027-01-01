@@ -71,6 +71,9 @@ jobs:
       - if: steps.role.outputs.name == 'ctl'
         name: Lose the worker that the gate is on
         run: pnpm tsx live/gate-worker.ts servers
+      - if: failure() && steps.role.outputs.name == 'ctl'
+        name: What Virtax said on each server
+        run: ./live/servers.sh logs
       - if: always() && steps.role.outputs.name == 'ctl'
         name: Let the workers go
         run: ./live/servers.sh done

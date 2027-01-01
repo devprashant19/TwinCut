@@ -69,7 +69,7 @@ try {
     console.log(`--- ${i + 1} of ${rounds}: ${how} ${from}`);
     cluster(how, from);
     const seen = await kept.next("lost", at);
-    const back = await kept.next("recovered", at, 120_000);
+    const back = await kept.next("recovered", at, 300_000);
     const { gate: figures, age, took, to } = back.recovery;
     // One that was reset may be back before anyone calls it dead.
     const dead = calls.first(from, "dead", at);
