@@ -442,6 +442,7 @@ export function TwinCutOscilloscope({ compact = false, seen = true }: { compact?
               <button
                 key={t.label}
                 type="button"
+                className="tc-tick"
                 onClick={() => {
                   setPlaying(false);
                   setProgress(t.pct);

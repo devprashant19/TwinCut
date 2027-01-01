@@ -53,7 +53,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
 
       {tab === "redis-full" && (
         <div style={{ display: "grid", gap: 12 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+          <div className="tc-stats" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 140px), 1fr))", gap: 10 }}>
             <div className="tc-card">
               <div className="s-label">Writes Told</div>
               <div style={{ fontSize: "clamp(20px, 5.2vw, 28px)", fontFamily: "var(--font-mono)", color: "var(--tc-neon)" }}>

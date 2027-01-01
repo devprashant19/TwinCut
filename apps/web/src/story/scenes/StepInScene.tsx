@@ -87,7 +87,7 @@ export function StepInScene() {
           </div>
         ))}
       </div>
-      <div className="tc-card" style={{ padding: 14, display: "grid", gap: 10 }}>
+      <div className="tc-card" style={{ padding: 14, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
         <div className="sc-head">
           <span>{seconds(all, 2)} in which clients waited, in a run with</span>
           <div className="segmented" role="tablist" aria-label="Recorded runs">

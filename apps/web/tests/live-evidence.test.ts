@@ -61,7 +61,14 @@ describe("the figures on the site are those of the recorded runs", () => {
 
   it("says of each safeguard what the run without it and the run with it showed", () => {
     const shown = LIVE_EVIDENCE.safeguards.rows.map((r) => [r.name, r.without, r.with]);
-    expect(shown).toEqual(rows(recorded("controls").results as Side[]).map(([name, , without, kept]) => [name, without, kept]));
+    expect(shown).toEqual(rows(recorded("controls").results as Side[]).map(([name, , , without, kept]) => [name, without, kept]));
     expect(shown.length).toBeGreaterThan(0);
+  });
+
+  it("says under each safeguard what came of it without that, and with it", () => {
+    const { rows } = LIVE_EVIDENCE.safeguards;
+    expect(rows).toHaveLength(4);
+    for (const { with: kept } of rows) expect(kept).toMatch(/nobody was told anything wrong$/);
+    expect(rows.filter(({ without }) => /gone|in the hands of someone else/.test(without))).toHaveLength(2);
   });
 });

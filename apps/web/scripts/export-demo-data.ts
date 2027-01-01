@@ -151,7 +151,7 @@ const bundle = {
   rewind,
   faults,
   software,
-  safeguards: { run: controls.run, commit: controls.commit, rows: rows(controls.results).map(([name, , without, kept]) => ({ name, without, with: kept })) },
+  safeguards: { run: controls.run, commit: controls.commit, rows: rows(controls.results).map(([name, , , without, kept]) => ({ name, without, with: kept })) },
   workers,
   speed,
   speedElsewhere,

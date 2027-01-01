@@ -384,3 +384,43 @@ select:focus-visible {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Phones. */
+@media (max-width: 640px) {
+  .tc-nav { padding: 10px 16px !important; gap: 10px !important; }
+  .tc-nav nav { order: 1; width: 100%; }
+  .tc-nav > a:first-child { min-height: 36px; }
+
+  /* A wide table moves under its first column. */
+  .tc-matrix { min-width: 0; font-size: 12.5px !important; }
+  .tc-matrix th,
+  .tc-matrix td { padding: 7px 8px; }
+  .tc-matrix:not(.tc-fits, .tc-stack) td.mono { white-space: nowrap; }
+  .tc-matrix:not(.tc-fits, .tc-stack) :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 92px;
+    overflow-wrap: normal;
+    word-break: normal;
+    background: var(--panel-2);
+  }
+  .tc-fits { table-layout: fixed; overflow-wrap: break-word; }
+  .tc-fits th:first-child { white-space: normal; }
+  .tc-matrix:not(.tc-fits, .tc-stack) th { overflow-wrap: normal; word-break: normal; }
+
+  /* Each row is a small card of its own. */
+  .tc-stack thead { display: none; }
+  .tc-stack tr { display: block; padding: 12px 0; border-top: 1px solid var(--line-2); }
+  .tc-stack td { display: block; padding: 3px 0; border: 0; }
+  .tc-stack td:first-child { font-size: 13.5px; font-weight: 600; }
+  .tc-stack td[data-label]::before { content: attr(data-label) ": "; color: var(--text-3); }
+
+  /* Three in two columns: the last one takes the whole row. */
+  .tc-stats > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+
+  .tc-tick { min-height: 36px; }
+  .btn-sm { min-height: 38px; }
+  .tc-pill select { min-height: 32px; }
+  label:has(> input[type="checkbox"]) { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+}

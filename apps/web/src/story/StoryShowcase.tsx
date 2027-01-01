@@ -707,7 +707,7 @@ then every point was refused`}</pre>
                     ))}
                   </div>
                   <div className="tc-card" style={{ padding: 14 }}>
-                    <table className="tc-matrix" style={{ minWidth: 0, fontSize: 13.5 }}>
+                    <table className="tc-matrix tc-fits" style={{ minWidth: 0, fontSize: 13.5 }}>
                       <thead>
                         <tr>
                           <th>Measured on Virtax</th>
