@@ -44,7 +44,7 @@ const KINDS: Record<string, Kind> = {
   "redis-tls": { software: "Redis 7.4 over TLS", image: "redis:7.4-alpine", speaks: "redis_tls", port: 6379, command: ["sh", "-c", tls], env: { PAIR: pair() }, cover: { port: 6379, opening: 4 }, because: "TLS begins with random numbers" },
   memcached: { software: "memcached 1.6, four threads", image: "memcached:1.6-alpine", speaks: "memcached", port: 11211, command: ["--", "memcached", "-t", "4"] },
   postgres: { software: "Postgres 17, with a password", image: "postgres:17-alpine", speaks: "postgres", port: 5432, command: [], env: { POSTGRES_PASSWORD: "secret" }, memory: 512, cover: { port: 5432 }, because: "gen_random_uuid() and clock_timestamp() in each answer, random numbers in the login" },
-  mariadb: { software: "MariaDB 11", image: "mariadb:11", speaks: "mysql", port: 3306, command: [], env: { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1", MARIADB_DATABASE: "test" }, memory: 768, cover: { port: 3306, opening: 3 }, because: "random numbers in the login" },
+  mariadb: { software: "MariaDB 11", image: "mariadb:11", speaks: "mysql", port: 3306, command: [], env: { MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1", MARIADB_DATABASE: "test" }, memory: 1024, cover: { port: 3306, opening: 3 }, because: "random numbers in the login" },
   mysql: { software: "MySQL 8.4", image: "mysql:8.4", speaks: "mysql", port: 3306, command: [], env: { MYSQL_ALLOW_EMPTY_PASSWORD: "1", MYSQL_DATABASE: "test" }, memory: 1024, cover: { port: 3306, opening: 3 }, because: "random numbers in the login" },
   mongo: { software: "MongoDB 7", image: "mongo:7", speaks: "mongo", port: 27017, command: [], memory: 1024 },
   node: { software: "Node.js 22, an HTTP server", image: "node:22-alpine", speaks: "http", port: 8080, command: ["node", "-e", shop], cover: { port: 8080 }, because: "randomUUID() and Date.now() in each answer" },
@@ -67,7 +67,11 @@ try {
       const at = machine.devices.find((d) => d.kind === "net")!.ip;
       const speak = (to: string, flags: string) => `PASSWORD=${env?.["POSTGRES_PASSWORD"] ?? ""} python3 /counts.py ${speaks} ${to}:${port} ${flags}`;
       const up = await cloud.sh(people, speak(at, "--wait 120"), 150);
-      if (up.code !== 0) throw new Error(`it does not answer: ${up.err.slice(-600)}`);
+      if (up.code !== 0) {
+        const { phase, ended } = await cloud.current(name);
+        console.log(`${name} is ${phase}`, ended ?? "", await cloud.said(name));
+        throw new Error(`it does not answer: ${up.err.slice(-600)}`);
+      }
       kept = await Watched.keep(cloud, name, { ports: [port], ...(cover ? { cover: [cover] } : {}) }, { every: 4000, keep: 3 });
       const load = cloud.sh(people, speak(kept.address, "--clients 4 --seconds 30 --rate 100"), 240);
       load.catch(() => undefined);

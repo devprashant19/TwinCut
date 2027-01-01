@@ -129,6 +129,13 @@ export class Cloud {
     console.log(`sysrq ${key}: ${said.trim()}`);
   }
 
+  /** The last that the machine's command wrote. */
+  async said(name: string): Promise<string> {
+    const text: string[] = [];
+    for await (const { line } of this.client.machine.logs(await this.current(name), { tail: 60 })) text.push(line);
+    return text.join("\n");
+  }
+
   async drop(name?: string): Promise<void> {
     for (const m of await this.client.machine.list({ labels: LABEL, ...(name ? { name } : {}) })) {
       if (m.phase !== "stopped") await this.client.machine.stop(m, { force: true, wait: true }).catch(() => undefined);
