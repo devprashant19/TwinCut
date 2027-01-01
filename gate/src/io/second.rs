@@ -105,7 +105,7 @@ impl Gate {
         if self.beside.as_ref().is_none_or(|b| b.probing.is_some()) {
             return Err("there is no second machine that keeps up".into());
         }
-        if let Err(why) = self.core.take_over() {
+        if let Err(why) = self.let_none_stand().and_then(|()| self.core.take_over()) {
             self.let_second_go(&why);
             return Err(why);
         }

@@ -138,7 +138,7 @@ impl Gate {
             return self.hands.let_go(cookie);
         }
         let mut s = Sock::named(fd, false, cookie);
-        s.reading = in_end.is_none();
+        (s.reading, s.ended) = (in_end.is_none(), in_end.is_some());
         self.far.insert(id, s);
         self.watch_far(id);
         let heard = self.core.conns.get(&id).map_or(0, Conn::heard_with_end);

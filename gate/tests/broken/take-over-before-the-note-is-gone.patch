@@ -1,0 +1,14 @@
+No other machine goes on while the disk says that the first one has everything.
+net: beside_noted
+
+--- a/src/io/second.rs
++++ b/src/io/second.rs
+@@ -105,7 +105,7 @@
+         if self.beside.as_ref().is_none_or(|b| b.probing.is_some()) {
+             return Err("there is no second machine that keeps up".into());
+         }
+-        if let Err(why) = self.let_none_stand().and_then(|()| self.core.take_over()) {
++        if let Err(why) = self.core.take_over() {
+             self.let_second_go(&why);
+             return Err(why);
+         }

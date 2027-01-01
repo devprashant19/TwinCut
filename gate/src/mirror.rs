@@ -414,6 +414,10 @@ fn attend(mut talk: Talk, h: &Hello, shelf: &Mutex<Shelf>) -> Result<()> {
         // The gate may already have passed on what follows from the log that was here before.
         if s.next == me && got >= h.size && (!s.complete || s.run != h.run || has >= s.has) {
             std::fs::rename(&new, &s.log)?;
+            if !s.complete {
+                // It may have been started again after the machine was. The next one started here can tell that it is complete.
+                s.belongs_to(h.gate)?;
+            }
             (s.now, s.next, s.complete, s.run) = (me, 0, true, h.run);
         }
         let place = if s.now == me { IN_PLACE } else { 0 };
@@ -906,6 +910,7 @@ mod tests {
         let mut m = gate(at, 1, true);
         m.send(&place.file("log", b"all of it"), 9, 9);
         until(&mut m, 9, |m| m.safe() == 9);
+        assert!(Shelf::open(place.0.join("mirror")).unwrap().complete, "one that is started now has all of it");
         assert!(take_over(at, &ours(), &place.0.join("new")).is_ok());
     }
 

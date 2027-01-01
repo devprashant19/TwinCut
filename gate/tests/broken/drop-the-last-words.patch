@@ -1,0 +1,14 @@
+What a client said before both directions ended is still for the machine, also when it is not its turn yet.
+net: last_words
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1046,7 +1046,7 @@
+             return Ok(());
+         }
+         let over = libc::EPOLLERR | libc::EPOLLHUP;
+-        if what & over == libc::EPOLLHUP && !s.reading && !s.ended {
++        if what & over == libc::EPOLLHUP && !s.reading && !s.ended && s.connecting {
+             // Both directions are over, and its last words are still in the socket: it waits for its turn with them. The
+             // kernel would go on saying so until then.
+             self.poll.forget(s.fd.as_raw_fd());

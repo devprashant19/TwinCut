@@ -779,6 +779,13 @@ impl Gate {
         }
     }
 
+    /// Waits until the disk no longer says that the machine has everything. Another one hears nothing new before that.
+    fn let_none_stand(&mut self) -> Result<(), String> {
+        let Some(standing) = &mut self.standing else { return Ok(()) };
+        standing.set(None);
+        standing.settle().map_err(|e| format!("the gate cannot write down that the machine is gone: {e}"))
+    }
+
     /// The machine may be lost. A copy that is lost before it caught up is no use to anyone.
     fn doubt(&mut self, why: String) {
         if self.core.state == State::Replaying { self.core.fall(why) } else { self.suspect = Some(why) }
@@ -1038,7 +1045,14 @@ impl Gate {
             self.watch_far(id);
             return Ok(());
         }
-        if what & (libc::EPOLLERR | libc::EPOLLHUP) != 0 && !s.reading {
+        let over = libc::EPOLLERR | libc::EPOLLHUP;
+        if what & over == libc::EPOLLHUP && !s.reading && !s.ended {
+            // Both directions are over, and its last words are still in the socket: it waits for its turn with them. The
+            // kernel would go on saying so until then.
+            self.poll.forget(s.fd.as_raw_fd());
+            return Ok(());
+        }
+        if what & over != 0 && !s.reading {
             // Both directions are over, or it broke off after its end.
             self.drop_far(id);
             self.core.far_broke(id);
@@ -1048,7 +1062,7 @@ impl Gate {
             s.flush();
             self.after_far_flush(id);
         }
-        if what & (libc::EPOLLIN | libc::EPOLLERR | libc::EPOLLHUP) != 0
+        if what & (libc::EPOLLIN | over) != 0
             && let Some(s) = self.far.get_mut(&id)
         {
             s.reading = false;
@@ -1065,6 +1079,7 @@ impl Gate {
         // It stays in the socket until it is in the log.
         match sys::peek(s.fd.as_raw_fd(), &mut self.buffer) {
             Ok(0) => {
+                s.ended = true;
                 self.core.far_ended(id);
                 self.close_far_if_over(id);
             }
@@ -1410,9 +1425,7 @@ impl Gate {
         self.settle_at(at)?;
         let ends = moved(self.ends_at.get(&point).cloned().unwrap_or_default(), at);
         self.failed = None;
-        if let Some(standing) = &mut self.standing {
-            standing.settle().map_err(|e| format!("the gate cannot write down that the machine is gone: {e}"))?;
-        }
+        self.let_none_stand()?;
         self.core.conns.keys().for_each(|id| _ = self.ends.remove(id));
         self.ends.extend(ends.iter().map(|(id, e)| (*id, *e)));
         self.write_ends()?;

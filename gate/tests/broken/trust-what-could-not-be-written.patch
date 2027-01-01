@@ -1,0 +1,18 @@
+What could not be written down is written again, and is not taken for done.
+
+--- a/src/standing.rs
++++ b/src/standing.rs
+@@ -42,12 +42,7 @@
+     pub fn settle(&mut self) -> Result<()> {
+         let died = |_| Err(Error::other("the thread that writes down where the machine is has died"));
+         let done = self.writes.take().map_or(Ok(()), |w| w.join().unwrap_or_else(died));
+-        self.failed |= done.is_err();
+-        if self.failed {
+-            write(&self.path, self.is)?;
+-            self.failed = false;
+-        }
+-        Ok(())
++        done
+     }
+ }
+ 

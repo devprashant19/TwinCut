@@ -157,7 +157,8 @@ impl Gate {
             a.know(ends, ends.first_in.wrapping_add(read as u32));
         }
         let mut s = Sock::named(fd, false, cookie);
-        s.reading = self.core.conns.get(&id).is_some_and(|c| c.in_end.is_none());
+        s.ended = self.core.conns.get(&id).is_none_or(|c| c.in_end.is_some());
+        s.reading = !s.ended;
         self.far.insert(id, s);
         self.watch_far(id);
         self.core.far_is_back(id, has);

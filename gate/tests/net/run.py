@@ -567,6 +567,14 @@ def cut_short(l):
     "a client breaks off right behind a large request that the machine has no time for yet: the machine gets all of it first"
     a, b = talk("INCR", "a"), talk("INCR", "a"); hear(a); hear(b); talk("SLEEP", 1500, s=a); time.sleep(.3); b.sendall(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$900000\r\n" + b"x" * 900_000 + b"\r\n"); time.sleep(.3); broken(b)
     hear(a); time.sleep(.3); talk("GET", "k", s=a); n = len(hear(a, b"x\r\n")); assert n == 900_011, n; assert hear(talk("CONNS", s=a)) == b":1\r\n"; return "900 kB"
+def last_words(l):
+    "the server has ended a connection, and its client says something more and ends too while it is not its turn, or while the machine is being brought back: the machine gets that"
+    a = talk("INCR", "a"); hear(a)
+    def ended(): s = talk("QUIT"); assert hear(s) == b"+OK\r\n" and s.recv(9) == b""; time.sleep(.2); return s
+    def last(s): s.sendall(talk_bytes("NOTE", "k")); s.shutdown(1); time.sleep(.2)
+    def noted(n): talk("GET", "k", s=a); got = hear(a, b"\n%d\r\n" % n); assert got == b"$1\r\n%d\r\n" % n, got
+    s = ended(); talk("SLEEP", 1000, s=a); time.sleep(.3); last(s); hear(a); time.sleep(.3); noted(1)
+    s = ended(); p = l.point(); l.die(); last(s); r = l.recover(p); assert r["state"] == "live", r; time.sleep(.3); noted(2); return "both"
 def urgent(l):
     "a client marks a byte of its request as urgent: the machine gets it in its place, and it counts after a loss too"
     s, ask, oob = talk("INCR", "a"), talk_bytes("INCR", "a"), 0; hear(s)
@@ -668,6 +676,12 @@ def beside_crash(l):
     l.clients(); time.sleep(1); l.beside(l.point()); l.in_step(); time.sleep(.5); l.machine.kill(); end = time.time() + 3
     while l.ctl("status")["state"] != "suspect": assert time.time() < end; time.sleep(.005)
     s = l.change(); assert s["state"] == "live", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, {s['recovery']}"
+def beside_noted(l):
+    "the disk goes on saying that the first machine has everything: the second one does not take its place, and no copy does, until that is gone"
+    l.clients(seconds=8); time.sleep(.8); p = l.point(); l.beside(p); l.in_step(); note = l.dir + "/log.machine"; end = time.time() + 3
+    while not os.path.exists(note): assert time.time() < end; time.sleep(.01)
+    os.remove(note); os.mkdir(note); l.die(); r = l.ctl("take-over"); assert "write down" in r.get("error", ""), r; r = l.ctl("restored", p); assert "write down" in r.get("error", ""), r
+    os.rmdir(note); s = l.recover(p); assert s["state"] == "live", s; v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes"
 def beside_quiet(l):
     "the first machine goes away without a word: with a second one in step, that is noticed much sooner"
     l.clients(); time.sleep(1); l.beside(l.point()); l.in_step(); time.sleep(.5)
@@ -840,11 +854,11 @@ from gate_lost import *
 from mirrored import *
 from met import *
 from healed import *
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], urgent=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], last_words=[], urgent=[], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], lives_on=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
-             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
+             beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_noted=["--log", "{dir}/log"], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
              held=["--cover", "6379"], redrawn=["--cover", "6379"], said_after=[], soon=["--cover", "6379"], soon_slow=["--cover", "6379", "--turns", "free"], soon_called=["--cover", "9001", "--turns", "free"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
 failed = 0
 for name in sys.argv[1:] or TESTS:

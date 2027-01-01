@@ -1,0 +1,13 @@
+A mirror that got the whole log after its machine was started again has it, also when it is started once more.
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -414,7 +414,7 @@
+         // The gate may already have passed on what follows from the log that was here before.
+         if s.next == me && got >= h.size && (!s.complete || s.run != h.run || has >= s.has) {
+             std::fs::rename(&new, &s.log)?;
+-            if !s.complete {
++            if !s.complete && s.gate == 0 {
+                 // It may have been started again after the machine was. The next one started here can tell that it is complete.
+                 s.belongs_to(h.gate)?;
+             }

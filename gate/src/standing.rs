@@ -17,11 +17,13 @@ pub struct Standing {
     is: Option<Machine>,
     /// Clients do not wait for the disk.
     writes: Option<JoinHandle<Result<()>>>,
+    /// The last time it could not be written, so the disk may say something else.
+    failed: bool,
 }
 
 impl Standing {
     pub fn new(log: &Path) -> Self {
-        Self { path: path(log), is: read(log), writes: None }
+        Self { path: path(log), is: read(log), writes: None, failed: false }
     }
 
     pub fn set(&mut self, is: Option<Machine>) {
@@ -36,11 +38,16 @@ impl Standing {
         }));
     }
 
-    /// Waits until the disk has it.
+    /// Waits until the disk has it. What could not be written is tried once more.
     pub fn settle(&mut self) -> Result<()> {
-        self.writes
-            .take()
-            .map_or(Ok(()), |w| w.join().unwrap_or_else(|_| Err(Error::other("the thread that writes down where the machine is has died"))))
+        let died = |_| Err(Error::other("the thread that writes down where the machine is has died"));
+        let done = self.writes.take().map_or(Ok(()), |w| w.join().unwrap_or_else(died));
+        self.failed |= done.is_err();
+        if self.failed {
+            write(&self.path, self.is)?;
+            self.failed = false;
+        }
+        Ok(())
     }
 }
 
@@ -99,6 +106,15 @@ mod tests {
         next.set(None);
         next.settle().unwrap();
         assert_eq!(read(&log), None);
+        // What could not be written is not taken for written the next time.
+        std::fs::create_dir(path(&log)).unwrap();
+        next.set(Some(it));
+        assert!(next.settle().is_err());
+        next.set(Some(it));
+        assert!(next.settle().is_err());
+        std::fs::remove_dir(path(&log)).unwrap();
+        next.settle().unwrap();
+        assert_eq!(read(&log), Some(it));
         std::fs::write(path(&log), "10.0.0.7 5").unwrap();
         assert_eq!(read(&log), None, "half of it says nothing");
         std::fs::remove_dir_all(dir).unwrap();
