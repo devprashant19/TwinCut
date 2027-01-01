@@ -28,6 +28,9 @@ export interface Verdict {
   readonly wrong: Readonly<Record<string, number>>;
 }
 
+/** While a point is taken of it, a machine is paused, and takes no command: nothing of one that it refused then was done. */
+const isPaused = (error: unknown): boolean => failed(error) && "phase" in error.failure && error.failure.phase === "paused";
+
 export class Cloud {
   private constructor(
     readonly client: Client,
@@ -74,9 +77,7 @@ export class Cloud {
         const r = await this.client.machine.exec(machine, ["sh", "-c", command], timeout ? { timeout } : {});
         return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
       } catch (error) {
-        // While a point is taken of it, a machine is paused, and takes no command: nothing of this one was done.
-        const paused = failed(error) && "phase" in error.failure && error.failure.phase === "paused";
-        if (!paused || Date.now() > end) throw error;
+        if (!isPaused(error) || Date.now() > end) throw error;
         console.log(`paused, so it took no command: ${command.slice(0, 60)}`);
       }
     }
@@ -133,15 +134,17 @@ export class Cloud {
   }
 
   private async sysrq(machine: MachineId, key: string): Promise<void> {
-    // A machine that has just come back may not take a command yet. Then nothing would happen to it.
     for (const end = Date.now() + 10_000; ; await sleep(100)) {
-      const ready = await this.client.machine.exec(machine, ["true"], { timeout: 2 }).then((r) => r.code === 0, () => false);
-      if (ready) break;
       if (Date.now() > end) throw new Error(`${machine} takes no commands`);
+      // A machine that has just come back may not take a command yet. Then nothing would happen to it.
+      const ready = await this.client.machine.exec(machine, ["true"], { timeout: 2 }).then((r) => r.code === 0, () => false);
+      if (!ready) continue;
+      // It is gone before it can say how that went.
+      const said = await this.client.machine.exec(machine, ["sh", "-c", `echo ${key} >/proc/sysrq-trigger`], { timeout: 3 }).then((r) => `code ${r.code} ${Buffer.from(r.errors).toString()}`, (error: unknown) => (isPaused(error) ? undefined : String(error)));
+      if (said === undefined) continue;
+      console.log(`sysrq ${key}: ${said.trim()}`);
+      return;
     }
-    // It is gone before it can say how that went.
-    const said = await this.client.machine.exec(machine, ["sh", "-c", `echo ${key} >/proc/sysrq-trigger`], { timeout: 3 }).then((r) => `code ${r.code} ${Buffer.from(r.errors).toString()}`, String);
-    console.log(`sysrq ${key}: ${said.trim()}`);
   }
 
   /** What there is in the cluster, to find out why something failed. */
