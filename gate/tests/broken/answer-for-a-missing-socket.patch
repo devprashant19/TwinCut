@@ -3,13 +3,13 @@ net: under_load many_deaths
 
 --- a/src/sys.rs
 +++ b/src/sys.rs
-@@ -567,6 +567,9 @@
+@@ -671,6 +671,9 @@
  /// Lets only marked packets out to the machine. Its kernel would otherwise hear a reset for every
  /// packet it sends while its connection has no socket here.
  pub fn guard(machine: Ipv4Addr) -> Result<()> {
 +    if !machine.is_unspecified() {
 +        return Ok(());
 +    }
-     const DST: u16 = 1;
      const FWMARK: u16 = 10;
      let route = Netlink::open(libc::NETLINK_ROUTE)?;
+     route.add(libc::RTM_NEWRULE, &rule((0, 0), libc::RT_TABLE_MAIN, 100, &[attr(FWMARK, &MARK.to_ne_bytes())]))?;

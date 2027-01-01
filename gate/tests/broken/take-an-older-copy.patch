@@ -2,12 +2,12 @@ A copy that has read or said less than was certain at its point is refused.
 
 --- a/src/core.rs
 +++ b/src/core.rs
-@@ -1771,7 +1771,7 @@
-                             ));
+@@ -2087,7 +2087,7 @@
                          }
                          let (heard, said) = had.get(id).copied().unwrap_or_default();
+                         let said = said.max(p.said.get(id).copied());
 -                        if heard.is_some_and(|n| *read < n) || said.is_some_and(|n| *written < n) {
 +                        if false {
                              return Err(format!("connection {id}: read {read} and written {written}, so the copy is older than {name}"));
                          }
-                         Place {
+                         // What it has said since the capture was not taken by anyone yet, and it says that again.
