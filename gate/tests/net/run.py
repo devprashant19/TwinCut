@@ -612,12 +612,7 @@ def disk_held(l):
         assert trace(SEIZE, disk, None, None) == 0 and trace(INTERRUPT, disk, None, None) == 0, ctypes.get_errno(); os.waitpid(disk, ANY_THREAD)
         # It has to be where it waits for work. Right after its last work it still has the lock, and no disk ever stops it there.
         call = open(f"/proc/{its}/task/{disk}/syscall").read().split(); waits = call[0] == str(FUTEX) and int(call[2], 16) & 127 == WAIT
-<<<<<<< HEAD
-        if not waits: print('STOPPED-ELSEWHERE', call[:4], flush=True)
-        if waits or os.environ.get('OLD'): break
-=======
         if waits: break
->>>>>>> stitch
         trace(DETACH, disk, None, None); time.sleep(.01)
     try: yield
     finally: trace(DETACH, disk, None, None)
