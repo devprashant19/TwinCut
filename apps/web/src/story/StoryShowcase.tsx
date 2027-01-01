@@ -169,7 +169,11 @@ export function StoryShowcase() {
 
     let gl: TwinCutStageGL | null = null;
     if (canvasRef.current) {
-      gl = new TwinCutStageGL(canvasRef.current, reduced);
+      try {
+        gl = new TwinCutStageGL(canvasRef.current, reduced);
+      } catch {
+        // Not every browser can draw it. The page says the same without what is behind it.
+      }
     }
 
     // Lagging custom cursor orb on desktop fine pointers
