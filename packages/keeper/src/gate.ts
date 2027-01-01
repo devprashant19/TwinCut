@@ -393,14 +393,17 @@ export class Gate {
     }
   }
 
-  /** A worker that is gone does not even say that. */
+  /** A worker that is gone does not even say that, and a machine that has just ended only refuses. */
   private async unlessLost<T>(answer: Promise<T>): Promise<T> {
     if (!this.mirrored) return answer;
+    const sure = answer.catch(async (error: unknown) => {
+      throw (await this.gone().catch(() => false)) ? new GateLost(`the gate's machine is lost: ${reason(error)}`) : error;
+    });
     let timer: NodeJS.Timeout | undefined;
     const lost = new Promise<never>((_, reject) => {
       timer = setInterval(() => void this.gone().then((gone) => gone && reject(new GateLost("the gate's worker is gone")), () => undefined), LOST_MS);
     });
-    return Promise.race([answer, lost]).finally(() => clearInterval(timer));
+    return Promise.race([sure, lost]).finally(() => clearInterval(timer));
   }
 
   command(...words: string[]): Promise<GateStatus> {

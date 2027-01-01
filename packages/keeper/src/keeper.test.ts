@@ -1244,6 +1244,23 @@ describe("keeper", () => {
       expect(named("second-gone")).toEqual([]);
     }, 20_000);
 
+    it("makes another gate also when the last one is lost between two questions", async () => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        const exec = client.machine.exec.bind(client.machine);
+        const asked = vi.spyOn(client.machine, "exec").mockImplementation(async (machine, words, how) => {
+          if (words[2] === "hold") {
+            asked.mockRestore();
+            await loseWorker("worker-2");
+          }
+          return exec(machine, words, how);
+        });
+        await until(() => named("recovered").length === 1);
+      });
+      expect(named("gate-lost")).toHaveLength(1);
+    });
+
     it("goes on without a mirror that is gone, and then has another one", async () => {
       anotherWorker("worker-3");
       const keeper = await protect();
