@@ -137,7 +137,7 @@ The containers above share a kernel, a processor and a cable. So we did it again
 | two | eastus2 | INTEL(R) XEON(R) PLATINUM 8573C | ctl 6 ms, one 11 ms, three 6 ms |
 | three | eastus | Intel(R) Xeon(R) 6973P-C | ctl 2 ms, one 16 ms, two 6 ms |
 
-Virtax calls a server dead after 30 s here, as it does unless you say otherwise. We took the server away that the machine was on:
+Virtax calls a server dead after 30 s here, as it does unless you say otherwise. In an earlier run three servers were reset instead, and one of them never started again, so here they are cut off. We took the server away that the machine was on:
 
 | What happened to the server | The machine was on | It came back on | after | from a point that was |
 | --- | --- | --- | ---: | ---: |

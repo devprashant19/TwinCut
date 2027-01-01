@@ -70,8 +70,22 @@ try {
     }
     Object.assign(round, calls.dead(from, at));
     await kept.next("point", back.at);
-    // It is beside the gate now, and nobody takes that server away.
-    if (to === gate) break;
+    // It is beside the gate now, and nobody takes that server away. So the machine alone is, and its copy has to go elsewhere.
+    if (to === gate && i < rounds - 1) {
+      await node.exclude(gate);
+      await sleep(1000);
+      const then = Date.now();
+      console.log(`--- the machine on ${gate} is removed`);
+      await cloud.lose("redis", "removed");
+      const noticed = await kept.next("lost", then, 120_000);
+      const again = await kept.next("recovered", then, 300_000);
+      const { gate: counted, age: since, took: times, to: there } = again.recovery;
+      if (there === gate) throw new Error(`the machine came back on ${there}, which takes no more`);
+      const alone = { ...round, how: "stayed, and the machine was removed", why: noticed.why, from: gate, to: there, noticed_ms: noticed.at - then, back_ms: again.at - then, point_age_ms: since, refused_first: kept.refused(then), too_far_first: 0, ...counted, took: times };
+      lost.push(alone);
+      await node.include(gate);
+      await kept.next("point", again.at);
+    }
     if (standby) await kept.next("second", back.at, 120_000);
   }
   await sleep(3000);

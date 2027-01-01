@@ -289,7 +289,7 @@ ${table(
   separate.servers.map((w) => [w.name, w.place, w.processor, Object.entries(w.round_trip_ms).map(([to, ms]) => `${to} ${ms.toFixed(0)} ms`).join(", ")]),
 )}
 
-Virtax calls a server dead after ${separate.dead_after_s} s here, as it does unless you say otherwise. We took the server away that the machine was on:
+Virtax calls a server dead after ${separate.dead_after_s} s here, as it does unless you say otherwise. In an earlier run three servers were reset instead, and one of them never started again, so here they are cut off. We took the server away that the machine was on:
 
 ${table(
   ["What happened to the server", "The machine was on", "It came back on", "after", "from a point that was"],
