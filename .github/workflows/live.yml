@@ -38,6 +38,9 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
           df -h / | tail -1
       - name: Install Virtax on this runner
+        env:
+          # Each loss and each point leaves some of the pool behind for good.
+          VIRTAX_POOL: ${{ startsWith(matrix.test, 'rounds 300') && '96GiB' || '64GiB' }}
         run: ./live/${{ (startsWith(matrix.test, 'workers') || startsWith(matrix.test, 'gates') || startsWith(matrix.test, 'inside') || endsWith(matrix.test, 'mirror') || matrix.test == 'gate-worker') && 'cluster.sh up' || 'install.sh' }}
       - name: Run it
         run: |

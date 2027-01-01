@@ -4,6 +4,7 @@ set -euo pipefail
 version=${VIRTAX_VERSION:-0.1.30}
 base=https://storage.googleapis.com/virtax-releases
 work=${VIRTAX_WORK:-$HOME/virtax-node}
+pool=${VIRTAX_POOL:-64GiB}
 
 [ -e /dev/kvm ] || { echo "this host has no /dev/kvm" >&2; exit 1; }
 echo "kernel $(uname -r), $(nproc) processors, $(free -m | awk '/^Mem/{print $2}') MiB"
@@ -29,7 +30,7 @@ grep " $installer\$" SHA256SUMS | sha256sum -c -
 chmod +x "$installer"
 [ -f cluster.toml ] || "./$installer" init --example single-node
 sed -i -E -e "s/^version = .*/version = \"$version\"/" -e "s/^ssh = .*/ssh = \"$USER@$addr\"/" \
-  -e "s/^outside = .*/outside = \"$card\"/" -e "/^#/! s/192\.0\.2\.10/$addr/g" cluster.toml
+  -e "s/^outside = .*/outside = \"$card\"/" -e "/^#/! s/192\.0\.2\.10/$addr/g" -e "s/^size = .*/size = \"$pool\"/" cluster.toml
 "./$installer" up cluster.toml
 curl -fsSL --retry 3 "$base/install-vx.sh" | VIRTAX_VERSION=$version sh
 

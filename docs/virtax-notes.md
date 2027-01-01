@@ -96,9 +96,17 @@ In [a run that lost three workers in turn](https://github.com/devprashant19/Twin
 
 *What TwinCut does:* the gate lets go of an address as soon as none of its machines has it, and the keeper names each address before a copy starts there.
 
+## 14. What points leave behind fills the pool
+
+A point freezes what was written to the machine's disk since the last one, and such pieces are not put together again ([#3053](https://github.com/boxd-sh/virtax/issues/3053)). We met it from the far end. On 0.1.30, with a pool of 64 GiB, a machine that we lost again and again came back [284 times](https://github.com/devprashant19/TwinCut/actions/runs/53157311922) in one run and [271 times](https://github.com/devprashant19/TwinCut/actions/runs/53153712422) in another. Each copy writes to its disk as it starts, and each point after that kept its places. Then the pool had 15.8 GiB free, under the 16 GiB that it keeps for what is new. A disk that is there already cannot write then, so a copy could not go on, and a point was never ready. Nothing that clients had been told was lost.
+
+*What TwinCut does:* it looks at the pool and takes points less often once little is left ([The keeper](how-it-works.md#the-keeper)). A point that does not get ready is given up. The test that loses a machine 300 times has a larger pool.
+
+*What would help:* what is planned already, disk layers that are merged as those of memory are.
+
 ## What we did not have to work around
 
-- **Points of a running machine are cheap.** Most of our tests take one every four seconds, under load.
+- **Points of a running machine take little time.** Most of our tests take one every four seconds, under load.
 - **A copy is the same machine.** In all the bytes that were compared, no copy of software that behaves the same way each time ever said something else.
 - **A point can be read on every worker** as soon as it is ready. Losing a worker needs nothing special but the address.
 - **Labels are enough to keep state in.** A keeper that starts anew finds its machines, points and settings by them, and needs no database.

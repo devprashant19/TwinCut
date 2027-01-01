@@ -442,6 +442,8 @@ export function inWords(e: KeeperEvent): string {
       return `point ${e.point}, ready after ${e.ready} ms`;
     case "no-point":
       return `no point this time: ${e.why}`;
+    case "little-room":
+      return `the cluster's storage pool is filling up: ${(e.left / 2 ** 30).toFixed(1)} GiB are left for machines to write to. Points are ${(e.every / 1000).toFixed(0)} s apart now, so that they do not use it up. A machine that writes to its disk leaves some of it with every point, and only its removal gives that back, so give the cluster a larger pool`;
     case "lost":
       return `LOST: ${e.why}${e.why === "the machine stopped" ? ". Was that you? It comes back all the same: pause it, or unkeep it first" : ""}`;
     case "cut":

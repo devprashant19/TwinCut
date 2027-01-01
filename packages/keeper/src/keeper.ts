@@ -3,6 +3,7 @@ import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, inside, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
+import { Room } from "./room.js";
 import { isAway, isUnknown, passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
 import { mask, Second, type SecondEvent } from "./second.js";
@@ -54,6 +55,8 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "protected"; readonly address: string; readonly machine: string }
   | { readonly what: "point"; readonly point: string; readonly answered: number; readonly ready: number }
   | { readonly what: "no-point"; readonly why: string }
+  /** The cluster's storage pool is filling up and has `left` bytes for machines to write to. Points are now `every` milliseconds apart. */
+  | { readonly what: "little-room"; readonly left: number; readonly every: number }
   | { readonly what: "lost"; readonly why: string }
   | { readonly what: "cut"; readonly why: string }
   | { readonly what: "waiting"; readonly why: string }
@@ -106,6 +109,9 @@ const NEVER_READY_MS = 30_000;
 const MANY_TIMES = 20;
 /** The same for the first one, which has all of the machine's memory. */
 const FIRST_NEVER_READY_MS = 600_000;
+
+/** With little room in the pool, this much of the log may be newer than the newest point. */
+const NEARLY_FULL = 0.7;
 
 /** An address that is free this soon is worth the wait: the machine keeps it then. */
 const FREE_SOON_MS = 250;
@@ -169,6 +175,7 @@ export class Keeper {
   private pace = CAREFUL;
   /** How long the last point took until it was ready. */
   private tookReady = 0;
+  private readonly room: Room;
   /** How many points in a row were not ready in time. */
   private unready = 0;
   private pruned = 0;
@@ -227,6 +234,7 @@ export class Keeper {
     this.every = options.every ?? 30_000;
     this.pauses = options.pause ?? 3_000;
     this.keep = Math.max(1, options.keep ?? 3);
+    this.room = new Room(client, (left, times) => this.tell({ what: "little-room", left, every: Math.round(this.every * times) }));
     this.seat = new Seat(client, kept);
     this.wearer = new Second(client, () => this.gate, this.id, (event) => this.tell(event));
     this.second = options.standby ? this.wearer : undefined;
@@ -504,16 +512,18 @@ export class Keeper {
 
   /**
    * When the next point is due: at once while clients wait for one, and sooner when a copy would have much to catch up
-   * with or when the log fills up, as the gate gives points up once it is full.
+   * with or when the log fills up, as the gate gives points up once it is full. When the pool has little room, all of that
+   * can wait for longer, but for those clients.
    */
   private due({ log, points, held, behind }: GateStatus): number {
     if (held > 0) return 0;
     // A machine that is busy with its points has no time for its clients.
-    if ((behind ?? 0) * this.pace > this.pauses) return Math.min(this.nextPoint, this.lastPoint + 4 * this.tookReady);
+    const { times } = this.room;
+    if ((behind ?? 0) * this.pace > this.pauses * times) return Math.min(this.nextPoint, this.lastPoint + 4 * this.tookReady);
     const newest = points.findLast((p) => p.ready);
     // How much of the log is newer than that.
     const since = newest ? (log.bytes * (log.end - newest.low)) / Math.max(1, log.end - log.first) : Infinity;
-    const soon = since > log.limit / (this.keep + 1);
+    const soon = since > (times > 1 ? NEARLY_FULL * log.limit : log.limit / (this.keep + 1));
     return soon ? Math.min(this.nextPoint, this.lastPoint + 1000) : this.nextPoint;
   }
 
@@ -783,7 +793,7 @@ export class Keeper {
 
   private async capture(): Promise<string | undefined> {
     this.lastPoint = Date.now();
-    this.nextPoint = this.lastPoint + this.every;
+    this.nextPoint = this.lastPoint + this.every * this.room.times;
     const machine = await this.seat.taken();
     if (!machine) return undefined;
     const name = pointName(this.kept.name, ++this.taken);
@@ -797,6 +807,7 @@ export class Keeper {
       await this.gate.command("mark-end", name);
       this.tookReady = Math.round(performance.now() - began);
       this.unready = 0;
+      this.room.look();
       this.tell({ what: "point", point: name, answered: Math.round(answered), ready: this.tookReady });
       return name;
     } catch (error) {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, VirtaxError, type Arrival, type Client, type CreateMachine, type DiskId, type Machine, type NetworkId, type OciMachine, type Waiting } from "virtax";
 import { control, type Control, type FakeEntry, type FakeExec, type FakeRan } from "virtax/testing";
-import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, WAS, type Audit, type KeeperEvent, type KeeperOptions, type Lived, type Looked, type Moment } from "./testing.js";
+import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, Room, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, WAS, type Audit, type KeeperEvent, type KeeperOptions, type Lived, type Looked, type Moment } from "./testing.js";
 
 /** How far the gate's clock is from the one here. */
 const AHEAD = -1_000_000;
@@ -1044,6 +1044,68 @@ describe("keeper", () => {
     const left = (await client.point.list()).map((p) => p.name);
     expect(stuck.filter((name) => left.includes(name) || gate.points.includes(name))).toEqual([]);
   }, 30_000);
+
+  describe("when the storage pool fills up", () => {
+    const GIB = 2 ** 30;
+    /** A pool of 64 GiB, of which 16 are kept for what is new. */
+    const filled = (used: () => number) => vi.spyOn(client.cluster, "pool").mockImplementation(async () => ({ volumes: [{ volume: "one", size: 64 * GIB, used: used() * GIB, handed: 0, by: [] }], reserve: 16 * GIB }));
+    /** What the keeper did in this many seconds of a clock that runs ahead. */
+    const after = async (keeper: Keeper, seconds: number) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      events = [];
+      try {
+        await during(keeper, async () => {
+          for (let n = 0; n < seconds; n += 2) {
+            vi.advanceTimersByTime(2_000);
+            await new Promise((r) => setTimeout(r, 25));
+            keeper["raise"]();
+          }
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    };
+
+    it("takes points as often as it was told while there is plenty", async () => {
+      filled(() => 30);
+      await after(await Keeper.protect(client, "redis", program, { ...options, every: 10_000 }), 200);
+      expect(named("point").length).toBeGreaterThan(12);
+      expect(named("little-room")).toEqual([]);
+    });
+
+    it("takes them less often, and says so", async () => {
+      filled(() => 42);
+      const keeper = await Keeper.protect(client, "redis", program, { ...options, every: 10_000 });
+      await until(() => named("little-room").length === 1);
+      expect(named("little-room")).toMatchObject([{ left: 6 * GIB, every: 40_000 }]);
+      await after(keeper, 200);
+      expect(named("point").length).toBeGreaterThan(2);
+      expect(named("point").length).toBeLessThan(7);
+      expect(named("little-room")).toEqual([]);
+    });
+
+    it("makes the last quarter, which would be gone in 48 minutes, last for most of a day", async () => {
+      let [used, hours] = [36, 0];
+      filled(() => used);
+      const said: number[] = [];
+      const room = new Room(client, (_, times) => void said.push(times));
+      // Each point takes two places of 64 MiB, and one is due every 30 seconds.
+      for (; used < 48; used += 0.125) {
+        room["asked"] = 0;
+        room.look();
+        await new Promise((r) => setImmediate(r));
+        hours += (30 * room.times) / 3600;
+      }
+      expect(hours).toBeGreaterThan(20);
+      expect(said.length).toBeLessThan(10);
+    });
+
+    it("goes on when the pool cannot be asked", async () => {
+      vi.spyOn(client.cluster, "pool").mockRejectedValue(new Error("this key may not"));
+      await after(await Keeper.protect(client, "redis", program, { ...options, every: 10_000 }), 100);
+      expect(named("point").length).toBeGreaterThan(5);
+    });
+  });
 
   it("takes everything of its own away again", async () => {
     await protect();
