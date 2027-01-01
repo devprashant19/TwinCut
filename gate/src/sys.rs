@@ -104,24 +104,34 @@ pub fn listen(at: Addr, marked: bool) -> Result<OwnedFd> {
     Ok(fd)
 }
 
-/// Lets a listener not even see what comes from this address, or everything again. Its kernel would answer a
-/// packet of a connection that has no socket yet with a reset, and that one is marked.
-pub fn turn_deaf(listener: RawFd, to: Option<Ipv4Addr>) -> Result<()> {
-    let Some(from) = to else {
-        return match set(listener, libc::SOL_SOCKET, libc::SO_DETACH_FILTER, &0i32) {
+/// Chooses what a socket does not even see. A listener may be deaf to everything from one address: its kernel would
+/// answer a packet of a connection that has no socket yet with a reset, and that one is marked. And a socket may be
+/// told to take nothing more: it still hears what the other side has received, and no byte and no end beside that. So
+/// its kernel acknowledges nothing more either, and the other side keeps what it says.
+pub fn sift(fd: RawFd, deaf_to: Option<Ipv4Addr>, takes_nothing: bool) -> Result<()> {
+    if deaf_to.is_none() && !takes_nothing {
+        return match set(fd, libc::SOL_SOCKET, libc::SO_DETACH_FILTER, &0i32) {
             Err(e) if e.raw_os_error() != Some(libc::ENOENT) => Err(e),
             _ => Ok(()),
         };
-    };
-    const LOAD: u16 = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
-    const IS: u16 = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
-    const TAKE: u16 = (libc::BPF_RET | libc::BPF_K) as u16;
-    // From the start of the network header.
-    let source = (libc::SKF_NET_OFF + 12) as u32;
-    let step = |code, jf, k| libc::sock_filter { code, jt: 0, jf, k };
-    let mut steps = [step(LOAD, 0, source), step(IS, 1, u32::from(from)), step(TAKE, 0, 0), step(TAKE, 0, u32::MAX)];
+    }
+    let step = |code: u32, jf, k| libc::sock_filter { code: code as u16, jt: 0, jf, k };
+    let take = |n| step(libc::BPF_RET | libc::BPF_K, 0, n);
+    let mut steps = Vec::new();
+    if let Some(from) = deaf_to {
+        // From the start of the network header.
+        let source = (libc::SKF_NET_OFF + 12) as u32;
+        steps.push(step(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, source));
+        steps.extend([step(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 1, from.into()), take(0)]);
+    }
+    if takes_nothing {
+        steps.push(step(libc::BPF_LD | libc::BPF_B | libc::BPF_ABS, 0, 13));
+        steps.extend([step(libc::BPF_JMP | libc::BPF_JSET | libc::BPF_K, 1, FIN.into()), take(0)]);
+    }
+    // The kernel leaves the whole header in any case.
+    steps.push(take(if takes_nothing { 1 } else { u32::MAX }));
     let program = libc::sock_fprog { len: steps.len() as u16, filter: steps.as_mut_ptr() };
-    set(listener, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)
+    set(fd, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)
 }
 
 /// Starts to connect, from this address if one is given. The socket turns writable once it is known how that went.
@@ -453,6 +463,9 @@ pub const ACK: u8 = 16;
 /// A socket that sees every TCP packet that arrives, and sends ones we write ourselves.
 pub struct Prober(OwnedFd);
 
+/// The window that a packet made here states. The kernel states the right one with its next packet.
+const ROOM: u16 = 1024;
+
 /// What a kernel says of one connection when it is asked.
 #[derive(Clone, Copy, Debug)]
 pub struct Said {
@@ -528,7 +541,18 @@ impl Prober {
         self.send(e.us, e.them, e.first_out.wrapping_add(sent as u32), e.first_in.wrapping_add(received as u32), ACK, 0)
     }
 
+    /// Tells the other side how much was received, and that there is room for more, or none.
+    pub fn leave_room(&self, e: &Ends, sent: u64, received: u64, room: bool) -> Result<()> {
+        let (seq, ack) = (e.first_out.wrapping_add(sent as u32), e.first_in.wrapping_add(received as u32));
+        self.speak(e.us, e.them, seq, ack, ACK, 0, if room { ROOM } else { 0 })
+    }
+
     pub fn send(&self, us: Addr, them: Addr, seq: u32, ack: u32, flags: u8, bytes: usize) -> Result<()> {
+        self.speak(us, them, seq, ack, flags, bytes, ROOM)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn speak(&self, us: Addr, them: Addr, seq: u32, ack: u32, flags: u8, bytes: usize, room: u16) -> Result<()> {
         let mut p = [0u8; 21];
         let p = &mut p[..20 + bytes];
         p[0..2].copy_from_slice(&us.port.to_be_bytes());
@@ -537,7 +561,7 @@ impl Prober {
         p[8..12].copy_from_slice(&ack.to_be_bytes());
         p[12] = 5 << 4;
         p[13] = flags;
-        p[14..16].copy_from_slice(&1024u16.to_be_bytes());
+        p[14..16].copy_from_slice(&room.to_be_bytes());
         sum_up(us.ip, them.ip, p);
         let to = Addr { port: 0, ..them }.raw();
         // SAFETY: buffer and address are live.
@@ -647,11 +671,20 @@ pub fn distance(number: u32, first: u32, near: u64) -> i128 {
 /// Lets only marked packets out to the machine. Its kernel would otherwise hear a reset for every
 /// packet it sends while its connection has no socket here.
 pub fn guard(machine: Ipv4Addr) -> Result<()> {
-    const DST: u16 = 1;
     const FWMARK: u16 = 10;
     let route = Netlink::open(libc::NETLINK_ROUTE)?;
     route.add(libc::RTM_NEWRULE, &rule((0, 0), libc::RT_TABLE_MAIN, 100, &[attr(FWMARK, &MARK.to_ne_bytes())]))?;
-    route.add(libc::RTM_NEWRULE, &rule((32, 0), 0, 200, &[attr(DST, &machine.octets())]))
+    route.add(libc::RTM_NEWRULE, &no_way_to(machine))
+}
+
+fn no_way_to(machine: Ipv4Addr) -> Vec<u8> {
+    const DST: u16 = 1;
+    rule((32, 0), 0, 200, &[attr(DST, &machine.octets())])
+}
+
+/// Takes that back. The machine is not there any more, and the next one that gets this address may be a client.
+pub fn unguard(machine: Ipv4Addr) -> Result<()> {
+    Netlink::open(libc::NETLINK_ROUTE)?.change(libc::RTM_DELRULE, 0, &no_way_to(machine))
 }
 
 /// Settings the gate relies on. A restored machine's clock is behind, so connections to it carry no

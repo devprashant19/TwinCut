@@ -255,6 +255,13 @@ impl Queue {
         (self.loose, self.answered) = (clients.map(|id| (id, (end, false))).collect(), 0);
     }
 
+    /// So much time went by in which these could not get on.
+    pub fn stand_still(&mut self, passed: u64, these: impl Fn(Id) -> bool) {
+        for (_, g) in self.given.iter_mut().filter(|(id, _)| these(**id)) {
+            (g.since, g.until) = (g.since + passed, g.until + passed);
+        }
+    }
+
     /// While there was no machine, no time went by for them.
     pub fn restart(&mut self, now: u64, until: u64) {
         for g in self.given.values_mut() {

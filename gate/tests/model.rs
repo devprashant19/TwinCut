@@ -50,6 +50,13 @@ struct Socket {
     said: u32,
 }
 
+impl Socket {
+    /// What its kernel says it will say next: after the bytes, and one more for the end.
+    fn stands_at(&self) -> u64 {
+        self.written + u64::from(self.end_sent)
+    }
+}
+
 /// Counts orders. `add` answers with the shared count; `pay` asks the service first; `quit` ends.
 #[derive(Clone, Default)]
 struct Machine {
@@ -199,6 +206,9 @@ struct World {
     charges: Vec<String>,
     points: Vec<(String, Option<Machine>)>,
     copies: BTreeMap<String, Machine>,
+    /// Where the machine was when the newest point was begun, and from whom nothing is taken until it is ready.
+    stood: BTreeMap<Id, u64>,
+    hushed: BTreeSet<Id>,
     now: u64,
     deaths: u64,
     cuts: u64,
@@ -254,6 +264,8 @@ impl World {
             charges: Vec::new(),
             points: Vec::new(),
             copies: BTreeMap::new(),
+            stood: BTreeMap::new(),
+            hushed: BTreeSet::new(),
             now: 0,
             deaths: 0,
             cuts: 0,
@@ -625,8 +637,8 @@ impl World {
         if self.core.state == State::Live && std::mem::take(&mut self.turn_is_back) {
             self.idle = true;
         }
-        // Nobody waits that long for a copy that is about to say something.
-        let idle = self.core.state == State::Live && std::mem::take(&mut self.idle);
+        // Nobody waits that long for a copy that is about to say something, and no time counts in which nobody is heard.
+        let idle = self.core.state == State::Live && !self.core.window_open() && std::mem::take(&mut self.idle);
         self.now += self.rng.below(3) + if idle { PATIENCE } else { 0 };
         if self.core.is_trying() && self.core.cursor() == self.core.end() && self.rng.chance(2) {
             self.now = self.core.next_tick().unwrap_or(0).max(self.now);
@@ -720,8 +732,16 @@ impl World {
                         if self.arrived.values().any(|bytes| !bytes.is_empty()) {
                             self.core.is_ahead(&name);
                         }
+                        let mut said = self.stands_at();
+                        self.hushed.extend(said.keys().filter(|id| !self.stood.contains_key(*id) && self.core.is_hushed(**id)));
+                        said.retain(|id, at| self.hushed.contains(id) || self.stood.get(id) == Some(at));
+                        // It is where the capture found it, whenever that was.
+                        let taken = taken.unwrap();
+                        said.iter()
+                            .for_each(|(id, at)| assert_eq!(*at, taken.sockets.get(id).map_or(0, Socket::stands_at), "connection {id}"));
+                        self.core.had_said(&name, said);
                         if self.core.mark_end(&name).is_ok() {
-                            self.copies.insert(name, taken.unwrap());
+                            self.copies.insert(name, taken);
                         }
                     }
                     _ if self.core.state == State::Live && self.machine.is_some() && !self.core.window_open() => {
@@ -734,6 +754,8 @@ impl World {
                             .collect();
                         if self.core.mark_begin(&name, |id| on_wire[&id]).is_ok() {
                             self.points.push((name, None));
+                            self.stood = self.stands_at();
+                            self.hushed = self.stood.keys().copied().filter(|id| self.core.is_hushed(*id)).collect();
                         }
                         // Points are taken all the time where answers wait for them.
                         let dying = if self.random > 0 { self.deadly() } else { self.doomed() };
@@ -849,7 +871,12 @@ impl World {
         if let Some(id) = self.pick(ids) {
             let n = 1 + self.rng.below(30);
             let s = self.machine.as_mut().unwrap().sockets.get_mut(&id).unwrap();
-            let mut n = n.min(s.unsent.len() as u64);
+            // The gate takes nothing from some of them while a point is taken, and from new ones not from the start.
+            if !self.beside && !self.stood.contains_key(&id) && self.core.is_hushed(id) {
+                self.hushed.insert(id);
+            }
+            let hushed = !self.beside && self.core.window_open() && self.hushed.contains(&id);
+            let mut n = if hushed { 0 } else { n.min(s.unsent.len() as u64) };
             // A number that was made up leaves in one piece. Another copy could guess its first digit.
             let made_up = |s: &Socket, n: u64| s.unsent.range(..n as usize).rev().find(|b| b"~\n".contains(b)) == Some(&b'~');
             while made_up(s, n) {
@@ -857,7 +884,7 @@ impl World {
             }
             let bytes: Vec<u8> = s.unsent.drain(..n as usize).collect();
             s.written += n;
-            let ended = s.ended && s.unsent.is_empty();
+            let ended = s.ended && s.unsent.is_empty() && !hushed;
             s.end_sent |= ended;
             self.arrived.entry(id).or_default().extend(bytes);
             // Behind some of them everything waits for long.
@@ -939,6 +966,40 @@ impl World {
         }
     }
 
+    /// Where the machine is in what it says on each connection.
+    fn stands_at(&self) -> BTreeMap<Id, u64> {
+        let sockets = self.machine.iter().flat_map(|m| &m.sockets).filter(|(_, s)| !s.broken);
+        sockets.map(|(id, s)| (*id, s.stands_at())).collect()
+    }
+
+    /// The copy gets on with what it has, and says things to nobody, before the gate asks it where it is.
+    /// Where it is not known where it was, that is no harm as long as requests do not race.
+    fn run_ahead(&mut self, copy: &mut Machine, known: &BTreeMap<Id, u64>) -> BTreeMap<Id, Vec<u8>> {
+        let mut said: BTreeMap<Id, Vec<u8>> = BTreeMap::new();
+        for _ in 0..self.rng.below(200) {
+            let busy = |s: &Socket| !s.broken && !s.unread.is_empty();
+            let ids =
+                copy.sockets.iter().filter(|(id, s)| busy(s) && (!self.hasty || known.contains_key(*id))).map(|(id, _)| *id).collect();
+            let Some(id) = self.pick(ids) else { break };
+            let before = copy.clone();
+            copy.dice = self.dice;
+            copy.step(id);
+            self.dice = copy.dice;
+            if copy.dead {
+                *copy = before;
+                break;
+            }
+        }
+        for (id, s) in copy.sockets.iter_mut().filter(|(_, s)| !s.broken) {
+            if self.rng.chance(50) && (!self.hasty || known.contains_key(id)) {
+                s.written += s.unsent.len() as u64;
+                said.entry(*id).or_default().extend(s.unsent.drain(..));
+                s.end_sent |= s.ended;
+            }
+        }
+        said
+    }
+
     /// With everything on the wire.
     fn die(&mut self) {
         self.arrived.keys().copied().collect::<Vec<_>>().into_iter().for_each(|id| self.hear(id));
@@ -989,12 +1050,27 @@ impl World {
         let name = names[i].clone();
         let mut copy = self.copies[&name].clone();
         copy.odd = odd;
+        let had_ended = copy.sockets.iter().filter(|(_, s)| s.end_sent).map(|(id, _)| *id).collect::<BTreeSet<_>>();
+        let known = self.core.points.iter().find(|p| p.name == name).unwrap().said.clone();
+        let said = self.run_ahead(&mut copy, &known);
         let answers = answers_of(&copy, self.core.to_ask(&name).unwrap());
-        // Bytes the copy had written but the gate had not logged are sent again by its TCP.
+        let ends: BTreeMap<Id, u64> =
+            self.core.conns.iter().filter(|(_, c)| c.out_end.is_some()).map(|(id, c)| (*id, c.output.end())).collect();
         self.core.restored(&name, false, &answers).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // What the copy had said and nobody has taken is said again by its TCP.
         for (id, s) in copy.sockets.iter_mut().filter(|(_, s)| !s.broken) {
-            let logged = self.core.conns.get(id).map_or(s.written, |c| c.written);
-            assert!(s.written <= logged || self.core.conns[id].output.end() == logged, "a gap on connection {id}");
+            let taken = self.core.conns.get(id).map_or(s.written, |c| c.written);
+            let again = s.written.saturating_sub(taken) as usize;
+            let said = said.get(id).map_or(&[][..], |bytes| bytes);
+            // On a connection that was broken off nobody waits for the rest.
+            let broke = self.core.conns.get(id).is_some_and(|c| c.reset.is_some());
+            assert!(again <= said.len() || broke, "a gap on connection {id}");
+            let again = again.min(said.len());
+            s.written -= again as u64;
+            for b in said[said.len() - again..].iter().rev() {
+                s.unsent.push_front(*b);
+            }
+            s.end_sent &= had_ended.contains(id) || (again == 0 && !known.contains_key(id) && ends.get(id) == Some(&s.written));
         }
         self.machine = Some(copy);
         self.core.go_on();
@@ -1075,7 +1151,7 @@ impl World {
 /// What the kernel of this copy says of these connections.
 fn answers_of(copy: &Machine, asked: Vec<Id>) -> BTreeMap<Id, Answer> {
     let answer = |id: &Id| match copy.sockets.get(id) {
-        Some(s) if !s.broken => Answer::Holds { read: s.read, written: s.written + u64::from(s.end_sent) },
+        Some(s) if !s.broken => Answer::Holds { read: s.read, written: s.stands_at() },
         _ => Answer::Unknown,
     };
     asked.into_iter().map(|id| (id, answer(&id))).collect()

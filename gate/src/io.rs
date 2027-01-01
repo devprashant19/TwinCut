@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 mod far;
+mod hush;
 mod mirror;
 mod scene;
 mod second;
@@ -69,6 +70,8 @@ struct Sock {
     paused: bool,
     /// The other side has ended, and that was reported.
     ended: bool,
+    /// Nothing is taken from it while a point is taken: see [`hush`].
+    hushed: bool,
     /// Actions for this socket that wait for the disk.
     held: usize,
     /// And the bytes in them.
@@ -96,6 +99,7 @@ impl Sock {
             reading: true,
             paused: false,
             ended: false,
+            hushed: false,
             held: 0,
             held_bytes: 0,
         }
@@ -285,6 +289,8 @@ pub struct Gate {
     config: Config,
     /// Where the machine is now. A second machine that took over has another address than the first.
     machine: Ipv4Addr,
+    /// Where nothing goes but what the gate itself says.
+    guarded: HashSet<Ipv4Addr>,
     beside: Option<Beside>,
     /// Why there is no second machine any more.
     beside_why: Option<String>,
@@ -314,6 +320,8 @@ pub struct Gate {
     service_listeners: Vec<OwnedFd>,
     /// A copy that is not to hear from them before the gate has asked it.
     deaf_to: Option<Ipv4Addr>,
+    /// Whether a point is taken, and the machine is not heard where its answers wait for one.
+    hushed: bool,
     control: UnixListener,
     journal: Option<Journal>,
     probing: Option<Probing>,
@@ -349,8 +357,9 @@ pub struct Gate {
     did: Option<(u64, Option<String>)>,
     /// The machine is about to make way for the second one: since when, and until when that may take.
     changing: Option<(u64, u64)>,
-    /// When the newest point was begun.
+    /// When the newest point was begun, and where the machine was then in what it says on each connection.
     begun: Instant,
+    stood: HashMap<Id, u64>,
     no_room: Option<Instant>,
     /// Why the machine may be lost. Nothing new that it does counts from here on.
     suspect: Option<String>,
@@ -398,8 +407,12 @@ impl Gate {
             pulse.recognise(by);
         }
         poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
+        // An earlier gate may have left some of these behind.
+        let had = ends.values().chain(ends_at.values().flat_map(HashMap::values)).map(|e| e.them.ip);
+        let guarded = had.chain([config.machine]).filter(|_| config.inside.is_none()).collect();
         let mut gate = Self {
             before: core.now(),
+            guarded,
             kernel_known: kernel.is_some(),
             core,
             poll,
@@ -420,6 +433,7 @@ impl Gate {
             listeners,
             service_listeners: Vec::new(),
             deaf_to: None,
+            hushed: false,
             control,
             journal: None,
             probing: None,
@@ -444,6 +458,7 @@ impl Gate {
             did: None,
             changing: None,
             begun: Instant::now(),
+            stood: HashMap::new(),
             no_room: None,
             suspect: None,
             times: Times::default(),
@@ -483,11 +498,11 @@ impl Gate {
     fn open_services(&mut self) -> std::io::Result<()> {
         for (i, (at, _)) in self.config.services.iter().enumerate() {
             let fd = sys::listen(*at, true)?;
-            if self.deaf_to.is_some() {
-                sys::turn_deaf(fd.as_raw_fd(), self.deaf_to)?;
-            }
             self.poll.watch(fd.as_raw_fd(), SERVICE | i as u64, libc::EPOLLIN)?;
             self.service_listeners.push(fd);
+            if self.deaf_to.is_some() {
+                self.sift_listener(i)?;
+            }
         }
         Ok(())
     }
@@ -590,6 +605,7 @@ impl Gate {
             self.tidy()?;
         }
         self.give_up_marks();
+        self.listen_again();
         Ok(false)
     }
 
@@ -631,10 +647,12 @@ impl Gate {
         while let Some(l) = self.service_listeners.get(i).map(|l| l.as_raw_fd()) {
             match sys::accept(l) {
                 Ok(Some((fd, from))) if self.beside.as_ref().is_some_and(|b| b.at == from.ip) => {
+                    self.sift_call(i, &fd, false);
                     self.second_calls(self.config.services[i].0.port, fd);
                 }
                 Ok(Some((fd, from))) if (from.ip == self.machine || self.config.inside.is_some()) && self.core.state != State::Lost => {
                     let ends = sys::ends(fd.as_raw_fd()).ok();
+                    self.sift_call(i, &fd, self.hushed);
                     self.claim(0, Claim::Opened(i, fd, ends));
                 }
                 Ok(Some(_)) => {}
@@ -720,7 +738,10 @@ impl Gate {
             if self.near.values().any(|s| sys::unread(s.fd.as_raw_fd()) > 0) {
                 self.core.is_ahead(&name);
             }
+            let said = self.stood_still();
+            self.core.had_said(&name, said);
             let result = self.core.mark_end(&name);
+            self.listen_again();
             if result.is_ok() {
                 self.ends_at.insert(name, self.ends.clone());
                 self.carry_out()?;
@@ -755,7 +776,9 @@ impl Gate {
                         continue;
                     };
                     self.know_ends(id, ends)?;
-                    self.near.insert(id, Sock::new(fd, false));
+                    let hushed = self.hushed && self.core.is_hushed(id);
+                    self.sift_call(i, &fd, hushed);
+                    self.near.insert(id, Sock { hushed, ..Sock::new(fd, false) });
                     self.watch_near(id);
                 }
                 Claim::Connected(ends) => {
@@ -790,6 +813,7 @@ impl Gate {
     fn knock(&mut self, port: u16) {
         let waits = |id: &Id| self.core.conns.get(id).is_some_and(|c| c.near == Near::Connecting && c.port == port);
         if !self.knocks.contains_key(&port)
+            && !(self.hushed && self.is_covered(port))
             && let Some(id) = self.queue.iter().position(waits).and_then(|i| self.queue.remove(i))
         {
             self.connect_near(id, port);
@@ -802,6 +826,10 @@ impl Gate {
         // Without a socket it is tried again soon.
         if let Ok(fd) = sys::connect(Addr { ip: self.machine, port }, true, self.config.inside) {
             self.near.insert(id, Sock::new(fd, true));
+            if self.hushed && self.hush_one(id).is_err() {
+                self.near.remove(&id);
+                return;
+            }
             self.watch_near(id);
         }
     }
@@ -1291,7 +1319,7 @@ impl Gate {
         self.leave_second("a copy from a point takes the place of the machine");
         let at = at.unwrap_or(self.config.machine);
         if self.config.inside.is_none() {
-            sys::guard(at).map_err(|e| e.to_string())?;
+            self.guard(at).map_err(|e| e.to_string())?;
         }
         self.settle_at(at)?;
         let ends = moved(self.ends_at.get(&point).cloned().unwrap_or_default(), at);
@@ -1305,7 +1333,19 @@ impl Gate {
         self.poll.watch(probing.prober.fd(), PROBE, libc::EPOLLIN).map_err(|e| e.to_string())?;
         self.times.asked = probing.began;
         self.probing = Some(probing);
+        self.unguard();
         Ok(())
+    }
+
+    fn guard(&mut self, at: Ipv4Addr) -> std::io::Result<()> {
+        self.guarded.insert(at);
+        sys::guard(at)
+    }
+
+    /// Lets go of each address that a machine had and has no more. Whoever gets it next may be a client.
+    fn unguard(&mut self) {
+        let (machine, second) = (self.machine, self.beside.as_ref().map(|b| b.at).or(self.deaf_to));
+        self.guarded.extract_if(|at| *at != machine && Some(*at) != second).for_each(|at| _ = sys::unguard(at));
     }
 
     /// The machine is at this address from now on. It is known by the same numbers there.
@@ -1447,7 +1487,11 @@ impl Gate {
                     })
                 };
                 self.begun = Instant::now();
-                self.core.mark_begin(&name, left).map(drop)
+                self.core.mark_begin(&name, left)?;
+                self.hush().or_else(|e| {
+                    self.core.forget(&name)?;
+                    Err(format!("the machine cannot be hushed: {e}"))
+                })
             }
             Command::MarkEnd(_) => unreachable!("it is answered later"),
             Command::Pin(name, seconds) => {

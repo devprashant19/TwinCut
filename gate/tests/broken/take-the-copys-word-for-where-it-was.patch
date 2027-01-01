@@ -1,0 +1,13 @@
+What a copy has said by now is taken for what the machine had said at the point.
+net: redrawn recalled
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -2091,7 +2091,6 @@
+                             return Err(format!("connection {id}: read {read} and written {written}, so the copy is older than {name}"));
+                         }
+                         // What it has said since the capture was not taken by anyone yet, and it says that again.
+-                        let written = p.said.get(id).unwrap_or(written);
+                         Place {
+                             near: Near::Up,
+                             fed: (*read).min(input),

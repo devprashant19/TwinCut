@@ -1,0 +1,14 @@
+Where the machine spoke around a capture, its place is taken for known all the same.
+net: redrawn
+
+--- a/src/io/hush.rs
++++ b/src/io/hush.rs
+@@ -67,7 +67,7 @@
+     pub(super) fn stood_still(&mut self) -> BTreeMap<Id, u64> {
+         let stood = std::mem::take(&mut self.stood);
+         let heard = self.near.iter().filter_map(|(id, s)| Some((*id, self.heard_from(*id, s)?, s.hushed)));
+-        heard.filter(|(id, at, hushed)| *hushed || stood.get(id) == Some(at)).map(|(id, at, _)| (id, at)).collect()
++        heard.filter(|(id, at, hushed)| *hushed || stood.contains_key(id)).map(|(id, at, _)| (id, at)).collect()
+     }
+ 
+     fn heard_from(&self, id: Id, s: &Sock) -> Option<u64> {

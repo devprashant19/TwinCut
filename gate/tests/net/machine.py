@@ -96,6 +96,10 @@ def handle(c, w):
     if op == "NEVER": return b""
     # Like a server with a thread for each request: the slower one gets the later number.
     if op == "LATER": later.append((time.time() + int(w[2]) / 1000, c, ["INCR", k])); return b""
+    # The same for an answer that no copy could say again, and that is not always as long.
+    if op == "DRAW": later.append((time.time() + int(w[2]) / 1000, c, ["DRAWN", k])); return b""
+    if op == "CALL": later.append((time.time() + int(w[2]) / 1000, c, ["ORDER", k])); return b""
+    if op == "DRAWN": v = os.urandom(random.randrange(4, 12)).hex(); data.setdefault(k, []).append(v); return bulk(v)
     if op == "MUTE":
         if service is None: s = socket.create_connection(SERVICE); s.setblocking(False); service = Conn(s); conns.append(service)
         service.outb += b"mute\n"; return b"+OK\r\n"

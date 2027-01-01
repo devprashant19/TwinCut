@@ -260,6 +260,11 @@ impl Conn {
         matches!(self.near, Near::Up | Near::Gone)
     }
 
+    /// Whether what the machine says next has to be in a point before it leaves.
+    pub fn is_covered(&self) -> bool {
+        self.cover > 0 && (self.answers < self.cover || !self.heard || !self.owed.is_empty())
+    }
+
     fn over(&self) -> bool {
         self.reset.is_some() || (self.in_end.is_some() && self.out_end.is_some())
     }
@@ -285,6 +290,9 @@ pub struct Point {
     pub end: Option<Lsn>,
     /// Clients that the machine had not let in yet at `begin`, so it may not know them.
     pub outside: Vec<Id>,
+    /// Where the machine was in what it says on each connection where that is known, with one more for an end: it said
+    /// nothing around the capture, or the gate took nothing. So a copy has said this much, and any more is its own.
+    pub said: BTreeMap<Id, u64>,
     /// How many connections the machine had ended shortly before, up to one more than its kernel
     /// remembers for certain.
     pub ended: usize,
@@ -1255,6 +1263,12 @@ impl Core {
         self.points.iter().any(|p| p.end.is_none())
     }
 
+    /// Whether nothing is taken from this connection of the machine now, and so nothing should be asked there either:
+    /// what it says around a capture must not be half in the point, if nobody can say it again.
+    pub fn is_hushed(&self, id: Id) -> bool {
+        self.window_open() && self.conns.get(&id).is_some_and(Conn::is_covered)
+    }
+
     /// A capture is about to be asked for. `unacknowledged` says how many bytes, and ends, each
     /// connection's kernel has not yet seen acknowledged by the machine.
     pub fn mark_begin(&mut self, name: &str, unacknowledged: impl Fn(Id) -> u64) -> Result<Lsn, String> {
@@ -1292,7 +1306,7 @@ impl Core {
         let low = self.records().find(|(_, r)| !certain(r)).map_or(self.end(), |(lsn, _)| lsn).min(self.cursor);
         let waits = |c: &Conn| c.side == Side::Client && matches!(c.near, Near::None | Near::Connecting);
         let outside = self.conns.iter().filter(|(_, c)| waits(c)).map(|(id, _)| *id).collect();
-        let p = Point { name: name.into(), low, begin: self.end(), end: None, outside, ended: 0 };
+        let p = Point { name: name.into(), low, begin: self.end(), end: None, outside, said: BTreeMap::new(), ended: 0 };
         self.entries.push(Entry::Point(p.clone()));
         self.points.push(p);
         self.worked_at.retain(|known, _| self.points.iter().any(|p| p.name == *known));
@@ -1317,7 +1331,15 @@ impl Core {
         self.entries.push(Entry::Point(p.clone()));
         self.proving.push_back((begin, end));
         self.release_ends();
+        self.admit();
         Ok(())
+    }
+
+    /// Where the machine was at the capture, on each connection where that is known.
+    pub fn had_said(&mut self, name: &str, said: BTreeMap<Id, u64>) {
+        if let Some(p) = self.points.iter_mut().find(|p| p.name == name && p.end.is_none()) {
+            p.said = said;
+        }
     }
 
     /// The machine had said more by the time of this point than was read before it was ready.
@@ -1336,6 +1358,7 @@ impl Core {
         let i = self.points.iter().position(|p| p.name == name).ok_or(format!("{name} is not marked"))?;
         self.points.remove(i);
         self.release_ends();
+        self.admit();
         self.trim();
         self.note_far();
         self.entries.push(Entry::Forget { name: name.into(), first: self.first });
@@ -2063,9 +2086,12 @@ impl Core {
                             ));
                         }
                         let (heard, said) = had.get(id).copied().unwrap_or_default();
+                        let said = said.max(p.said.get(id).copied());
                         if heard.is_some_and(|n| *read < n) || said.is_some_and(|n| *written < n) {
                             return Err(format!("connection {id}: read {read} and written {written}, so the copy is older than {name}"));
                         }
+                        // What it has said since the capture was not taken by anyone yet, and it says that again.
+                        let written = p.said.get(id).unwrap_or(written);
                         Place {
                             near: Near::Up,
                             fed: (*read).min(input),
@@ -2133,6 +2159,15 @@ impl Core {
         // While the gate itself stood still, nobody could get on.
         if let Some(s) = self.second.as_mut().filter(|_| now > self.now + 1_000) {
             s.progress += now - self.now;
+        }
+        // Nor can a request get on whose answer is not taken now.
+        if self.state == State::Live && self.window_open() {
+            let (passed, conns) = (now - self.now.min(now), &self.conns);
+            let hushed = |id: Id| conns.get(&id).is_some_and(Conn::is_covered);
+            if let Some(t) = self.turn.as_mut().filter(|t| hushed(t.id)) {
+                (t.since, t.until) = (t.since + passed, t.until + passed);
+            }
+            self.queue.stand_still(passed, hushed);
         }
         self.now = now;
         if let (State::Live, Some(t), Turns::Strict { patience }) = (&self.state, &mut self.turn, self.turns)
@@ -2264,13 +2299,15 @@ impl Core {
             // the rest of that request does not wait for its own turn. But while there is no machine,
             // everything stays with whoever sends it.
             let may_speak = |id: &Id| match self.conns.get(id) {
-                Some(c) if c.side == Side::Client => live && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
-                _ => live,
+                _ if !live || self.is_hushed(*id) => false,
+                Some(c) if c.side == Side::Client => c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
+                _ => true,
             };
             if let Turns::Queued { patience } = self.turns {
                 let may = |id: Id| match self.conns.get(&id) {
-                    Some(c) if c.side == Side::Client => (live && c.is_through()).then_some(Some(c)),
-                    _ => live.then_some(None),
+                    _ if !live || self.is_hushed(id) => None,
+                    Some(c) if c.side == Side::Client => c.is_through().then_some(Some(c)),
+                    _ => Some(None),
                 };
                 let Some(i) = self.queue.next(&self.waiting, may) else { return };
                 let id = self.waiting.remove(i).expect("just found");

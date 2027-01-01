@@ -85,6 +85,8 @@ class Lab:
         # Nothing may take the address before the gate has let go of the old machine: a kernel without
         # the connections would answer its last retransmissions with resets.
         if tell: self.ctl("lost")
+        # The address may have been let go of since.
+        assert "error" not in self.ctl("expect", "10.77.1.2")
         self.wire()
         self.machine = self.start("--from", p, *a)
     def recover(self, p, *a, paced=False, tell=True):
@@ -701,6 +703,29 @@ def found(l):
     it = last
     assert "spoiled" in it["text"], it; good(l.verdict(), l); r = l.ctl("rewind", "at", str(it["lsn"])); assert r["state"] == "lost" and str(it["lsn"]) in r["why"], r
     l.die(); l.back(p, tell=False); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live" and hear(talk("GET", "note")) == b"$4\r\ngood\r\n", r; return f"request {it['lsn']} of {of}, after {looks} looks: {it['text']}"
+def redrawn(l):
+    "a request is half done when a point is taken, and the copy answers it before the gate has asked: the client hears what the copy said, to the byte"
+    told, s = [], talk("INCR", "a"); l.point(); hear(s); moments = ("after the point was ready", "after the capture", "before it", "before anyone asked for it")
+    def value(s): return hear(s).split(b"\r\n")[1].decode()
+    for i in range(12):
+        # When the machine that is lost answers: the capture is between the two waits.
+        how = i % 4; talk("DRAW", "k", (450, 150, 50, 1)[how], s=s); time.sleep(.1 if how == 3 else 0)
+        p = l.point(.2 if how == 0 else .1); time.sleep(.4); silent(s) if how < 3 else told.append(value(s))
+        if how == 3: talk("DRAW", "k", 1, s=s); time.sleep(.1)
+        l.die(); l.back(p); time.sleep(.5); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", (moments[how], r)
+        time.sleep(.3); silent(s); l.point(); told.append(value(s)); w = talk("LRANGE", "k", 0); time.sleep(.1); l.point(); there = hear(w, told[-1].encode() + b"\r\n").split(b"\r\n")[2::2]
+        assert [x.decode() for x in there] == told, (moments[how], i, told[-2:], there[-2:])
+    talk("INCR", "a", s=s); time.sleep(.1); l.point(); assert hear(s) == b":2\r\n"; return f"{len(told)} answers, each as the machine has it"
+def recalled(l):
+    "the same for a call to a service with a number that was made up on the spot: the service hears each call once, and the client of that one"
+    told, s = [], talk("INCR", "a"); hear(s); l.point()
+    for i in range(9):
+        how = i % 3; talk("CALL", "k", (450, 150, 50)[how], s=s); p = l.point(.2 if how == 0 else .1); time.sleep(.4); silent(s); assert len(l.charges) == len(told), (i, l.charges, told)
+        l.die(); l.back(p); time.sleep(.5); l.ctl("restored", p); r = l.settle(); assert r["state"] == "live", (i, r); time.sleep(.3); silent(s); assert len(l.charges) == len(told), (i, l.charges, told)
+        # If it has to connect first, its kernel tries that again after a second.
+        if not told: time.sleep(.6)
+        l.point(); told.append(hear(s).split()[1].decode()); assert l.charges == told, (i, l.charges[-2:], told[-2:])
+    return f"{len(told)} calls and as many losses"
 def masked(l):
     "a copy speaks to the gate as the machine and is known by its own address; others it reaches only once it is the machine"
     l.place(3)
@@ -719,7 +744,7 @@ TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--pat
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
-             held=["--cover", "6379"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
+             held=["--cover", "6379"], redrawn=["--cover", "6379"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
 failed = 0
 for name in sys.argv[1:] or TESTS:
     t = globals()[name]; l = None; began = time.time()

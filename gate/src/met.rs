@@ -18,7 +18,7 @@ use crate::io::Config;
 use crate::journal::{Entry, Journal};
 use crate::sys::{self, ACK, Addr, Ends, Prober, RST, Said};
 use crate::{mask, tun};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Error, Result};
 use std::net::{IpAddr, Ipv6Addr};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -278,7 +278,15 @@ fn write(config: &Config, log: &Path, point: &str, all: &[(Id, u16, u64, Ends, E
             put(Entry::Far { id: *id, cookie: *cookie, ends: *far })?;
             put(Entry::Ends { id: *id, ends: *near })?;
         }
-        put(Entry::Point(Point { name: point.into(), low: end, begin: end, end: Some(end), outside: Vec::new(), ended: 0 }))
+        put(Entry::Point(Point {
+            name: point.into(),
+            low: end,
+            begin: end,
+            end: Some(end),
+            outside: Vec::new(),
+            said: BTreeMap::new(),
+            ended: 0,
+        }))
     })
     .map(drop)
 }

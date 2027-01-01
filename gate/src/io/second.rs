@@ -34,12 +34,12 @@ pub(super) struct Beside {
 impl Gate {
     /// There will be a copy at this address. It has connections that have no sockets here, and would hear resets.
     pub(super) fn expect(&mut self, at: Ipv4Addr) -> Result<(), String> {
-        sys::guard(at).and_then(|()| self.turn_deaf(Some(at))).map_err(|e| e.to_string())
+        self.guard(at).and_then(|()| self.turn_deaf(Some(at))).map_err(|e| e.to_string())
     }
 
     fn turn_deaf(&mut self, to: Option<Ipv4Addr>) -> std::io::Result<()> {
         self.deaf_to = to;
-        self.service_listeners.iter().try_for_each(|l| sys::turn_deaf(l.as_raw_fd(), to))
+        (0..self.service_listeners.len()).try_for_each(|i| self.sift_listener(i))
     }
 
     /// A copy from `point` runs at this address, and does from now on what the machine does.
@@ -94,6 +94,8 @@ impl Gate {
             b.strangers.into_iter().for_each(|(_, fd, _)| sys::vanish(fd));
             self.beside_why = Some(why.into());
             self.pulse.hurry(false);
+            let _ = self.turn_deaf(None);
+            self.unguard();
         }
     }
 
@@ -134,6 +136,7 @@ impl Gate {
         }
         self.failed = None;
         (self.times.asked, self.times.answered) = (self.now(), self.now());
+        self.unguard();
         self.core.doubt();
         self.core.go_on();
         b.ahead.into_iter().for_each(|id| self.pace_near(id));

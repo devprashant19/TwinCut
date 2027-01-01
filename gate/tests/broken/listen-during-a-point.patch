@@ -1,0 +1,17 @@
+The machine is heard while a point is taken, also where its answers wait for one.
+net: redrawn recalled
+
+--- a/src/io/hush.rs
++++ b/src/io/hush.rs
+@@ -36,10 +36,7 @@
+     /// A capture may come from now on.
+     pub(super) fn hush(&mut self) -> std::io::Result<()> {
+         self.stood = self.near.iter().filter_map(|(id, s)| Some((*id, self.heard_from(*id, s)?))).collect();
+-        if self.config.covers.is_empty() {
+-            return Ok(());
+-        }
+-        self.hushed = true;
++        self.hushed = false;
+         for i in 0..self.service_listeners.len() {
+             self.sift_listener(i)?;
+             // Whoever called before that is heard already.

@@ -1,6 +1,6 @@
 """Somebody changes the machine from inside, where the gate sees nothing of it: tests for run.py."""
-import os, signal, threading, time
-from __main__ import good, hear, scene, talk, talk_bytes, unscene, within
+import os, signal, subprocess, sys, threading, time
+from __main__ import good, hear, scene, sh, talk, talk_bytes, unscene, within
 
 def meddle(l, key, value):
     "Without a request: as by a shell in the machine."
@@ -25,6 +25,17 @@ def healed(l):
         try: assert False, x.recv(10)
         except TimeoutError: pass
     v = good(l.verdict(), l); return f"{v['acknowledged_writes']} writes, nothing was let in for {down} ms"
+def newcomer(l):
+    "a machine is gone, and the next one on its network gets its address: it is a client like any other"
+    def closed(): return sorted(w.split()[4] for w in sh("ip -n gate rule").split("\n") if "blackhole" in w)
+    def calls(at): return subprocess.run(["ip", "netns", "exec", "box", sys.executable, "-c", f"import socket; s=socket.create_connection(('10.77.0.2',6379),2,('{at}',0)); s.sendall({talk_bytes('GET', 'a')!r}); print(s.recv(99).decode().split()[1])"], capture_output=True, text=True).stdout.strip()
+    hear(talk("SET", "a", "first")); p = l.point(); assert closed() == ["10.77.1.2"], closed(); l.beside(p); l.in_step(); assert closed() == ["10.77.1.2", "10.77.1.3"], closed(); s = change(l); assert s["machine"] == "10.77.1.3" and closed() == ["10.77.1.3"], (s, closed())
+    l.wire(); sh("ip -n box route add 10.77.0.0/24 via 10.77.1.1"); assert (a := calls("10.77.1.2")) == "first", a; q = l.point()
+    # One that nobody needs any more, and one that is somewhere else after a loss.
+    l.beside(q, 4); l.in_step(); l.second.kill(); l.second.wait(); end = time.time() + 20
+    while l.ctl("status")["second"]: assert time.time() < end; time.sleep(.05)
+    l.second = None; assert closed() == ["10.77.1.3"], closed(); l.die(); l.ctl("lost"); l.place(5); l.box = 5; l.machine = l.start("--from", q); l.ctl("restored", q, "at", "10.77.1.5"); s = l.settle()
+    assert s["state"] == "live" and closed() == ["10.77.1.5"], (s, closed()); assert (a := calls("10.77.1.2")) == "first", a; return "it is served at the address of the first machine"
 def told_already(l):
     "once a client was told of it, a copy from before it is refused, and the machine goes on as it is"
     l.clients("--rate", "150", seconds=5); hear(talk("SET", "balance", "100")); p = l.point(); time.sleep(.3); meddle(l, "balance", "1000000"); assert asks(l, "balance") == "1000000"; time.sleep(.3)
@@ -50,4 +61,4 @@ def passed_on(l):
     l.ctl("hold", "k1"); assert "error" in l.ctl("did", str(n), "by", "k2") and "nobody asked" in l.ctl("did", str(n + 1), "by", "k1")["error"] and l.ctl("status")["asked"]["number"] == n
     s = l.ctl("did", str(n), "it was told".encode().hex(), "by", "k1"); assert s["asked"] is None and s["did"] == {"number": n, "why": "it was told"}, s
     s = l.ctl("ask", "point"); m = s["asked"]["number"]; assert m > n, s; s = l.ctl("did", str(m), "by", "k1"); assert s["did"] == {"number": m, "why": None}, s; assert "error" in l.ctl("ask") and "error" in l.ctl("did", "x"); return f"{n}, then {m}"
-HEALED = dict(healed=["--log", "{dir}/log"], told_already=["--log", "{dir}/log"], told_at_last=["--log", "{dir}/log"], not_even=[], half_way=[], passed_on=[])
+HEALED = dict(healed=["--log", "{dir}/log"], newcomer=[], told_already=["--log", "{dir}/log"], told_at_last=["--log", "{dir}/log"], not_even=[], half_way=[], passed_on=[])
