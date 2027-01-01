@@ -1,0 +1,14 @@
+A client's time stamps go on where the machine's were. Its kernel takes older ones for old packets.
+net: steps_in
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -242,7 +242,7 @@
+     if sys::distance(far.next_in, near.next_out, 0) > 0 || sys::distance(near.next_in, far.next_out, 0) > 0 {
+         return Err(Error::other("it heard more than the point has"));
+     }
+-    Ok((sys::rebuild_far(&to_client, 0, 0, far.window, far.echoed)?, to_client, to_machine))
++    Ok((sys::rebuild_far(&to_client, 0, 0, far.window, far.echoed.map(|_| 1))?, to_client, to_machine))
+ }
+ 
+ /// Writes the log of a gate that was there all along, and to which nobody has said anything yet.

@@ -1,0 +1,14 @@
+Two clients with the same port are two connections on the machine's side as well.
+net: steps_in
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -103,7 +103,7 @@
+         let Some(fd) = sockets.get(&c.inode) else { continue };
+         let (scales, mss, options) = sys::agreed(fd.as_raw_fd())?;
+         // The client's own port if nobody else has the same. So whoever looks at packets knows them by it.
+-        let by = (0..u16::MAX).map(|i| c.them.port.wrapping_sub(i)).find(|p| *p > 1023 && !taken.contains(p));
++        let by = (0..u16::MAX).map(|i| c.them.port.wrapping_sub(i)).find(|p| *p > 1023);
+         let Some(by) = by else { break };
+         taken.insert(by);
+         met.push(Met { by, us: c.us, them: c.them, scales, mss, options });

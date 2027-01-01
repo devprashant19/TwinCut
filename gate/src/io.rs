@@ -42,6 +42,8 @@ pub struct Config {
     /// The machine that has to have the log as well before anything leaves.
     pub mirror: Option<Option<Addr>>,
     pub resume: bool,
+    /// The connections that a machine had before there was a gate, for one that has no log yet.
+    pub met: Option<PathBuf>,
     /// How long a restored machine may take to answer the probe, in milliseconds.
     pub probe_timeout: u64,
     pub stall: u64,

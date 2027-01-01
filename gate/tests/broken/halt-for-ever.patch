@@ -1,0 +1,13 @@
+A machine that was halted goes on by itself if nobody comes for it.
+net: let_go
+
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -308,7 +308,6 @@
+         // there is nothing left to take back by that time.
+         std::thread::spawn(move || {
+             std::thread::sleep(std::time::Duration::from_secs(seconds));
+-            let _ = mask::go_on();
+             std::process::exit(0);
+         });
+         match met::halt(&ports) {

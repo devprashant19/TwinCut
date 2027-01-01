@@ -1,0 +1,14 @@
+Whoever heard more than the point has is cut off.
+net: older
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -239,7 +239,7 @@
+     let to_client = Ends { us: m.us, them: m.them, first_out: far.next_in, first_in: near.next_in, mss: m.mss, scale_out: theirs, scale_in: ours, options: options | stamped };
+     let to_machine = Ends { us, them, first_out: near.next_in, first_in: far.next_in, mss: m.mss, scale_out: ours, scale_in: theirs, options };
+     // Neither can have more than the other one has said. Then the machine went on after the point was taken.
+-    if sys::distance(far.next_in, near.next_out, 0) > 0 || sys::distance(near.next_in, far.next_out, 0) > 0 {
++    if  sys::distance(near.next_in, far.next_out, 0) > 0 {
+         return Err(Error::other("it heard more than the point has"));
+     }
+     Ok((sys::rebuild_far(&to_client, 0, 0, far.window, far.echoed)?, to_client, to_machine))

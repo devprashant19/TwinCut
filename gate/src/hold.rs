@@ -11,7 +11,7 @@
 use crate::io::{Config, Gate};
 use crate::journal::{self, Entry};
 use crate::sys::{self, Addr, Words};
-use crate::{mirror, tun};
+use crate::{met, mirror, tun};
 use std::io::{Error, ErrorKind, Result};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixListener;
@@ -190,6 +190,10 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
     } else {
         // A gate that dies before it wrote anything would find what another one left here.
         let _ = std::fs::remove_file(&log);
+        if let Some(file) = &config.met {
+            held = met::take(&config, &log, file).map_err(failed)?;
+            config.resume = true;
+        }
     }
     mirror::boot().and_then(|boot| std::fs::write(log.with_extension("boot"), boot)).map_err(failed)?;
     // When memory runs out, the gate is what takes much of it.

@@ -3,7 +3,7 @@ connections can be saved while it runs, and started again from any save. SIGUSR1
 named in ./save-as. The sockets are saved with TCP repair, unacknowledged bytes included."""
 import os, pickle, random, select, signal, socket, struct, sys, time
 
-T, MINE = socket.IPPROTO_TCP, ("10.77.1.2", 6379)
+T, MINE = socket.IPPROTO_TCP, (sys.argv[sys.argv.index("--at") + 1] if "--at" in sys.argv else "10.77.1.2", 6379)
 SERVICE = ("10.77.1.1", 9001)
 def opt(s, name, value): s.setsockopt(T, name, value)
 def outq(s, what=0x5411):

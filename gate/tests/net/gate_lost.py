@@ -24,9 +24,9 @@ def dies_at(l, call, when):
 def lines(start, n): return b"".join(b"%015d\n" % i for i in range(start, start + n))
 class Traffic:
     "All kinds of clients at once. None of them ever connects again, and each knows every byte that it has to get."
-    def __init__(self, l, seconds, seed=1):
+    def __init__(self, l, seconds, seed=1, pays=True):
         self.l, self.stop, self.bad, self.up, self.down, self.short, self.orders, self.r = l, time.time() + seconds, [], 0, 0, [], [], random.Random(seed)
-        l.clients(n=4, seconds=seconds); self.ts = [threading.Thread(target=self.sure, args=(f, i), daemon=True) for f in (self.uploads, self.slow, self.come_and_go, self.pays) for i in range(2)]; [t.start() for t in self.ts]
+        l.clients(n=4, seconds=seconds); self.ts = [threading.Thread(target=self.sure, args=(f, i), daemon=True) for f in (self.uploads, self.slow, self.come_and_go, self.pays)[:None if pays else -1] for i in range(2)]; [t.start() for t in self.ts]
     def sure(self, f, i):
         try: f(i)
         except BaseException as e: self.bad.append(f"{f.__name__} {i}: {type(e).__name__} {e}")

@@ -120,7 +120,8 @@ impl Gate {
             return Ok(());
         }
         let has = (has as u64).min(said);
-        let built = sys::rebuild_far(ends, has, read, last.window).and_then(|fd| sys::cookie(fd.as_raw_fd()).map(|cookie| (fd, cookie)));
+        let built = sys::rebuild_far(ends, has, read, last.window, last.echoed)
+            .and_then(|fd| sys::cookie(fd.as_raw_fd()).map(|cookie| (fd, cookie)));
         let Ok((fd, cookie)) = built else {
             // It is asked again.
             if let Some(s) = &mut self.seeking {

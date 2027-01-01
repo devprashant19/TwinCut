@@ -11,6 +11,7 @@ pub mod hold;
 pub mod io;
 pub mod journal;
 pub mod mask;
+pub mod met;
 pub mod mirror;
 mod netlink;
 pub mod past;

@@ -14,6 +14,7 @@ const TCP_REPAIR: i32 = 19;
 const TCP_REPAIR_QUEUE: i32 = 20;
 const TCP_QUEUE_SEQ: i32 = 21;
 const TCP_REPAIR_OPTIONS: i32 = 22;
+const TCP_TIMESTAMP: i32 = 24;
 const TCP_REPAIR_WINDOW: i32 = 29;
 const RECV_QUEUE: i32 = 1;
 const SEND_QUEUE: i32 = 2;
@@ -315,6 +316,23 @@ pub fn ends(fd: RawFd) -> Result<Ends> {
     Ok(Ends { us, them, first_out, first_in, mss, scale_out: info[6] & 15, scale_in: info[6] >> 4, options: info[5] })
 }
 
+/// What both sides of a connection agreed on when it began: by how much the other side and this one shift their windows,
+/// the longest segment, and the options. This only reads, so it may be anybody's socket.
+pub fn agreed(fd: RawFd) -> Result<((u8, u8), u32, u8)> {
+    let info: [u8; 24] = get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0; 24])?;
+    let mss = u32::from_ne_bytes(info[16..20].try_into().expect("four bytes"));
+    Ok(((info[6] & 15, info[6] >> 4), mss, info[5]))
+}
+
+/// A second descriptor for the socket that another process has under this one.
+pub fn socket_of(pid: i32, fd: RawFd) -> Result<OwnedFd> {
+    // SAFETY: plain calls, and each gives a fresh descriptor that nobody else owns.
+    unsafe {
+        let process = OwnedFd::from_raw_fd(check(libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32)?);
+        Ok(OwnedFd::from_raw_fd(check(libc::syscall(libc::SYS_pidfd_getfd, process.as_raw_fd(), fd, 0) as i32)?))
+    }
+}
+
 /// The sequence numbers of the next byte that will be written to the socket, and of the next one that will be read.
 pub fn place(fd: RawFd) -> Result<(u32, u32)> {
     let tcp = libc::IPPROTO_TCP;
@@ -373,15 +391,19 @@ pub fn cookie(fd: RawFd) -> Result<u64> {
 pub fn rebuild(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
     let fd = socket(libc::SOCK_STREAM, 0)?;
     mark(fd.as_raw_fd())?;
-    rebuild_on(fd, e, sent, received, window)
+    rebuild_on(fd, e, sent, received, window, None)
 }
 
-/// The same for a client or a service.
-pub fn rebuild_far(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
-    rebuild_on(socket(libc::SOCK_STREAM, 0)?, e, sent, received, window)
+/// The same for a client or a service. If the two put the time into what they say, `echoed` is the last one that it heard.
+pub fn rebuild_far(e: &Ends, sent: u64, received: u64, window: u16, echoed: Option<u32>) -> Result<OwnedFd> {
+    rebuild_on(socket(libc::SOCK_STREAM, 0)?, e, sent, received, window, echoed)
 }
 
-fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
+/// The time that a connection states goes on from what was heard last, and a second later, as that may not be the last
+/// one that was said.
+const LATER: u32 = 1000;
+
+fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16, echoed: Option<u32>) -> Result<OwnedFd> {
     let tcp = libc::IPPROTO_TCP;
     let raw = fd.as_raw_fd();
     set(raw, tcp, TCP_REPAIR, &REPAIR_ON)?;
@@ -400,8 +422,14 @@ fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16) -> R
     if e.options & 2 != 0 {
         options.push([4, 0]);
     }
+    // Most systems take a segment without the time from somebody who used to state it, and some throw it away.
+    let time = echoed.filter(|_| e.options & 1 != 0);
+    if time.is_some() {
+        options.push([8, 0]);
+    }
     // SAFETY: the options are pairs of u32, as the kernel's tcp_repair_opt is.
     check(unsafe { libc::setsockopt(raw, tcp, TCP_REPAIR_OPTIONS, options.as_ptr().cast(), (options.len() * 8) as u32) })?;
+    time.map_or(Ok(()), |at| set(raw, tcp, TCP_TIMESTAMP, &at.wrapping_add(LATER)))?;
     // The window the peer just stated: without it the first bytes wait for a timer.
     let mut w: [u32; 5] = get(raw, tcp, TCP_REPAIR_WINDOW, [0; 5])?;
     let next = e.first_in.wrapping_add(received as u32);
@@ -417,6 +445,7 @@ fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16) -> R
     Ok(fd)
 }
 
+const FIN: u8 = 1;
 pub const SYN: u8 = 2;
 pub const RST: u8 = 4;
 pub const ACK: u8 = 16;
@@ -434,6 +463,23 @@ pub struct Said {
     pub next_out: u32,
     pub next_in: u32,
     pub window: u16,
+    /// The time that it heard last from us, if the two state it.
+    pub echoed: Option<u32>,
+    /// How much it said with this. Then what it will say next begins after that, and not at `next_out`.
+    pub bytes: u32,
+}
+
+/// Finds the time that was heard last among the options of a TCP packet.
+fn echoed(options: &[u8]) -> Option<u32> {
+    let mut rest = options;
+    loop {
+        rest = match *rest {
+            [1, ref more @ ..] => more,
+            [8, 10, _, _, _, _, a, b, c, d, ..] => return Some(u32::from_be_bytes([a, b, c, d])),
+            [kind, long, ..] if kind > 1 && long > 1 => rest.get(long.into()..)?,
+            _ => return None,
+        };
+    }
 }
 
 impl Prober {
@@ -511,6 +557,8 @@ impl Prober {
             let t = &p[head..];
             let half = |at: usize| u16::from_be_bytes([t[at], t[at + 1]]);
             let word = |at: usize| u32::from_be_bytes([t[at], t[at + 1], t[at + 2], t[at + 3]]);
+            let own = usize::from(t[12] >> 4) * 4;
+            let long = usize::from(u16::from_be_bytes([p[2], p[3]])).saturating_sub(head + own) as u32;
             return Some(Said {
                 from: Addr { ip: ip(12), port: half(0) },
                 to: Addr { ip: ip(16), port: half(2) },
@@ -519,6 +567,8 @@ impl Prober {
                 next_out: word(4),
                 next_in: word(8),
                 window: half(14),
+                echoed: t.get(20..own).filter(|_| head + own <= n).and_then(echoed),
+                bytes: long + u32::from(t[13] & FIN != 0),
             });
         }
     }

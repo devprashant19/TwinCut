@@ -1,0 +1,14 @@
+A gate that steps in wakes the clients that spoke while nobody was there.
+net: pause
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -225,7 +225,7 @@
+     }
+     for (.., far, _) in &entries {
+         // They may have spoken meanwhile, and their kernels may sleep for a while before they say it again.
+-        let _ = prober.acknowledge(far, 0, 0).and_then(|()| sys::wake(far, 0));
++        let _ = prober.acknowledge(far, 0, 0);
+     }
+     Ok(held)
+ }

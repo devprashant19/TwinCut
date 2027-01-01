@@ -1,0 +1,14 @@
+A copy that does not answer yet may still have all its connections.
+net: late
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -201,7 +201,7 @@
+         met.iter().filter_map(|m| Some((*m, Addr { ip: by, port: m.by }, Addr { ip: config.machine, port: port(&m.us)? }))).collect();
+     let patience = Duration::from_millis(config.probe_timeout);
+     let (machine, silent) = ask_all(&prober, ways.iter().map(|(_, us, them)| (*us, *them)), patience)?;
+-    if silent > 0 {
++    if silent > ways.len() {
+         // Nothing was told to anyone yet, so all of this can be done once more.
+         return Err(Error::other(format!("the machine does not say how far {silent} of {} connections are", ways.len())));
+     }

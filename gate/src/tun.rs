@@ -79,6 +79,18 @@ pub fn shut(ports: &[Addr], services: &[Addr]) -> Result<OwnedFd> {
     Ok(tun.into())
 }
 
+/// Lets the kernel speak for itself again at these ports and to these services. There is no mirror, and it has all that it
+/// needs by now.
+pub fn open(ports: &[Addr], services: &[Addr]) -> Result<()> {
+    let kernel = Netlink::open(libc::NETLINK_ROUTE)?;
+    let ways = ports.iter().map(|at| choose(*at, true)).chain(services.iter().map(|at| choose(*at, false)));
+    ways.into_iter().try_for_each(|way| match kernel.change(libc::RTM_DELRULE, 0, &way) {
+        // It was never shut.
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+        done => done,
+    })
+}
+
 /// Everything in the table goes to the device.
 fn route(index: i32) -> Vec<u8> {
     const OUT: u16 = 4;

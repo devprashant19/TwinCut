@@ -3,7 +3,8 @@ use std::process::ExitCode;
 use twincut_gate::core::{Cover, Turns};
 use twincut_gate::hold::{self, Given};
 use twincut_gate::io::{Config, Gate};
-use twincut_gate::mask::{Mask, Seal};
+use twincut_gate::mask::{self, Mask, Seal};
+use twincut_gate::met;
 use twincut_gate::past::{self, Moment, Past};
 use twincut_gate::sys::{self, Addr};
 
@@ -26,6 +27,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
                               none, to be told of one later
       --resume                go on from the log after the gate was lost; on another machine, from the
                               mirror's, in place of the gate that sent it
+      --met FILE              there is no log yet, and the machine was in use before: take up the connections in this file,
+                              which names the point on its first line. Or with --inside, those that it had then
       --hold MIB              how much of the log to keep for the points (128); beyond that the oldest go
       --control SOCKET        where to take commands (/run/twincut-gate.sock)
       --probe-timeout MS      how long a restored machine may take to answer (15000)
@@ -35,8 +38,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --paced                 at the original pace
   twincut-gate mirror --listen ADDRESS:PORT --log FILE
       keeps the log of a gate on another machine, for the next gate
-  twincut-gate shut --listen ADDRESS:PORT [--service ...]
-      keeps this machine from saying anything at the ports of a gate with a mirror, until it runs
+  twincut-gate shut --listen ADDRESS:PORT [--service ...] [--machine IP]
+      keeps this machine from saying anything at the ports of a gate with a mirror, until it runs, and to that machine
   twincut-gate ctl [--control SOCKET] COMMAND
       status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
       restored POINT [paced] [at ADDRESS] [by KEEPER]
@@ -47,9 +50,13 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       pin POINT SECONDS (nobody can have it forgotten until then)
       mirror ADDRESS:PORT|none [by KEEPER] (only once nobody can take over from the one it had)
       hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
-  twincut-gate mask --as ADDRESS --own ADDRESS --gate ADDRESS [--open]
+  twincut-gate mask --as ADDRESS --own ADDRESS --gate ADDRESS [--met FILE] [--open] | --off
       inside that copy: it goes on as the machine at the first address, while the network knows it by its own;
-      it reaches nobody but the gate, or anybody with --open, once it is the machine
+      it reaches nobody but the gate, or anybody with --open, once it is the machine. The file has the connections
+      that it had before there was a gate
+  twincut-gate halt --ports PORT[,PORT] --for SECONDS | go-on
+      inside a machine that is in use: lets nothing in or out for so long, and says who is connected at these ports, so that
+      a point can be taken for a gate that steps in front of it
   twincut-gate slice --log FILE --to FILE [--before HEX | --at PLACE | --since MS]
       writes down what a copy needs to live up to right before a request, or up to the end, and from which point.
       `run --inside POINT --log FILE` in such a copy, with the other options as they are here, plays that to it. It is
@@ -66,7 +73,10 @@ fn main() -> ExitCode {
         Some("shut") => configure(&args[1..]).and_then(shut),
         Some("mirror") => mirror(&args[1..]),
         Some("ctl") => ctl(&args[1..]),
-        Some("mask") => mask(&args[1..]),
+        Some("mask") if args[1..] == ["--off"] => change(mask::take_off),
+        Some("mask") => put_on(&args[1..]),
+        Some("halt") => halt(&args[1..]),
+        Some("go-on") => change(mask::go_on),
         Some("slice") => slice(&args[1..]),
         Some("inputs") => inputs(&args[1..]),
         _ => Err(USAGE.into()),
@@ -96,6 +106,7 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
         sync: false,
         mirror: None,
         resume: false,
+        met: None,
         probe_timeout: 15_000,
         stall: 10_000,
         silence: 60,
@@ -146,6 +157,7 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
                 })
             }
             "--resume" => config.resume = true,
+            "--met" => config.met = Some(value()?.into()),
             "--inside" => inside = Some(value()?.to_owned()),
             "--paced" => paced = true,
             "--control" => config.control = value()?.into(),
@@ -166,8 +178,8 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
         "free" => Turns::Free,
         _ => Turns::Strict { patience },
     };
-    if (config.resume || inside.is_some() || config.mirror.is_some()) && config.log.is_none() {
-        return Err("--resume, --inside and --mirror need --log".into());
+    if (config.resume || config.met.is_some() || inside.is_some() || config.mirror.is_some()) && config.log.is_none() {
+        return Err("--resume, --met, --inside and --mirror need --log".into());
     }
     if config.listen.is_empty() {
         return Err(USAGE.into());
@@ -186,7 +198,9 @@ fn run((config, inside): (Config, Inside)) -> Result<(), String> {
 }
 
 fn shut((config, _): (Config, Inside)) -> Result<(), String> {
-    let done = sys::settings().and_then(|()| hold::shut(&config.listen, &config.services));
+    // A copy may speak before the gate runs as well.
+    let guard = || if config.machine.is_unspecified() { Ok(()) } else { sys::guard(config.machine) };
+    let done = sys::settings().and_then(|()| guard()).and_then(|()| hold::shut(&config.listen, &config.services));
     done.map(drop).map_err(|e| format!("twincut-gate: {e}"))
 }
 
@@ -204,7 +218,8 @@ fn play(mut config: Config, point: &str, paced: bool) -> Result<(), String> {
         let past = Past::read(config.log.as_ref().expect("it was asked for"), config.turns).map_err(|e| e.to_string())?;
         let gate = past.ends.values().next().map_or(config.listen[0].0.ip, |e| e.us.ip);
         config.inside = Some(gate);
-        Seal { face: config.machine, gate }.put_on().map_err(|e| e.to_string())?;
+        let met = config.met.as_ref().map_or(Ok(Vec::new()), |file| met::read(file)).map_err(|e| e.to_string())?;
+        Seal { face: config.machine, gate, met }.put_on().map_err(|e| e.to_string())?;
         let given = Given::new(&config).map_err(|e| e.to_string())?;
         let mut gate = Gate::after(past, config, given).map_err(|e| e.to_string())?;
         gate.play(point, paced).map(|said| (gate, said))
@@ -252,13 +267,18 @@ fn inputs(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn mask(args: &[String]) -> Result<(), String> {
-    let mut m = Mask { face: [0; 4].into(), own: [0; 4].into(), gate: [0; 4].into(), open: false };
+fn put_on(args: &[String]) -> Result<(), String> {
+    let mut m = Mask { face: [0; 4].into(), own: [0; 4].into(), gate: [0; 4].into(), open: false, met: Vec::new() };
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let to = match flag.as_str() {
             "--open" => {
                 m.open = true;
+                continue;
+            }
+            "--met" => {
+                let file = args.next().ok_or("--met needs a file")?;
+                m.met = met::read(file.as_ref()).map_err(|e| format!("twincut-gate: {file}: {e}"))?;
                 continue;
             }
             "--as" => &mut m.face,
@@ -272,6 +292,39 @@ fn mask(args: &[String]) -> Result<(), String> {
         return Err(USAGE.into());
     }
     m.put_on().map_err(|e| format!("twincut-gate: {e}"))
+}
+
+/// Halts the machine that this runs in, unless nobody goes on with it in time.
+fn halt(args: &[String]) -> Result<(), String> {
+    let [flag, ports, until, seconds] = args else { return Err(USAGE.into()) };
+    if flag != "--ports" || until != "--for" {
+        return Err(USAGE.into());
+    }
+    let ports = ports.split(',').map(|p| p.parse().map_err(|e| format!("{p}: {e}"))).collect::<Result<Vec<u16>, String>>()?;
+    let seconds = seconds.parse().map_err(|e| format!("--for {seconds}: {e}"))?;
+    let said = sys::stay(|| {
+        let failed = |e: std::io::Error| format!("twincut-gate: {e}");
+        // Whoever asked for this may be gone before they are done, and the machine has to go on by itself then. In a copy
+        // there is nothing left to take back by that time.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            let _ = mask::go_on();
+            std::process::exit(0);
+        });
+        match met::halt(&ports) {
+            Ok(halted) => Ok(((), halted.to_json())),
+            Err(e) => {
+                let _ = mask::go_on();
+                Err(failed(e))
+            }
+        }
+    })?;
+    println!("{said}");
+    Ok(())
+}
+
+fn change(how: fn() -> std::io::Result<()>) -> Result<(), String> {
+    how().map_err(|e| format!("twincut-gate: {e}"))
 }
 
 fn ctl(args: &[String]) -> Result<(), String> {
