@@ -136,7 +136,7 @@ def again(folder, claim):
 def on_what(about):
     if not about: return "it does not say with which Virtax, and on what kernel and processor"
     gate = about["gate"]
-    return f"Virtax {about['virtax']}, gate {gate['commit'][:7]}{' with changes' if gate['changed'] else ''}, kernel {about['kernel']}, {about['processor']}, {about['date']}, run {about['run']}"
+    return f"Virtax {about['virtax']} (build {about.get('build')}), gate {gate['commit'][:7]}{' with changes' if gate['changed'] else ''}, kernel {about['kernel']}, {about['processor']}, {about['date']}, run {about['run']}"
 
 def in_words(v):
     if "charges" in v: return f"{v['confirmed']} orders confirmed, {v['charges']} charged, {v['charged_twice']} charged twice, {v['confirmed_and_not_stored']} gone, {v['broken_connections']} connections broken"

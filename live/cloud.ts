@@ -33,7 +33,9 @@ export class Cloud {
 
   static async open(name: string): Promise<Cloud> {
     const client = await connect();
-    learn({ virtax: (await client.cluster.version()).build });
+    // A cluster knows its build and not which release that is. Whoever installed it says so.
+    const { build } = await client.cluster.version();
+    learn({ virtax: process.env.VIRTAX_VERSION ?? "of an unknown release", build });
     return new Cloud(client, (await client.network.create({ name, labels: LABEL })).id);
   }
 

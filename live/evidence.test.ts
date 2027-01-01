@@ -20,14 +20,14 @@ describe("the evidence of a run", () => {
     fs.writeFileSync(plain, lines.map((l) => JSON.stringify(l) + "\n").join(""));
     const verdict = JSON.parse(python("check.py", plain));
     python("history.py", "pack", plain, packed);
-    learn({ virtax: "1.2.3", guest: "6.1" });
+    learn({ virtax: "1.2.3", build: "d1c2", guest: "6.1" });
     const history = new History(fs.readFileSync(packed));
     save("rounds", { verdict, history }, undefined, pathToFileURL(dir + "/"));
     save("faults", { results: [{ fault: "one", verdict, history }, { fault: "two", verdict, history }] }, undefined, pathToFileURL(dir + "/"));
 
     expect(read("rounds.json").history.file).toBe("rounds.history.json.gz");
     expect(read("faults.json").results.map((r: { history: { file: string } }) => r.history.file)).toEqual(["faults.history.json.gz", "faults-2.history.json.gz"]);
-    expect(read("rounds.json").about).toMatchObject({ virtax: "1.2.3", kernel: os.release(), kernel_in_the_machine: "6.1", gate: { commit: expect.stringMatching(/^[0-9a-f]{40}$/) } });
+    expect(read("rounds.json").about).toMatchObject({ virtax: "1.2.3", build: "d1c2", kernel: os.release(), kernel_in_the_machine: "6.1", gate: { commit: expect.stringMatching(/^[0-9a-f]{40}$/) } });
     const said = python("check.py", dir);
     expect(said).toContain("3 verdicts are what their histories show, 0 are not. 0 have no history");
     expect(said).toContain("two: the same again");

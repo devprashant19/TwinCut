@@ -23,9 +23,9 @@ export class History {
   }
 }
 
-const known: { virtax?: string | undefined; guest?: string | undefined } = {};
+const known: { virtax?: string | undefined; build?: string | undefined; guest?: string | undefined } = {};
 /** Keeps what only the cluster can say of itself. */
-export const learn = ({ virtax = known.virtax, guest = known.guest }: typeof known): void => void Object.assign(known, { virtax, guest });
+export const learn = ({ virtax = known.virtax, build = known.build, guest = known.guest }: typeof known): void => void Object.assign(known, { virtax, build, guest });
 
 const setbacks: object[] = [];
 /** Keeps each loss with its reason, and each point and copy that was not to be had. */
@@ -41,6 +41,7 @@ function about(): object {
     date: new Date().toISOString(),
     run: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}.${process.env.GITHUB_RUN_ATTEMPT ?? 1}` : `local.${process.pid}`,
     virtax: known.virtax ?? null,
+    build: known.build ?? null,
     gate: { commit: git("rev-parse", "HEAD"), changed: git("status", "--porcelain", "gate/src", "gate/Cargo.toml", "gate/Cargo.lock") !== "", sha256: fs.existsSync(GATE) ? digest(fs.readFileSync(GATE)) : null },
     kernel: os.release(),
     kernel_in_the_machine: known.guest ?? null,
