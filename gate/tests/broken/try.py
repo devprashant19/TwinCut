@@ -41,17 +41,20 @@ def break_it(copy, name):
     r = subprocess.run(["patch", "-p1", "--no-backup-if-mismatch", "-i", f"{HERE}/{name}.patch"], cwd=copy, capture_output=True, text=True)
     if r.returncode: sys.exit(f"{name} does not fit the code any more:\n{r.stdout}{r.stderr}")
 
+why = ""
 def by_cargo(copy):
     """The tests of cargo that fail."""
     built = cargo(copy, "test", "--release", "--locked", "--no-run", *QUICK)
     if built.returncode: sys.exit(f"it does not build:\n{built.stderr[-3000:]}")
-    failed = []
+    global why
+    failed, why = [], ""
     # The models come last: with some broken gates they never end. That is noticed as well.
     for some, seconds, seeds in ((["--lib", "--bins", "--test", "rules"], 60, 0), (["--test", "model"], 90, SEEDS), (["--test", "queued"], 90, 50 * SEEDS)):
         r = cargo(copy, "test", "--release", "--locked", "--no-fail-fast", *some, *QUICK, seconds=seconds, SEEDS=str(seeds))
         here = re.findall(r"^test (\S+) \.\.\. FAILED", r.stdout, re.M)
         if r.returncode in (124, 137): here.append("(it goes on for ever)")
         if r.returncode and not here: sys.exit(f"cargo test ended with {r.returncode}:\n{r.stderr[-3000:]}")
+        why += "".join(re.findall(r"^---- \S+ stdout ----\n.*?(?=^----|^failures:)", r.stdout, re.M | re.S))[:3000]
         failed += here
     return failed
 
@@ -59,7 +62,6 @@ def by_net(tests):
     """The tests on real TCP that fail, with the gate that was built last."""
     return [f"{who} {x}" for who, names in tests.items() if names for x in on_tcp(names, AS_ROOT if who == "root" else [])]
 
-why = ""
 def on_tcp(names, by):
     with tempfile.TemporaryFile("w+") as out:
         gate = f"GATE={TARGET}/release/twincut-gate"
@@ -101,7 +103,7 @@ def main(names):
             print(f"{'ok  ' if noticed else 'HOLE'} {name}: {rule}\n       noticed by {', '.join(noticed[:4]) + more if noticed else 'NOBODY'} [{time.time() - began:.0f} s]", flush=True)
         # A machine that ran out of room or time meanwhile fails every gate. That would look like tests that notice.
         failed = as_it_is()
-        if failed: sys.exit(f"the gate as it is fails {', '.join(failed)} by now, so nothing above counts")
+        if failed: sys.exit(f"the gate as it is fails {', '.join(failed)} by now, so nothing above counts\n{why}")
     print(f"{len(names) - len(holes)} of {len(names)} were noticed" + (f". Not: {', '.join(holes)}" if holes else ""))
     sys.exit(len(holes) > 0)
 
