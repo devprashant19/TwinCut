@@ -7,6 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { removeMachine } from "@twincut/keeper";
 import type { OciMachine } from "virtax";
 import { Cloud, save, Watched } from "./cloud.js";
 
@@ -41,7 +42,7 @@ try {
   cloud.killHypervisor(machine);
   await cloud.client.machine.stop(machine, { force: true, wait: true });
   await cloud.client.machine.stop(kept.gate.machine, { force: true, wait: true });
-  await cloud.client.machine.remove(kept.gate.machine, { disks: "all" });
+  await removeMachine(cloud.client, kept.gate.machine.id, "all");
 
   const unkept = twincut("unkeep", "redis");
   console.log(unkept);

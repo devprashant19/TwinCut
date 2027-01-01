@@ -1030,6 +1030,26 @@ describe("keeper", () => {
     }
   });
 
+  it.each([
+    ["leaves no disk of a machine behind that its worker lets go of a little later", "worker-1", [0, 3]],
+    ["does not wait for a dead worker to let go of a disk", "worker-9", [1, 1]],
+  ])("%s", async (_, worker, then) => {
+    const machine = (await redis())!;
+    cloud.state["members"]!.push({ node: { worker: { name: "worker-9", at: "10.0.0.19" } }, has: { architecture: "ARCHITECTURE_X86_64" }, membership: "MEMBERSHIP_SERVING", health: "HEALTH_DEAD" });
+    const remove = client.disk.remove.bind(client.disk);
+    let tries = 0;
+    vi.spyOn(client.disk, "remove").mockImplementation((async (...args: Parameters<typeof remove>) => {
+      if (++tries < 3) throw new VirtaxError({ class: "conflict", code: "disk-not-let-go", worker } as never);
+      return remove(...args);
+    }) as never);
+    try {
+      await removeMachine(client, machine.id, "all");
+      expect([(await client.machine.list()).length, (await client.disk.list()).length, tries]).toEqual([0, ...then]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("goes to a worker with room, and no further than the numbers say", async () => {
     const keeper = await protect();
     const [here] = cloud.state["members"];
