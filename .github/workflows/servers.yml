@@ -2,9 +2,9 @@ name: Separate servers
 
 # Each "server" here is a runner of its own, and four of them become one Virtax cluster: one has the control node and
 # the storage pool, three are workers. Clients are connected to a Redis that TwinCut keeps, and never connect again.
-# The server of the machine is cut off from the network three times, and comes back. So is the server of the gate. At last
-# one that has both is powered off for good. Of three servers that were reset, one never came back, so that is left out here. It
-# needs no secret and no account.
+# The server of the machine is cut off from the network twelve times, and comes back. The server of the gate is, eight
+# times, and at last it is powered off for good. Of three servers that were reset, one never came back, so that is left
+# out here. It needs no secret and no account.
 #
 # What counts is the job that says "Make one cluster of them". GitHub calls the run cancelled, because that is how the
 # jobs of servers that were lost have to be ended: nobody is left there to do it.
@@ -19,7 +19,7 @@ jobs:
   server:
     name: server ${{ matrix.server }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -70,10 +70,10 @@ jobs:
         run: ./live/servers.sh up
       - if: steps.cluster.outcome == 'success'
         name: Lose the server that the machine is on
-        run: pnpm tsx live/workers.ts 3 servers
+        run: pnpm tsx live/workers.ts 12 servers
       - if: "!cancelled() && steps.cluster.outcome == 'success'"
         name: Lose the server that the gate is on
-        run: pnpm tsx live/gates.ts 4 servers
+        run: pnpm tsx live/gates.ts 9 servers
       - if: failure() && steps.role.outputs.name == 'ctl'
         name: What Virtax said on each server
         run: ./live/servers.sh logs
