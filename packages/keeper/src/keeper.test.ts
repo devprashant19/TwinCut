@@ -591,6 +591,29 @@ describe("keeper", () => {
     expect(run).toContain("--cover-opening 6379=3 --cover 9001");
   });
 
+  it("knows what a gate was made with", async () => {
+    await protect();
+    const [address, memory] = [ipOf(await theGate())!, 512 << 20];
+    const plain = { ports: [6379], services: [], turns: "strict", patience: 1000, excuse: [], cover: [], sync: false, mirror: false, memory, address, inPlace: false };
+    const made = async () => (await resume()).gate.made();
+    expect(await made()).toEqual(plain);
+    await unprotect(client, "redis");
+    gate = emptyGate();
+    const asked = {
+      ports: [6379, 6380],
+      services: [{ port: 5432, to: "10.0.0.9:5433" }],
+      patience: 250,
+      excuse: ["http-date", "id: *8"],
+      cover: [{ port: 6379 }, { port: 5432, opening: 4 }],
+      sync: true,
+      mirror: true,
+      memory: 256 << 20,
+      address: "10.232.0.99",
+    };
+    await Keeper.protect(client, "redis", { ...program, ...asked }, options);
+    expect(await made()).toEqual({ ...plain, ...asked });
+  });
+
   it("puts a new gate in place of one that was never finished", async () => {
     const from = await client.image.oci("docker.io/library/alpine:3.20");
     const devices = [client.machine.device.net({ network: net })];

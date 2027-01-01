@@ -185,6 +185,9 @@ export interface GateOptions {
   readonly memory?: number;
 }
 
+/** What is fixed once a gate is made. */
+export type Made = Omit<GateOptions, "program" | "image" | "cpus">;
+
 export function netOf(machine: OciMachine): NetState {
   const nets = machine.devices.filter((d): d is NetState => d.kind === "net");
   const [net, ...more] = nets;
@@ -456,6 +459,28 @@ export class Gate {
   /** How the gate was started, but for what concerns only itself. */
   async words(): Promise<readonly string[]> {
     return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/words.json`)) as string[];
+  }
+
+  /** What it was made with. All of it is written down where it runs, or can be seen on its machine. */
+  async made(): Promise<Made> {
+    const [words, run, kept] = await Promise.all([this.words(), this.client.machine.fs.readText(this.machine, `${HOME}/run`), this.kept()]);
+    const pairs = words.flatMap((word, i) => (i % 2 === 0 ? [[word, words[i + 1]!] as const] : []));
+    const said = (flag: string) => pairs.flatMap(([word, value]) => (word === flag ? [value] : []));
+    const port = (address: string) => Number(address.split(":")[1]);
+    return {
+      ports: said("--listen").map(port),
+      services: said("--service").map((s) => s.split("=")).map(([at, to]) => ({ port: port(at!), to: to! })),
+      turns: said("--turns")[0] as Turns,
+      patience: Number(said("--patience")[0]),
+      excuse: said("--excuse"),
+      cover: [...said("--cover").map((p) => ({ port: Number(p) })), ...said("--cover-opening").map((c) => c.split("=").map(Number)).map(([p, opening]) => ({ port: p!, opening: opening! }))],
+      // This one is the gate's own, and not among its other words.
+      sync: / --hold \d+ --sync /.test(run),
+      mirror: this.mirrored,
+      memory: this.machine.shape.memory,
+      address: this.address,
+      inPlace: isInPlace(kept),
+    };
   }
 
   /** Writes down that no point brings the machine back, so that no keeper tries them all again before somebody says so. */

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { connect, type Client } from "virtax";
-import { closeScenes, dismiss, Gate, inCluster, isKept, Keeper, Past, Staff, staffOf, startOver, unprotect, type Audit, type Cover, type GateOptions, type Input, type KeeperEvent, type Lived, type Looked, type Moment, type Scene, type Service } from "@twincut/keeper";
+import { closeScenes, dismiss, Gate, inCluster, isKept, Keeper, Past, Staff, staffOf, startOver, unprotect, type Audit, type Cover, type GateOptions, type Input, type KeeperEvent, type Lived, type Looked, type Made, type Moment, type Scene, type Service } from "@twincut/keeper";
 
 const PROGRAM = fileURLToPath(new URL("../../../gate/target/release/twincut-gate", import.meta.url));
 
@@ -42,7 +42,9 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --gate FILE                   the gate's program (gate/target/release/twincut-gate)
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
-                                    (with --port, also when the gate is gone for good: it gets a new one)
+                                    (with --port, also when the gate is gone for good: it gets a new one). Of the options
+                                    above, --every, --pause, --points, --history, --standby, --in-cluster and --api count
+                                    each time. The others are fixed once the gate is made: it says so if one differs
       --try-again                   also when it was given up: try all its points once more
   twincut status NAME               what the gate sees now
   twincut events NAME               what the keepers in the cluster have said
@@ -79,19 +81,20 @@ export async function keep(what: string, args: string[]): Promise<number> {
     args,
     allowPositionals: true,
     options: {
-      port: { type: "string", multiple: true, default: [] },
-      service: { type: "string", multiple: true, default: [] },
+      // Those without a default here are fixed once a gate is made, and only what somebody asks for is compared with that.
+      port: { type: "string", multiple: true },
+      service: { type: "string", multiple: true },
       every: { type: "string", default: "30" },
       pause: { type: "string", default: "3" },
-      cover: { type: "string", multiple: true, default: [] },
-      "cover-opening": { type: "string", multiple: true, default: [] },
+      cover: { type: "string", multiple: true },
+      "cover-opening": { type: "string", multiple: true },
       points: { type: "string", default: "3" },
       standby: { type: "boolean", default: false },
-      turns: { type: "string", default: "strict" },
-      excuse: { type: "string", multiple: true, default: [] },
-      patience: { type: "string", default: "1000" },
-      sync: { type: "boolean", default: false },
-      mirror: { type: "boolean", default: false },
+      turns: { type: "string" },
+      excuse: { type: "string", multiple: true },
+      patience: { type: "string" },
+      sync: { type: "boolean" },
+      mirror: { type: "boolean" },
       gate: { type: "string", default: PROGRAM },
       json: { type: "boolean", default: false },
       before: { type: "string" },
@@ -103,7 +106,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       history: { type: "string" },
       "gate-memory": { type: "string" },
       address: { type: "string" },
-      "in-place": { type: "boolean", default: false },
+      "in-place": { type: "boolean" },
       "in-cluster": { type: "boolean", default: false },
       api: { type: "string" },
       "even-if-lost": { type: "boolean", default: false },
@@ -112,24 +115,26 @@ export async function keep(what: string, args: string[]): Promise<number> {
   });
   const [name, ...command] = positionals;
   if (!name) throw new Error(KEEP_USAGE);
+  const { port, turns, patience, excuse, cover, sync, mirror, address } = values;
+  if (turns !== undefined && turns !== "strict" && turns !== "queued" && turns !== "free") throw new Error("--turns is strict, queued or free");
+  const asked: Partial<Made> = {
+    ...(port ? { ports: port.map((p) => number("--port", p, 65_535)) } : {}),
+    ...(values.service ? { services: values.service.map(service) } : {}),
+    ...(turns ? { turns } : {}),
+    ...(patience ? { patience: number("--patience", patience) } : {}),
+    ...(excuse ? { excuse } : {}),
+    cover: [...(cover ?? []).map((p) => ({ port: number("--cover", p, 65_535) })), ...(values["cover-opening"] ?? []).map(opening)],
+    ...(sync ? { sync } : {}),
+    ...(mirror ? { mirror } : {}),
+    ...(values["in-place"] ? { inPlace: true } : {}),
+    ...(address ? { address } : {}),
+    ...(values["gate-memory"] ? { memory: number("--gate-memory", values["gate-memory"]) << 20 } : {}),
+  };
   const gate = (): GateOptions => {
-    if (values.port.length === 0) throw new Error("--port says which port of the machine clients use");
-    if (values.turns !== "strict" && values.turns !== "queued" && values.turns !== "free") throw new Error("--turns is strict, queued or free");
+    const { ports } = asked;
+    if (!ports) throw new Error("--port says which port of the machine clients use");
     if (!fs.existsSync(values.gate)) throw new Error(`${values.gate} is not there: pnpm gate builds it`);
-    return {
-      program: fs.readFileSync(values.gate),
-      ports: values.port.map((p) => number("--port", p, 65_535)),
-      services: values.service.map(service),
-      turns: values.turns,
-      patience: number("--patience", values.patience),
-      excuse: values.excuse,
-      cover: [...values.cover.map((p) => ({ port: number("--cover", p, 65_535) })), ...values["cover-opening"].map(opening)],
-      sync: values.sync,
-      mirror: values.mirror,
-      inPlace: values["in-place"],
-      ...(values.address ? { address: values.address } : {}),
-      ...(values["gate-memory"] ? { memory: number("--gate-memory", values["gate-memory"]) << 20 } : {}),
-    };
+    return { program: fs.readFileSync(values.gate), ...asked, ports };
   };
   const say = values.json ? (e: KeeperEvent) => console.log(JSON.stringify(e)) : (e: KeeperEvent) => console.log(`${new Date(e.at).toISOString().slice(11, 23)} ${inWords(e)}`);
   const options = {
@@ -210,6 +215,8 @@ export async function keep(what: string, args: string[]): Promise<number> {
         });
         if (await isKept(client, name)) {
           keeper = await Keeper.resume(client, name, all);
+          // Whoever started those in the cluster was told.
+          if (!INSIDE) sameAs(await keeper.gate.made(), asked, name);
           // Those in the cluster have the same words, and may be started again at any time. That is nobody who says so.
           if (values["try-again"] && !INSIDE) await keeper.tryAgain();
           // They stay with one that is given up, for what somebody does about it.
@@ -225,6 +232,39 @@ export async function keep(what: string, args: string[]): Promise<number> {
   } finally {
     await client.close();
   }
+}
+
+const one = <T>(value: T | undefined): readonly T[] => (value ? [value] : []);
+
+/** What is fixed once a gate is made, by the option that says it, in the words that it takes. */
+const FIXED: Readonly<Record<string, (made: Partial<Made>) => readonly (string | number | boolean)[]>> = {
+  "--port": ({ ports = [] }) => ports,
+  "--service": ({ services = [] }) => services.map(({ port, to }) => `${port}=${to}`),
+  "--turns": ({ turns }) => one(turns),
+  "--patience": ({ patience }) => one(patience),
+  "--excuse": ({ excuse = [] }) => excuse,
+  "--cover": ({ cover = [] }) => cover.filter((c) => !c.opening).map((c) => c.port),
+  "--cover-opening": ({ cover = [] }) => cover.filter((c) => c.opening).map((c) => `${c.port}=${c.opening}`),
+  "--sync": ({ sync }) => one(sync),
+  "--mirror": ({ mirror }) => one(mirror),
+  "--in-place": ({ inPlace }) => one(inPlace),
+  "--gate-memory": ({ memory = 0 }) => one(memory >> 20),
+  "--address": ({ address }) => one(address),
+};
+
+/** Throws if the gate that is there is not what is asked for, and names each difference. What nobody asked for is not compared. */
+export function sameAs(made: Made, asked: Partial<Made>, name: string): void {
+  const others = Object.entries(FIXED).flatMap(([flag, of]) => {
+    const [wish, is] = [asked, made].map((options) => of(options).map(String).sort().join(" ")) as [string, string];
+    if (wish === "" || wish === is) return [];
+    return [`  ${wish === "true" ? flag : `${flag} ${wish}`}: ${is ? `it has ${is}` : "it was made without"}`];
+  });
+  if (others.length === 0) return;
+  throw new Error(`\
+${name} has a gate already, and this is fixed once a gate is made:
+${others.join("\n")}
+Nothing was changed. Leave it out to go on with the gate as it is. To change it, take the gate away and keep the machine
+again with all that the next one is to have: twincut unkeep ${name}, then twincut keep ${name} ... Clients connect anew then.`);
 }
 
 /** Whoever wants it to end is heard once: `stop` says whether it ends soon. If not, they hear why, and the next time it ends at once. */
