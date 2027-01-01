@@ -154,4 +154,15 @@ class Evidence(unittest.TestCase):
         self.put("orders", good, h); self.assertTrue(self.look()[0])
         self.put("orders", good, {**h, "history": h["history"][:1]}); self.assertFalse(self.look()[0])
 
+    def test_the_visits_are_counted_again(self):
+        h = dict(format="visits 1", told=[["0.1", 1, 0, 2.5], ["1.1", 2, 1, 3], ["0.2", 3, 4, 5]], broken=[], seconds=1, list=["0.1", "1.1", "0.2"])
+        faults = lambda **other: {k: v for k, v in check.judge_visits({**h, **other}).items() if k in ("number_given_twice", "number_of_somebody_else", "counted_and_not_told", "door_closed") and v}
+        good = check.judge_visits(h); self.assertEqual((good["visits"], good["visits_per_second"], good["longest_wait_ms"], faults()), (3, 3, 3, {}))
+        self.put("visits", good, h); self.assertTrue(self.look()[0])
+        # One whom the door forgot, and whose number somebody else was given.
+        self.assertEqual(faults(list=["0.1", "0.2"], told=[*h["told"][:2], ["0.2", 2, 4, 5]]), dict(number_given_twice=1, number_of_somebody_else=1))
+        self.assertEqual(faults(list=[*h["list"], "1.2"]), dict(counted_and_not_told=1))
+        self.assertEqual(faults(told=h["told"][:2], list=h["list"][:2], broken=[["0.2", "ECONNRESET", 4, 5]]), dict(door_closed=1))
+        self.assertEqual(faults(list=["0.1", "1.1"])["number_of_somebody_else"], 1)
+
 if __name__ == "__main__": unittest.main()

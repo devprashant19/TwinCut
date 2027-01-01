@@ -108,8 +108,16 @@ def judge_pgbench(h):
                 clients_aborted=len(re.findall("aborted|terminated|closed the connection", out)),
                 accounts_match_history={a: n for a, n in owed.items() if n} == dict(h["accounts"]), open_transaction_told=h["open_transaction"])
 
-JUDGES = {"clients 1": lambda h: judge(unpack(h))[0], "orders 1": judge_orders, "pgbench 1": judge_pgbench}
-COUNTS = {"acknowledged_writes", "confirmed", "pgbench_counted"}
+def judge_visits(h):
+    """Each visitor came over a connection of their own and was given a number, and the door has a list of who came."""
+    told, came = h["told"], h["list"]
+    numbers = {n for _, n, _, _ in told}
+    return dict(visits=len(told), visits_per_second=int(len(told) / h["seconds"] + .5), counted=len(came), number_given_twice=len(told) - len(numbers),
+                number_of_somebody_else=sum(came[max(n - 1, 0):max(n, 0)] != [who] for who, n, _, _ in told), counted_and_not_told=len(came) - len(numbers),
+                door_closed=len(h["broken"]), longest_wait_ms=int(max((at - asked for _, _, asked, at in told), default=0) + .5))
+
+JUDGES = {"clients 1": lambda h: judge(unpack(h))[0], "orders 1": judge_orders, "pgbench 1": judge_pgbench, "visits 1": judge_visits}
+COUNTS = {"acknowledged_writes", "confirmed", "pgbench_counted", "visits"}
 
 def claims(x, name=""):
     """Everything in an evidence file that says what clients were told."""
@@ -140,6 +148,7 @@ def on_what(about):
 
 def in_words(v):
     if "charges" in v: return f"{v['confirmed']} orders confirmed, {v['charges']} charged, {v['charged_twice']} charged twice, {v['confirmed_and_not_stored']} gone, {v['broken_connections']} connections broken"
+    if "visits" in v: return f"{v['visits']} visits over connections of their own, {v['visits_per_second']} a second, {v['number_given_twice']} numbers given twice, {v['number_of_somebody_else'] + v['counted_and_not_told']} wrong, {v['door_closed']} found the door closed"
     if "history_holds" in v: return f"{v['pgbench_counted']} transactions counted, {v['history_holds']} in the table, {v['clients_aborted']} clients cut off"
     said = f"{v['acknowledged_writes']} writes told, {v['lost'] + (v['forgotten'] or 0)} gone, {v['doubled']} doubled, {v['breaks']} connections broken"
     return said + (f", {v['broken']} clients without an answer or cut off for good" if v["broken"] else "") + (f", wrong: {v['wrong']}" if v["wrong"] else "")
