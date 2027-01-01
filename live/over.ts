@@ -59,10 +59,12 @@ try {
     took_ms: took,
   };
   console.log(verdict);
-  save("over", { software: "redis 7.4, nothing on disk", verdict });
-  code = before === "2100" && verdict.keys_after === 2000 && verdict.last_key_in_the_point === "2000" && verdict.writes === "OK" && verdict.address_kept && verdict.unkeep_refused ? 0 : 1;
+  const right = before === "2100" && verdict.keys_after === 2000 && verdict.last_key_in_the_point === "2000" && verdict.writes === "OK" && verdict.address_kept && verdict.unkeep_refused;
+  save("over", { software: "redis 7.4, nothing on disk", verdict }, right ? undefined : "it is not what it was at the newest point");
+  code = right ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save("over", {}, error);
 } finally {
   await cloud.close();
 }

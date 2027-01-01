@@ -41,6 +41,7 @@ try {
   await kept.stop();
 } catch (error) {
   console.error(error);
+  save("cores", {}, error);
   code = 1;
 } finally {
   await cloud.close();

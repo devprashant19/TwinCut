@@ -1,11 +1,32 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { connect, type Client, type Health, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
+import { connect, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
+import { History, learn, note } from "./evidence.js";
+
+export { History, note, save } from "./evidence.js";
 
 /** What the live tests share: machines on one network, and ways to lose one. */
 export const MIB = 1 << 20;
 const LABEL = { "twincut-live": "yes" };
+/** The clients that write down what they are told, and what judges and packs that. */
+export const PROOF = { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py", "/history.py": "../proof/history.py" };
+
+/** What check.py says of a history. */
+export interface Verdict {
+  readonly ok: boolean;
+  readonly acknowledged_writes: number;
+  readonly lost: number;
+  /** Nothing if nobody could be asked in the end. */
+  readonly forgotten: number | null;
+  readonly doubled: number;
+  readonly connections: number;
+  /** Clients that were cut off for good, or that still waited when the time was up. */
+  readonly broken: number;
+  readonly breaks: number;
+  readonly longest_wait_s: number;
+  readonly wrong: Readonly<Record<string, number>>;
+}
 
 export class Cloud {
   private constructor(
@@ -15,6 +36,9 @@ export class Cloud {
 
   static async open(name: string): Promise<Cloud> {
     const client = await connect();
+    // A cluster knows its build and not which release that is. Whoever installed it says so.
+    const { build } = await client.cluster.version();
+    learn({ virtax: process.env.VIRTAX_VERSION ?? "of an unknown release", build });
     return new Cloud(client, (await client.network.create({ name, labels: LABEL })).id);
   }
 
@@ -30,8 +54,8 @@ export class Cloud {
         cpus: options.cpus ?? 1,
         ...(options.env ? { env: options.env } : {}),
         ...(options.on ? { on: options.on } : {}),
-        // Without this, the image's own command stays and these are its arguments.
-        ...(first === "--" ? { args: rest } : { command: [first ?? "sleep"], args: rest }),
+        // With nothing given, the image starts as it would anywhere. After "--", its own command stays and these are the arguments.
+        ...(first === undefined ? {} : first === "--" ? { args: rest } : { command: [first], args: rest }),
         devices: [this.client.machine.device.net({ name: "eth0", network: this.network })],
       },
       { wait: true },
@@ -49,13 +73,14 @@ export class Cloud {
     return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
   }
 
-  /**
-   * The workers that are there, by name. The first has a part of its own: it alone makes disks from images, so as long
-   * as it is dead, nothing new starts in the cluster.
-   */
-  async workers() {
-    const workers = await this.client.node.list({ kind: "worker" });
-    return workers.filter((w) => w.health !== "dead").sort((a, b) => (a.name < b.name ? -1 : 1));
+  /** Judges what the clients wrote down, in their own machine, and brings all of it here. */
+  async judge(people: OciMachine): Promise<{ verdict: Verdict; history: History }> {
+    const checked = await this.sh(people, "python3 /check.py /history.jsonl");
+    console.log(checked.out, checked.err);
+    if (!checked.out) throw new Error(`the checker ended with ${checked.code}`);
+    const packed = await this.sh(people, "python3 /history.py pack /history.jsonl /history.json.gz");
+    if (packed.code !== 0) throw new Error(`the history was not packed: ${packed.err}`);
+    return { verdict: JSON.parse(checked.out) as Verdict, history: new History(await this.client.machine.fs.read(people, "/history.json.gz")) };
   }
 
   async current(name: string): Promise<OciMachine> {
@@ -116,11 +141,25 @@ export class Cloud {
     return [...nodes, ...machines].join("\n");
   }
 
-  async close(): Promise<void> {
-    for (const m of await this.client.machine.list({ labels: LABEL })) {
+  /** All that the machine's command writes from now on. Once it has ended, nobody can be asked any more. */
+  listen(machine: OciMachine): readonly string[] {
+    const said: string[] = [];
+    const listening = async () => {
+      for await (const { line } of this.client.machine.logs(machine, { follow: true })) said.push(line);
+    };
+    void listening().catch((error: unknown) => said.push(String(error)));
+    return said;
+  }
+
+  async drop(name?: string): Promise<void> {
+    for (const m of await this.client.machine.list({ labels: LABEL, ...(name ? { name } : {}) })) {
       if (m.phase !== "stopped") await this.client.machine.stop(m, { force: true, wait: true }).catch(() => undefined);
       await this.client.machine.remove(m, { disks: "all" }).catch(() => undefined);
     }
+  }
+
+  async close(): Promise<void> {
+    await this.drop();
     await this.client.close();
   }
 }
@@ -139,11 +178,12 @@ export class Watched {
     private readonly show: (event: KeeperEvent) => void = (event) => console.log(JSON.stringify(event)),
   ) {}
 
-  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program">, options: KeeperOptions, show?: (event: KeeperEvent) => void): Promise<Watched> {
+  static async keep(cloud: Cloud, name: string, gate: Omit<GateOptions, "program"> & { program?: Uint8Array }, options: KeeperOptions, show?: (event: KeeperEvent) => void): Promise<Watched> {
     const watched = new Watched(cloud, name, show);
     const program = fs.readFileSync(new URL("../gate/target/release/twincut-gate", import.meta.url));
     watched.keeper = await Keeper.protect(cloud.client, name, { program, ...gate }, { ...options, tell: watched.tell });
     watched.running = watched.keeper.run();
+    learn({ guest: (await cloud.sh(await cloud.current(name), "uname -r", 5).catch(() => undefined))?.out.trim() });
     return watched;
   }
 
@@ -155,8 +195,16 @@ export class Watched {
     return this.keeper.gate;
   }
 
-  rewind(text: string): Promise<boolean> {
-    return this.keeper.rewind(text);
+  /** The machine that counts. One of the same name may still be on a worker that is gone. */
+  async machine(): Promise<OciMachine> {
+    const { machine: ip } = await this.gate.status();
+    const found = (await this.cloud.client.machine.list({ name: this.name })).find((m) => m.devices.some((d) => d.kind === "net" && d.ip === ip));
+    if (found?.kind !== "oci") throw new Error(`no ${this.name} at ${ip}`);
+    return found;
+  }
+
+  rewind(to: Parameters<Keeper["rewind"]>[0]): Promise<boolean> {
+    return this.keeper.rewind(to);
   }
 
   /** Goes on where another keeper died. */
@@ -169,6 +217,7 @@ export class Watched {
 
   private readonly tell = (event: KeeperEvent): void => {
     this.events.push(event);
+    note(this.name, event);
     this.show(event);
   };
 
@@ -179,8 +228,8 @@ export class Watched {
       if (event) return event;
       if (this.events.at(-1)?.what === "given-up") break;
     }
-    const up = await this.cloud.current(this.name).then((m) => this.cloud.sh(m, "cat /proc/uptime", 3)).then((r) => r.out.trim(), String);
     console.log(await this.cloud.state().catch(String));
+    const up = await this.machine().then((m) => this.cloud.sh(m, "cat /proc/uptime", 3)).then((r) => r.out.trim(), String);
     throw new Error(`no "${what}" within ${patience} ms, the machine is up for ${up} s: ${JSON.stringify(await this.gate.status().catch(String))}`);
   }
 
@@ -198,47 +247,6 @@ export class Watched {
   }
 }
 
-/** When the cluster called which worker dead, or alive again. */
-export class Calls {
-  private readonly heard: { worker: NodeName; health: Health; at: number }[] = [];
-  private readonly over = new AbortController();
-
-  constructor(private readonly client: Client) {
-    void this.listen();
-  }
-
-  private async listen(): Promise<void> {
-    while (!this.over.signal.aborted) {
-      try {
-        for await (const e of this.client.events.watch({ signal: this.over.signal })) {
-          if (e.what !== "node-health") continue;
-          console.log(JSON.stringify(e));
-          this.heard.push({ worker: e.node, health: e.health, at: Date.now() });
-        }
-      } catch {
-        // The way to the cluster is gone for a moment.
-      }
-      await sleep(200);
-    }
-  }
-
-  first(worker: NodeName, health: Health, since: number): number | undefined {
-    return this.heard.find((h) => h.worker === worker && h.health === health && h.at >= since)?.at;
-  }
-
-  async wait(worker: NodeName, health: Health, since: number, patience = 300_000): Promise<number> {
-    for (const end = Date.now() + patience; Date.now() < end; await sleep(100)) {
-      const at = this.first(worker, health, since);
-      if (at) return at;
-    }
-    throw new Error(`nobody called ${worker} ${health} within ${patience} ms`);
-  }
-
-  stop(): void {
-    this.over.abort();
-  }
-}
-
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Markdown for the page of a workflow's run, or for the terminal if there is none. */
@@ -248,20 +256,6 @@ export function show(page: string): void {
 }
 export const table = (head: string[], rows: (string | number)[][]): string =>
   [head, head.map((_, i) => (i && rows.every((r) => /^[\d*]/.test(String(r[i]))) ? "---:" : "---")), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
-
-/** What proof/check.py says. */
-export interface Verdict {
-  readonly ok: boolean;
-  readonly acknowledged_writes: number;
-  readonly counted: number;
-  readonly lost: number;
-  readonly forgotten: number | null;
-  readonly doubled: number;
-  readonly connections: number;
-  readonly broken: number;
-  readonly breaks: number;
-  readonly longest_wait_s: number;
-}
 
 export function verdictTable(v: Verdict): string {
   const source = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${process.env.GITHUB_REPOSITORY ?? "devprashant19/TwinCut"}/blob/${process.env.GITHUB_SHA ?? "main"}`;
@@ -275,11 +269,4 @@ export function verdictTable(v: Verdict): string {
   return `${table(["What the clients were told", ""], rows)}
 
 **${v.ok ? "Passed" : "Failed"}.** This was judged by [\`proof/check.py\`](${source}/proof/check.py) from what the clients wrote down. It knows nothing of TwinCut, and asks whether one server, asked every question once, could have given these answers.`;
-}
-
-export function save(name: string, evidence: object): void {
-  const dir = new URL("../evidence/live/", import.meta.url);
-  fs.mkdirSync(dir, { recursive: true });
-  const run = process.env.GITHUB_RUN_ID ? { run: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, commit: process.env.GITHUB_SHA } : {};
-  fs.writeFileSync(new URL(`${name}.json`, dir), JSON.stringify({ ...run, ...evidence }, null, 2) + "\n");
 }

@@ -1,41 +1,74 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use twincut_gate::core::{Cover, Turns};
+use twincut_gate::hold::{self, Given};
 use twincut_gate::io::{Config, Gate};
-use twincut_gate::sys::Addr;
+use twincut_gate::mask::{Mask, Seal};
+use twincut_gate::past::{self, Moment, Past};
+use twincut_gate::sys::{self, Addr};
 
 const USAGE: &str = "\
 twincut-gate: brings an old point of a machine up to date behind its open connections
 
   twincut-gate run --machine IP --listen ADDRESS:PORT[=PORT] [options]
       --service ADDRESS:PORT=ADDRESS:PORT  where the machine reaches a service, and the service
-      --turns strict|free     one client request at a time (default), or all at once
+      --turns strict|queued|free  one client request at a time (default); as many as there are, in an order that
+                              software with one thread takes them in again; or all at once
       --patience MS           how long a request may keep the turn without an answer (1000)
       --excuse WHAT           output that may differ in a replay: http-date, postgres-key, or
                               TEXT*LENGTH for LENGTH bytes after TEXT; only for what nobody sends back
       --cover PORT            hold all that the machine says at this port, or to the service behind it, until
                               it is in a point: for answers that no copy could say again
       --cover-opening PORT[=N]  only the first N answers of each connection (4), as for TLS and passwords
-      --log FILE              keep the log on disk as well
+      --log FILE              keep the log on disk as well, and the connections when the gate's process dies
       --sync                  and wait for the disk before passing anything on
-      --resume                go on from the log after the gate was lost
+      --mirror ADDRESS:PORT   send the log to this mirror, and wait for it before passing anything on; or
+                              none, to be told of one later
+      --resume                go on from the log after the gate was lost; on another machine, from the
+                              mirror's, in place of the gate that sent it
       --hold MIB              how much of the log to keep for the points (128); beyond that the oldest go
       --control SOCKET        where to take commands (/run/twincut-gate.sock)
       --probe-timeout MS      how long a restored machine may take to answer (15000)
       --stall MS              how long a replay may stand still (10000)
       --silence S             how long a client or service may be gone without a word (60)
+      --inside POINT          this runs in a copy from that point, and plays the log to it: see `slice`
+      --paced                 at the original pace
+  twincut-gate mirror --listen ADDRESS:PORT --log FILE
+      keeps the log of a gate on another machine, for the next gate
+  twincut-gate shut --listen ADDRESS:PORT [--service ...]
+      keeps this machine from saying anything at the ports of a gate with a mirror, until it runs
   twincut-gate ctl [--control SOCKET] COMMAND
       status | watch | mark-begin POINT | mark-end POINT | forget POINT | lost [KEEPER]
-      restored POINT [paced] [by KEEPER]
-      rewind HEX (to right before the last request that holds these bytes)
+      restored POINT [paced] [at ADDRESS] [by KEEPER]
+      expect ADDRESS [by KEEPER] (before a copy is put there)
+      follow POINT at ADDRESS [by KEEPER] (a copy that does everything again beside the machine)
+      take-over [by KEEPER] (the machine is lost, and that copy takes its place) | leave [by KEEPER]
+      rewind HEX | rewind at PLACE (to right before the last request that holds these bytes, or what came in there)
+      pin POINT SECONDS (nobody can have it forgotten until then)
+      mirror ADDRESS:PORT|none [by KEEPER] (only once nobody can take over from the one it had)
       hold KEEPER (for 3 s, unless another has it) | release KEEPER | quit
+  twincut-gate mask --as ADDRESS --own ADDRESS --gate ADDRESS [--open]
+      inside that copy: it goes on as the machine at the first address, while the network knows it by its own;
+      it reaches nobody but the gate, or anybody with --open, once it is the machine
+  twincut-gate slice --log FILE --to FILE [--before HEX | --at PLACE | --since MS]
+      writes down what a copy needs to live up to right before a request, or up to the end, and from which point.
+      `run --inside POINT --log FILE` in such a copy, with the other options as they are here, plays that to it. It is
+      cut off from the network, and stands there in the end as the machine did
+  twincut-gate inputs --log FILE [--after PLACE] [--below PLACE] [--pick N [--to FILE]]
+      how many things came in between two places in the log, and N of them that are spread evenly over all; with --to
+      also a slice for each, in FILE0, FILE1 and so on
 ";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("run") => run(&args[1..]),
+        Some("run") => configure(&args[1..]).and_then(run),
+        Some("shut") => configure(&args[1..]).and_then(shut),
+        Some("mirror") => mirror(&args[1..]),
         Some("ctl") => ctl(&args[1..]),
+        Some("mask") => mask(&args[1..]),
+        Some("slice") => slice(&args[1..]),
+        Some("inputs") => inputs(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -47,7 +80,10 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &[String]) -> Result<(), String> {
+/// Where in the log a copy that this runs in begins, and whether it lives at the original pace.
+type Inside = Option<(String, bool)>;
+
+fn configure(args: &[String]) -> Result<(Config, Inside), String> {
     let mut config = Config {
         machine: [0, 0, 0, 0].into(),
         listen: Vec::new(),
@@ -58,13 +94,16 @@ fn run(args: &[String]) -> Result<(), String> {
         control: "/run/twincut-gate.sock".into(),
         log: None,
         sync: false,
+        mirror: None,
         resume: false,
         probe_timeout: 15_000,
         stall: 10_000,
         silence: 60,
         limit: 128 << 20,
+        inside: None,
     };
-    let (mut patience, mut free) = (1000, false);
+    let (mut patience, mut turns) = (1000, "strict");
+    let (mut inside, mut paced) = (None, false);
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let mut value = || args.next().map(String::as_str).ok_or(format!("{flag} needs a value"));
@@ -84,10 +123,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 config.services.push((at.parse()?, to.parse()?));
             }
             "--turns" => {
-                free = match value()? {
-                    "free" => true,
-                    "strict" => false,
-                    other => return Err(format!("--turns {other}: strict or free")),
+                turns = value()?;
+                if !["strict", "queued", "free"].contains(&turns) {
+                    return Err(format!("--turns {turns}: strict, queued or free"));
                 }
             }
             "--patience" => patience = number(value()?)?,
@@ -101,7 +139,15 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--log" => config.log = Some(PathBuf::from(value()?)),
             "--sync" => config.sync = true,
+            "--mirror" => {
+                config.mirror = Some(match value()? {
+                    "none" => None,
+                    at => Some(at.parse()?),
+                })
+            }
             "--resume" => config.resume = true,
+            "--inside" => inside = Some(value()?.to_owned()),
+            "--paced" => paced = true,
             "--control" => config.control = value()?.into(),
             "--probe-timeout" => config.probe_timeout = number(value()?)?,
             "--hold" => config.limit = number(value()?)?.max(1) << 20,
@@ -112,14 +158,120 @@ fn run(args: &[String]) -> Result<(), String> {
             other => return Err(format!("{other}?\n\n{USAGE}")),
         }
     }
-    if config.machine.is_unspecified() || config.listen.is_empty() {
+    config.turns = match turns {
+        "queued" if !config.services.is_empty() => {
+            return Err("--turns queued: what a service answers would race with what clients ask, so there can be no --service".into());
+        }
+        "queued" => Turns::Queued { patience },
+        "free" => Turns::Free,
+        _ => Turns::Strict { patience },
+    };
+    if (config.resume || inside.is_some() || config.mirror.is_some()) && config.log.is_none() {
+        return Err("--resume, --inside and --mirror need --log".into());
+    }
+    if config.listen.is_empty() {
         return Err(USAGE.into());
     }
-    config.turns = if free { Turns::Free } else { Turns::Strict { patience } };
-    if config.resume && config.log.is_none() {
-        return Err("--resume needs --log".into());
+    Ok((config, inside.map(|point| (point, paced))))
+}
+
+fn run((config, inside): (Config, Inside)) -> Result<(), String> {
+    if config.machine.is_unspecified() {
+        return Err(USAGE.into());
     }
-    Gate::new(config).and_then(|mut gate| gate.run()).map_err(|e| format!("twincut-gate: {e}"))
+    match inside {
+        Some((point, paced)) => play(config, &point, paced),
+        None => hold::run(config),
+    }
+}
+
+fn shut((config, _): (Config, Inside)) -> Result<(), String> {
+    let done = sys::settings().and_then(|()| hold::shut(&config.listen, &config.services));
+    done.map(drop).map_err(|e| format!("twincut-gate: {e}"))
+}
+
+fn mirror(args: &[String]) -> Result<(), String> {
+    let [listen, at, log, file] = args else { return Err(USAGE.into()) };
+    if listen != "--listen" || log != "--log" {
+        return Err(USAGE.into());
+    }
+    twincut_gate::mirror::serve(at.parse()?, file.into()).map_err(|e| format!("twincut-gate: {e}"))
+}
+
+/// Plays the log to the copy that this runs in. The connections stay open, so something of this stays there.
+fn play(mut config: Config, point: &str, paced: bool) -> Result<(), String> {
+    let said = sys::stay(|| {
+        let past = Past::read(config.log.as_ref().expect("it was asked for"), config.turns).map_err(|e| e.to_string())?;
+        let gate = past.ends.values().next().map_or(config.listen[0].0.ip, |e| e.us.ip);
+        config.inside = Some(gate);
+        Seal { face: config.machine, gate }.put_on().map_err(|e| e.to_string())?;
+        let given = Given::new(&config).map_err(|e| e.to_string())?;
+        let mut gate = Gate::after(past, config, given).map_err(|e| e.to_string())?;
+        gate.play(point, paced).map(|said| (gate, said))
+    })?;
+    println!("{said}");
+    Ok(())
+}
+
+fn slice(args: &[String]) -> Result<(), String> {
+    let (mut log, mut to, mut moment) = (None, None, Moment::End);
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(format!("{flag} needs a value"))?;
+        let number = || value.parse::<u64>().map_err(|e| format!("{flag} {value}: {e}"));
+        match flag.as_str() {
+            "--log" => log = Some(PathBuf::from(value)),
+            "--to" => to = Some(PathBuf::from(value)),
+            "--before" => moment = Moment::Before(twincut_gate::control::bytes(value).ok_or(format!("{value} is not hexadecimal"))?),
+            "--at" => moment = Moment::At(number()?),
+            "--since" => moment = Moment::Since(number()?),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let (Some(log), Some(to)) = (log, to) else { return Err(USAGE.into()) };
+    println!("{}", past::slice(&log, moment, &to).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn inputs(args: &[String]) -> Result<(), String> {
+    let (mut log, mut to, mut after, mut below, mut pick) = (None, None, 0, u64::MAX, 1);
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(format!("{flag} needs a value"))?;
+        let number = || value.parse::<u64>().map_err(|e| format!("{flag} {value}: {e}"));
+        match flag.as_str() {
+            "--log" => log = Some(PathBuf::from(value)),
+            "--to" => to = Some(PathBuf::from(value)),
+            "--after" => after = number()?,
+            "--below" => below = number()?,
+            "--pick" => pick = number()? as usize,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    println!("{}", past::inputs(&log.ok_or(USAGE)?, after, below, pick, to.as_deref()).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn mask(args: &[String]) -> Result<(), String> {
+    let mut m = Mask { face: [0; 4].into(), own: [0; 4].into(), gate: [0; 4].into(), open: false };
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let to = match flag.as_str() {
+            "--open" => {
+                m.open = true;
+                continue;
+            }
+            "--as" => &mut m.face,
+            "--own" => &mut m.own,
+            "--gate" => &mut m.gate,
+            other => return Err(format!("{other}?\n\n{USAGE}")),
+        };
+        *to = args.next().and_then(|a| a.parse().ok()).ok_or(format!("{flag} needs an address"))?;
+    }
+    if [m.face, m.own, m.gate].iter().any(|a| a.is_unspecified()) {
+        return Err(USAGE.into());
+    }
+    m.put_on().map_err(|e| format!("twincut-gate: {e}"))
 }
 
 fn ctl(args: &[String]) -> Result<(), String> {

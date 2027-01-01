@@ -1,0 +1,15 @@
+A copy that does not know a connection which was open at its point is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1797,9 +1797,7 @@
+                     {
+                         finished
+                     }
+-                    Answer::Unknown => {
+-                        return Err(format!("connection {id} was open, and the point does not know it"));
+-                    }
++                    Answer::Unknown => finished,
+                 }
+             };
+             next.insert(*id, place);

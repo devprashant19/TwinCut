@@ -1,0 +1,13 @@
+A gate that goes on from the log knows how many answers of a connection had to wait.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -760,7 +760,7 @@
+             if !rest.is_empty() {
+                 each(Entry::Rest { id: *id, bytes: rest })?;
+             }
+-            if c.cover > 0 && c.before != (0, true) {
++            if false {
+                 each(Entry::Count { id: *id, answers: c.before.0, heard: c.before.1 })?;
+             }
+             if c.side == Side::Service && !c.far_kept && c.far_wanted && (c.far_up || c.far_gone) {

@@ -1,13 +1,13 @@
 /**
- * What happens when parts of TwinCut itself die, under load. Where the gate dies its connections break,
- * so here the clients connect again: what they were told before has to be there still.
+ * What happens when parts of TwinCut itself die, under load. Most of the time the clients never connect again. Where
+ * their connections break with the gate they do, and what they were told before has to be there still.
  *
  *   tsx live/faults.ts
  */
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { OciMachine } from "virtax";
-import { Cloud, MIB, save, sleep, Watched } from "./cloud.js";
+import { Cloud, MIB, PROOF, save, sleep, Watched } from "./cloud.js";
 
 const REDIS = "docker.io/library/redis:7.4-alpine";
 const POINTS = { every: 3000, keep: 3 };
@@ -43,6 +43,9 @@ const lateCopies = async (cloud: Cloud, name: string, since: number) => {
   }
   throw new Error("no copy came up");
 };
+
+/** One process holds the connections, and its child is the gate. */
+const GATE_DIES = `pkill -9 -P "$(pgrep -o -f '^/twincut/gate run')"`;
 
 const FAULTS: readonly Fault[] = [
   {
@@ -112,20 +115,30 @@ const FAULTS: readonly Fault[] = [
   },
   {
     name: "the gate's process dies",
-    held: false,
+    held: true,
     strike: async (cloud, _, kept) => {
       const at = Date.now();
-      await cloud.sh(kept.gate.machine, "pkill -9 -f '^/twincut/gate run'");
+      await cloud.sh(kept.gate.machine, GATE_DIES);
       await kept.next("recovered", at);
       return kept;
     },
   },
   {
     name: "the gate's process and the machine die together",
-    held: false,
+    held: true,
     strike: async (cloud, name, kept) => {
       const at = Date.now();
-      await Promise.all([cloud.lose(name, "kernel panic"), cloud.sh(kept.gate.machine, "pkill -9 -f '^/twincut/gate run'")]);
+      await Promise.all([cloud.lose(name, "kernel panic"), cloud.sh(kept.gate.machine, GATE_DIES)]);
+      await kept.next("recovered", at);
+      return kept;
+    },
+  },
+  {
+    name: "the gate's process dies, and the one that holds its connections",
+    held: false,
+    strike: async (cloud, _, kept) => {
+      const at = Date.now();
+      await cloud.sh(kept.gate.machine, "pkill -9 -f '^/twincut/gate run'");
       await kept.next("recovered", at);
       return kept;
     },
@@ -154,18 +167,16 @@ for (const [i, fault] of FAULTS.entries()) {
     console.log(`=== ${fault.name}`);
     await cloud.machine(name, REDIS, ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no", "--enable-debug-command", "yes"]);
     const people = await cloud.machine(`${name}-clients`, "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 512 * MIB });
-    await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+    await cloud.put(people, PROOF);
     let kept = await Watched.keep(cloud, name, { ports: [6379], ...(fault.sync ? { sync: true } : {}) }, POINTS);
     const again = fault.held ? "" : "--again";
     const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 25 --rate 100 --grace 90 ${again} --out /history.jsonl`);
     await sleep(5000 + Math.random() * 2000);
     kept = await fault.strike(cloud, name, kept, people);
-    const { out } = await load;
-    const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
-    console.log(out, checked.out, checked.err);
-    const verdict = JSON.parse(checked.out) as { ok: boolean; broken: number };
+    console.log((await load).out);
+    const { verdict, history } = await cloud.judge(people);
     if (!verdict.ok) failures++;
-    results.push({ fault: fault.name, clients: fault.held ? "never connect again" : "connect again", verdict });
+    results.push({ fault: fault.name, clients: fault.held ? "never connect again" : "connect again", verdict, history });
     await kept.stop();
   } catch (error) {
     failures++;
@@ -175,5 +186,5 @@ for (const [i, fault] of FAULTS.entries()) {
     await cloud.close();
   }
 }
-save("faults", { software: "redis 7.4, nothing on disk", results });
+save("faults", { software: "redis 7.4, nothing on disk", results }, failures ? `${failures} of ${results.length} did not go as they should` : undefined);
 process.exit(failures ? 1 : 0);

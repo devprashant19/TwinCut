@@ -41,5 +41,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: what the clients wrote down
-          path: history.jsonl
+          path: evidence/live/try*
           if-no-files-found: ignore

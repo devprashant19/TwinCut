@@ -1,0 +1,13 @@
+The same, as the core decides it.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1961,7 +1961,7 @@
+     /// Reads from whoever may speak now. A client may once the machine has let it in. Its request would
+     /// otherwise stand in the log before those of others, and the machine may wait for just those.
+     fn admit(&mut self) {
+-        let live = self.state == State::Live && !self.paused;
++        let live = self.state == State::Live;
+         loop {
+             let turn = self.turn.as_ref().map(|t| t.id);
+             let strict = matches!(self.turns, Turns::Strict { .. });

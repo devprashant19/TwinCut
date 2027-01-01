@@ -2,24 +2,29 @@
 
 import React, { useState } from "react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
+import { count, seconds } from "../../lib/format";
 
 export function FaultLabView({ compact = false }: { compact?: boolean }) {
   const { faults, rewind, workers, over } = LIVE_EVIDENCE;
   const [selected, setSelected] = useState(0);
+  const workersBack = workers.rounds.map((r) => r.back_ms);
   const current = faults.results[selected] ?? faults.results[0]!;
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ minWidth: 0 }}>
-        <span className="s-label">FAULT INJECTION · REWIND · CLUSTER MIGRATION</span>
+        <span className="s-label">FAULTS · REWIND · LOST WORKERS</span>
         <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.2vw, 22px)" : "clamp(22px, 4.2vw, 32px)", marginTop: 4 }}>
-          Every Failure Mode Tested Live (0 Lost, 0 Doubled)
+          Seven Faults, Tested on Virtax
         </h2>
+        <p className="s-body" style={{ marginTop: 6, fontSize: 13.5 }}>
+          0 writes lost and 0 doubled in all seven. In the last three the gate is lost, and clients have to connect again.
+        </p>
       </div>
 
       <div className="tc-grid-2">
         <div className="tc-card" style={{ display: "grid", gap: 8, alignContent: "start" }}>
-          <div className="s-label">7 Component &amp; Double-Failure Drills · faults.json</div>
+          <div className="s-label">What Was Killed · faults.json</div>
           {faults.results.map((r, i) => (
             <button
               key={r.fault}
@@ -30,38 +35,40 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
               style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}
             >
               <span>{r.fault}</span>
-              <span className="tc-badge tc-badge-PASS">OK · {r.verdict.acknowledged_writes.toLocaleString()}</span>
+              <span className="tc-badge tc-badge-PASS">OK · {count(r.verdict.acknowledged_writes)}</span>
             </button>
           ))}
         </div>
 
         <div style={{ display: "grid", gap: 12, alignContent: "start" }}>
           <div className="tc-card" style={{ display: "grid", gap: 10 }}>
-            <div className="s-label">Selected Drill Verdict</div>
+            <div className="s-label">What the Clients Saw</div>
             <strong style={{ fontSize: 16 }}>{current.fault}</strong>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, fontFamily: "var(--font-mono)", fontSize: 12.5 }}>
               <div>Clients: <strong style={{ color: "var(--tc-cyan)" }}>{current.clients}</strong></div>
               <div>Lost: <strong style={{ color: "var(--tc-neon)" }}>{current.verdict.lost}</strong></div>
               <div>Doubled: <strong style={{ color: "var(--tc-neon)" }}>{current.verdict.doubled}</strong></div>
-              <div>Writes: <strong>{current.verdict.acknowledged_writes.toLocaleString()}</strong></div>
-              <div>Breaks: <strong>{current.verdict.breaks}</strong></div>
-              <div>Max wait: <strong>{current.verdict.longest_wait_s} s</strong></div>
+              <div>Writes: <strong>{count(current.verdict.acknowledged_writes)}</strong></div>
+              <div>Broken: <strong>{current.verdict.breaks}</strong></div>
+              <div>Longest wait: <strong>{current.verdict.longest_wait_s} s</strong></div>
             </div>
           </div>
 
           <div className="tc-card" style={{ display: "grid", gap: 8 }}>
-            <div className="s-label">Time-Travel Rewind · rewind.json &amp; over.json</div>
+            <div className="s-label">Rewind · rewind.json &amp; over.json</div>
             <p className="s-body" style={{ fontSize: 13.5 }}>
-              <code>FLUSHALL</code> wiped Redis down to <strong>{rewind.verdict.keys_after_flushall}</strong> key;{" "}
-              <code>twincut rewind --before</code> restored <strong>{rewind.verdict.keys_after_rewind.toLocaleString()}</strong> keys
-              from <code>{rewind.verdict.came_back_from}</code> in <strong>{rewind.verdict.took_ms} ms</strong>. On double loss,{" "}
-              <code>twincut start-over</code> rebuilt both VMs in <strong>{over.verdict.took_ms} ms</strong> keeping the address.
+              After <code>FLUSHALL</code>, <code>twincut rewind</code> brought{" "}
+              <strong>{count(rewind.verdict.keys_after_rewind)}</strong> keys back in <strong>{rewind.verdict.took_ms} ms</strong>.
+              With the gate and the machine both gone for good, <code>twincut start-over</code> made both again in{" "}
+              <strong>{seconds(over.verdict.took_ms)}</strong>, and {over.verdict.keys_before - over.verdict.keys_after} of{" "}
+              {count(over.verdict.keys_before)} keys were gone. Both break the connections.
             </p>
-            <div className="s-label" style={{ marginTop: 4 }}>3-Worker Cluster Eviction · workers.json</div>
+            <div className="s-label" style={{ marginTop: 4 }}>A Worker Lost · workers.json</div>
             <p className="s-body" style={{ fontSize: 13.5 }}>
-              Migrated <strong>{workers.asked_for}/{workers.asked_for}</strong> losses across workers (one ↔ three),{" "}
-              <strong>{workers.verdict.acknowledged_writes.toLocaleString()}</strong> writes,{" "}
-              <strong>{workers.verdict.broken}</strong> broken sockets.
+              Killed or cut off <strong>{workers.asked_for}</strong> times, in {workers.workers} containers on one server. Back on
+              another worker after {seconds(Math.min(...workersBack))} to {seconds(Math.max(...workersBack))}:{" "}
+              <strong>{count(workers.verdict.acknowledged_writes)}</strong> writes told, <strong>{workers.verdict.lost}</strong>{" "}
+              lost, <strong>{workers.verdict.breaks}</strong> connections broken.
             </p>
           </div>
         </div>

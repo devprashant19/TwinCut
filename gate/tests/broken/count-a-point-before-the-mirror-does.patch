@@ -1,0 +1,14 @@
+With a mirror, a point counts once the mirror knows of it.
+net: cut_off
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -710,7 +710,7 @@
+             if result.is_ok() {
+                 self.ends_at.insert(name, self.ends.clone());
+                 self.carry_out()?;
+-                if let Some(until) = self.journal.as_ref().filter(|j| j.mirror.is_some()).and_then(Journal::wait_for) {
++                if let Some(until) = None::<u64> {
+                     self.told.push((until, stream));
+                     continue;
+                 }

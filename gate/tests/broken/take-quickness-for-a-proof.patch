@@ -1,0 +1,12 @@
+With queued turns, that the machine must have read something by now shows nothing about a copy.
+
+--- a/src/core/queue.rs
++++ b/src/core/queue.rs
+@@ -222,6 +222,7 @@
+         let before = self.given.len();
+         self.loose.extend(self.given.extract_if(.., |_, g| g.heard && g.until <= now).map(|(id, g)| (id, (g.last, false))));
+         let mut any = self.given.len() < before;
++        self.answered = self.answered.max(self.loose.values().map(|(lsn, _)| *lsn).max().unwrap_or(0));
+         for g in self.given.values_mut().filter(|g| !g.late && g.until <= now) {
+             (g.late, any) = (true, true);
+         }

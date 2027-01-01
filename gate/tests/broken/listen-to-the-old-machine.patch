@@ -1,0 +1,16 @@
+What the old machine still says is for nobody once it is called lost.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -925,10 +925,7 @@
+     }
+ 
+     pub fn near_bytes(&mut self, id: Id, bytes: &[u8]) {
+-        if !matches!(self.state, State::Live | State::Replaying) {
+-            return;
+-        }
+-        let Some(c) = self.conns.get_mut(&id).filter(|c| c.near == Near::Up) else {
++        let Some(c) = self.conns.get_mut(&id).filter(|c| c.near != Near::Gone) else {
+             return;
+         };
+         let old = c.output.end().saturating_sub(c.written).min(bytes.len() as u64) as usize;

@@ -1,0 +1,13 @@
+A point does not have to know a client that the machine had not let in yet.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1784,7 +1784,7 @@
+                     }
+                     // It opened around the moment of the point. Had the machine known it and ended it by
+                     // then, its kernel would still remember it, unless it had too many such to remember.
+-                    Answer::Unknown if c.opened >= p.begin || p.outside.contains(id) => {
++                    Answer::Unknown if c.opened >= p.begin => {
+                         let forgotten = c.reset.is_some_and(|at| at < end) || (c.out_end.is_some_and(|at| at < end) && crowded);
+                         if forgotten {
+                             return Err(format!("connection {id} came and went while the point was taken"));

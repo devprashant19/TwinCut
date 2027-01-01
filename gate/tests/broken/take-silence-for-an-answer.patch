@@ -1,0 +1,13 @@
+A copy that does not say where a connection stands is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1757,7 +1757,7 @@
+             let place = if !asked.contains(id) {
+                 if c.opened >= end { fresh } else { finished }
+             } else {
+-                match answers.get(id).unwrap_or(&Answer::Silent) {
++                match answers.get(id).unwrap_or(&Answer::Unknown) {
+                     Answer::Silent => {
+                         return Err(format!("connection {id}: the restored machine did not answer"));
+                     }

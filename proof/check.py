@@ -2,75 +2,179 @@
 """Reads a history and says whether one server, asked every question once, could have given it.
 It shares no code with the gate or the clients.
 
-    check.py history.jsonl [--clients 8]
+    check.py history.jsonl [--clients 8]     one history, as clients.py wrote it or packed by history.py
+    check.py evidence/live/                  every history kept there, and whether the saved verdict is what it shows
+
+It needs Python and nothing else.
 """
-import json, sys, argparse, collections
+import argparse, collections, hashlib, json, os, re, sys
+from history import load, read, unpack
 
-p = argparse.ArgumentParser()
-p.add_argument("history"); p.add_argument("--clients", type=int)
-a = p.parse_args()
-rows = [json.loads(l) for l in open(a.history)]
-asked = [r for r in rows if "ask" in r and "unknown" not in r]
-# Asked over a connection that broke before the answer: it may have been done, once, or not at all.
-unknown = [r for r in rows if "unknown" in r]
-wrong = collections.Counter()
-examples = {}
-def bad(kind, r):
-    wrong[kind] += 1
-    examples.setdefault(kind, r)
+def base(client): return str(client).split(".")[0]
 
-ends = [r for r in rows if "end" in r and "client" in r]
-reconnected = {str(r["client"]).split(".")[0] for r in rows if "." in str(r.get("client", ""))}
-broken = sum(r["end"] != "whole" and str(r["client"]).split(".")[0] not in reconnected for r in ends) + sum(r["clients"] for r in rows if r.get("end") == "stuck" and "clients" in r)
-clients = a.clients or len({str(r["client"]).split(".")[0] for r in asked})
+def judge(lines, clients=None):
+    """The verdict, and the first example of each thing that is wrong."""
+    wrong, examples = collections.Counter(), {}
+    def bad(kind, r):
+        wrong[kind] += 1
+        examples.setdefault(kind, r)
+    answers = writes = unknown = open_totals = stuck = 0
+    ends, askers, reconnected, totals = [], set(), set(), []
+    lists, keys, maybe = collections.defaultdict(list), {}, {}
+    since, longest, final, seconds = {}, 0.0, None, None
+    tickets, holds = [], None
+    for r in lines:
+        who = base(r.get("client", ""))
+        if "." in str(r.get("client", "")): reconnected.add(who)
+        if "ask" not in r:
+            if "end" in r and "client" in r: ends.append((who, r["end"]))
+            elif r.get("end") == "stuck": stuck += r["clients"]
+            if final is None: final = r.get("final")
+            if holds is None: holds = r.get("tickets")
+            seconds = r.get("seconds")
+            continue
+        op, key, *rest = r["ask"]
+        # How long anyone waited: from a question to the answer, or to the next answer that this client got at all.
+        since.setdefault(who, r["asked"])
+        # Asked over a connection that broke before the answer: it may have been done, once, or not at all.
+        if "unknown" in r:
+            unknown += 1
+            open_totals += (op, key) == ("INCR", "total")
+            if op == "RPUSH": maybe[key] = [rest[0]]
+            continue
+        longest = max(longest, r["told"] - since.pop(who))
+        answers += 1; writes += op in ("INCR", "RPUSH", "SET"); askers.add(who)
+        a = r["answer"]
+        # Each client's own list and key hold exactly what it was told they hold.
+        if op == "INCR":
+            if key == "total" and type(a) is int: totals.append((r["asked"], r["told"], a))
+            elif key == "total": bad("error", r)
+        elif (op, key) == ("RPUSH", "tickets"): tickets.append((a, r))
+        elif op == "RPUSH":
+            lists[key].append(rest[0])
+            if a != len(lists[key]): bad("list length", r)
+        elif op == "LRANGE":
+            first = int(rest[0])
+            if a not in (lists[key][first:], (lists[key] + maybe.get(key, []))[first:]):
+                bad("list", dict(client=r["client"], n=r["n"], has=len(a) if isinstance(a, list) else a, told=len(lists[key])))
+        elif op == "SET":
+            keys[key] = rest[0]
+            if a != "+OK": bad("set", r)
+        elif op == "GET" and a != keys.get(key): bad("get", r)
 
-# Every INCR of the shared counter was told a number. Together they are 1..N, each once.
-totals = sorted(((r["answer"], r) for r in asked if r["ask"][:2] == ["INCR", "total"]), key=lambda x: (isinstance(x[0], str), x[0] if not isinstance(x[0], str) else 0))
-numbers = [n for n, _ in totals if isinstance(n, int)]
-missing = len(set(range(1, max(numbers, default=0) + 1)) - set(numbers))
-lost = max(0, missing - sum(r["ask"][:2] == ["INCR", "total"] for r in unknown))
-# Every one of them counts in the end as well: none was forgotten after it was told.
-final = next((r["final"] for r in rows if "final" in r), None)
-forgotten = max(0, len(numbers) - final) if final is not None else None
-doubled = len(numbers) - len(set(numbers))
-for n, r in totals:
-    if not isinstance(n, int): bad("error", r)
+    # Every INCR of the shared counter was told a number. Together they are 1..N, each once. N is also what the
+    # server says in the end: it counted nothing that nobody was told, and forgot nothing after it was told.
+    numbers = [n for _, _, n in totals]
+    known = set(numbers)
+    top = max(max(numbers, default=0), final or 0)
+    lost = max(0, top - sum(1 <= n <= top for n in known) - open_totals)
+    forgotten = max(0, len(numbers) - final) if final is not None else None
+    doubled = len(numbers) - len(known)
 
-# Real time holds too: a question asked after an answer was told gets a larger number.
-done = sorted((r["told"], r["answer"]) for _, r in totals if isinstance(r["answer"], int))
-begun = sorted((r["asked"], r["answer"], r) and (r["asked"], r["answer"]) for _, r in totals if isinstance(r["answer"], int))
-i = high = 0
-for at, n in begun:
-    while i < len(done) and done[i][0] < at:
-        high = max(high, done[i][1]); i += 1
-    if n <= high: bad("back in time", dict(asked=at, answer=n, told_before=high))
+    # Real time holds too: a question asked after an answer was told gets a larger number.
+    done, i, high = sorted((told, n) for _, told, n in totals), 0, 0
+    for asked, n in sorted((asked, n) for asked, _, n in totals):
+        while i < len(done) and done[i][0] < asked: high = max(high, done[i][1]); i += 1
+        if n <= high: bad("back in time", dict(asked=asked, answer=n, told_before=high))
 
-# Each client's own list and key hold exactly what it was told they hold.
-lists, keys, maybe = collections.defaultdict(list), {}, collections.defaultdict(list)
-for r in unknown:
-    if r["ask"][0] == "RPUSH": maybe[r["ask"][1]] = [r["ask"][2]]
-for r in asked:
-    op, key, *rest = r["ask"]
-    if op == "RPUSH":
-        lists[key].append(rest[0])
-        if r["answer"] != len(lists[key]): bad("list length", r)
-    elif op == "LRANGE" and r["answer"] not in (lists[key][int(rest[0]):], (lists[key] + maybe[key])[int(rest[0]):]): bad("list", dict(client=r["client"], n=r["n"], has=len(r["answer"]), told=len(lists[key])))
-    elif op == "SET":
-        keys[key] = rest[0]
-        if r["answer"] != "+OK": bad("set", r)
-    elif op == "GET" and r["answer"] != keys.get(key): bad("get", r)
+    # A number that somebody was told is theirs. In a machine that went another way, someone else may have it.
+    if holds is not None:
+        for a, r in tickets:
+            if type(a) is not int or holds[a - 1:a] != [r["ask"][2]]: bad("ticket", dict(client=r["client"], n=r["n"], told=a, held_by=holds[a - 1:a] if type(a) is int else None))
 
-# How long anyone waited: from a question to the answer, or to the next answer that this client got at all.
-since, longest = {}, 0.0
-for r in rows:
-    if "ask" not in r: continue
-    who = str(r["client"]).split(".")[0]
-    since.setdefault(who, r["asked"])
-    if "told" in r: longest = max(longest, r["told"] - since.pop(who))
+    broken = sum(end != "whole" and who not in reconnected for who, end in ends) + stuck
+    clients = clients or len(askers)
+    ok = not (lost or forgotten or forgotten is None or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients
+    return dict(ok=ok, answers=answers, acknowledged_writes=writes, counted=len(numbers), lost=lost, forgotten=forgotten, unanswered=unknown,
+                doubled=doubled, connections=clients, broken=broken, breaks=sum(end == "broken" for _, end in ends), wrong=dict(wrong),
+                longest_wait_s=round(longest, 3), answers_per_second=round(answers / seconds) if seconds else None), examples
 
-tail = rows[-1]
-result = dict(ok=not (lost or forgotten or forgotten is None or doubled or broken or wrong) and len(numbers) > 0 and len(ends) + broken >= clients, answers=len(asked), acknowledged_writes=sum(r["ask"][0] in ("INCR", "RPUSH", "SET") for r in asked), counted=len(numbers),
-              lost=lost, forgotten=forgotten, unanswered=len(unknown), doubled=doubled, connections=clients, broken=broken, breaks=sum(r["end"] == "broken" for r in ends), wrong=dict(wrong), longest_wait_s=round(longest, 3), answers_per_second=round(len(asked) / tail["seconds"]) if tail.get("seconds") else None)
-print(json.dumps(result))
-for kind, r in examples.items(): print(f"  first {kind}: {json.dumps(r)[:300]}", file=sys.stderr)
-sys.exit(not result["ok"])
+def judge_orders(h):
+    """The buyers were told of orders, the shop has a list of them, and the payment service one of what it charged."""
+    told, stored = h["told"], {o["id"]: o for o in h["list"]}
+    charged = collections.Counter(c["order"] for c in h["charges"])
+    receipts = {c["order"]: c["receipt"] for c in h["charges"]}
+    return dict(confirmed=len(told), stored=len(h["list"]), charges=len(h["charges"]), charged_twice=sum(n > 1 for n in charged.values()),
+                confirmed_and_not_charged=sum(o["id"] not in charged for o in told), confirmed_twice=len(told) - len({o["id"] for o in told}),
+                wrong_receipt=sum(receipts.get(o["id"]) != o["receipt"] for o in told), confirmed_and_not_stored=sum(stored.get(o["id"]) != o for o in told),
+                broken_connections=len(h["broken"]), longest_wait_ms=h["longest_wait_ms"])
+
+def judge_pgbench(h):
+    """What pgbench counted, against the rows of its history table and the accounts that these add up to."""
+    out, owed = h["pgbench"], collections.Counter()
+    for aid, delta in h["history"]: owed[aid] += delta
+    number = lambda what: int((re.search(what + r": (\d+)", out) or [0, -1])[1])
+    return dict(pgbench_counted=number("actually processed"), history_holds=len(h["history"]), failed=number("failed transactions"),
+                clients_aborted=len(re.findall("aborted|terminated|closed the connection", out)),
+                accounts_match_history={a: n for a, n in owed.items() if n} == dict(h["accounts"]), open_transaction_told=h["open_transaction"])
+
+JUDGES = {"clients 1": lambda h: judge(unpack(h))[0], "orders 1": judge_orders, "pgbench 1": judge_pgbench}
+COUNTS = {"acknowledged_writes", "confirmed", "pgbench_counted"}
+
+def claims(x, name=""):
+    """Everything in an evidence file that says what clients were told."""
+    if isinstance(x, list): x = dict(enumerate(x))
+    if not isinstance(x, dict): return
+    if "history" in x or (isinstance(x.get("verdict"), dict) and COUNTS & set(x["verdict"])):
+        yield x.get("fault") or x.get("name") or name, x
+    else:
+        for k, v in x.items(): yield from claims(v, name or (k if isinstance(k, str) else ""))
+
+def again(folder, claim):
+    """What the saved verdict says and the history does not, or why it cannot be said."""
+    kept = claim["history"]
+    path = os.path.join(folder, os.path.basename(kept["file"]))
+    if not os.path.exists(path): return [f"{kept['file']} is not there"], None
+    with open(path, "rb") as f: is_same = hashlib.sha256(f.read()).hexdigest() == kept["sha256"]
+    if not is_same: return [f"{kept['file']} is not the file that this verdict was made from"], None
+    h = load(path)
+    if h["format"] not in JUDGES: return [f"nobody here can read a history of the form {h['format']}"], None
+    shows = JUDGES[h["format"]](h)
+    says = claim["verdict"]
+    return [f"{k}: the verdict says {says.get(k)}, the history shows {shows.get(k)}" for k in {**shows, **says} if says.get(k) != shows.get(k)], shows
+
+def on_what(about):
+    if not about: return "it does not say with which Virtax, and on what kernel and processor"
+    gate = about["gate"]
+    return f"Virtax {about['virtax']} (build {about.get('build')}), gate {gate['commit'][:7]}{' with changes' if gate['changed'] else ''}, kernel {about['kernel']}, {about['processor']}, {about['date']}, run {about['run']}"
+
+def in_words(v):
+    if "charges" in v: return f"{v['confirmed']} orders confirmed, {v['charges']} charged, {v['charged_twice']} charged twice, {v['confirmed_and_not_stored']} gone, {v['broken_connections']} connections broken"
+    if "history_holds" in v: return f"{v['pgbench_counted']} transactions counted, {v['history_holds']} in the table, {v['clients_aborted']} clients cut off"
+    said = f"{v['acknowledged_writes']} writes told, {v['lost'] + (v['forgotten'] or 0)} gone, {v['doubled']} doubled, {v['breaks']} connections broken"
+    return said + (f", {v['broken']} clients without an answer or cut off for good" if v["broken"] else "") + (f", wrong: {v['wrong']}" if v["wrong"] else "")
+
+def evidence(folder):
+    same = differ = without = 0
+    files = sorted(os.listdir(folder))
+    named = set()
+    for file in files:
+        if not file.endswith(".json"): continue
+        with open(os.path.join(folder, file)) as f: doc = json.load(f)
+        found = list(claims(doc))
+        print(f"{file}: {on_what(doc.get('about'))}")
+        if doc.get("failed"): print(f"  this run failed: {doc['failed']}")
+        if not found: print("  no client in it wrote down what it was told")
+        for name, claim in found:
+            name = f"  {name}: " if name else "  "
+            if "history" not in claim:
+                without += 1
+                print(f"{name}no history was kept, so nobody can check this verdict here"); continue
+            named.add(os.path.basename(claim["history"]["file"]))
+            faults, shows = again(folder, claim)
+            differ += bool(faults); same += not faults
+            print(name + ("NOT THE SAME: " + "; ".join(faults) if faults else f"the same again from {claim['history']['file']}: {in_words(shows)}"))
+    orphans = [f for f in files if f.endswith(".history.json.gz") and f not in named]
+    for f in orphans: print(f"{f}: no verdict names this history")
+    print(f"\n{same} verdicts are what their histories show, {differ} are not. {without} have no history and cannot be checked.")
+    return not differ and not orphans
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("history"); p.add_argument("--clients", type=int)
+    a = p.parse_args()
+    if os.path.isdir(a.history): sys.exit(not evidence(a.history))
+    result, examples = judge(read(a.history), a.clients)
+    print(json.dumps(result))
+    for kind, r in examples.items(): print(f"  first {kind}: {json.dumps(r)[:300]}", file=sys.stderr)
+    sys.exit(not result["ok"])

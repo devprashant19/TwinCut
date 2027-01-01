@@ -1,0 +1,15 @@
+A point counts only once the machine has outlived every request that may be in it.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1146,9 +1146,7 @@
+             while self.asking.first_entry().is_some_and(|e| *e.get() + AT_ONCE_MS <= self.now) {
+                 self.asking.pop_first();
+             }
+-            if !self.owing.is_empty() && self.asking.first_key_value().is_some_and(|(at, _)| *at < end) {
+-                return;
+-            }
++            _ = end;
+             self.proving.pop_front();
+             if !(self.covers.is_empty() && self.owing.is_empty()) {
+                 self.entries.push(Entry::Covered { lsn });

@@ -1,0 +1,12 @@
+Nothing new leaves before the copy has said the whole log again.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -968,6 +968,7 @@
+         self.progress = self.now;
+         if old < bytes.len() && self.state == State::Replaying {
+             c.early.extend(&bytes[old..]);
++            self.actions.push(Action::SendFar(id, bytes[old..].to_vec()));
+         } else if old < bytes.len() {
+             c.asked_at = Some(self.now);
+             let from = c.output.end();

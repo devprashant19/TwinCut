@@ -1,13 +1,11 @@
 /**
  * A trial to read. Redis runs in a machine with nothing on disk, eight clients never connect a second time, and the
- * machine is lost. What happened is written as a page, for the summary of a workflow if there is one, and what the
- * clients wrote down is left in history.jsonl, for anyone who wants to judge it: python3 proof/check.py history.jsonl
+ * machine is lost. What happened is written as a page, for the summary of a workflow if there is one.
  *
  *   live/install.sh && tsx live/try.ts [LOSS]     (kernel panic, hypervisor killed, removed, reset; all if none is named)
  */
-import fs from "node:fs";
 import { inWords } from "../apps/cli/src/keep.js";
-import { Cloud, DEATHS, MIB, save, show, sleep, table, verdictTable, Watched, type Death, type Verdict } from "./cloud.js";
+import { Cloud, DEATHS, MIB, PROOF, save, show, sleep, table, verdictTable, Watched, type Death, type Verdict } from "./cloud.js";
 
 const CLIENTS = 8;
 const WAYS: Record<Death, string> = {
@@ -58,17 +56,17 @@ ${table(["Time (UTC)", "Who", "What"], steps.map(([at, who, what]) => [clock(at)
 }
 
 const cloud = await Cloud.open("try");
+const losses: Loss[] = [];
 let code = 1;
 try {
   await cloud.machine("redis", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"]);
   const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 1024 * MIB });
-  await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+  await cloud.put(people, PROOF);
   const kept = await Watched.keep(cloud, "redis", { ports: [6379] }, { every: 4000, keep: 3 });
   const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients ${CLIENTS} --seconds 600 --stop /done --rate 150 --out /history.jsonl`);
   load.catch(() => undefined);
   await sleep(5000);
 
-  const losses: Loss[] = [];
   for (const how of ways) {
     await sleep(1000 + Math.random() * 3000);
     const at = Date.now();
@@ -82,11 +80,8 @@ try {
   await sleep(2000);
   await cloud.sh(people, "touch /done");
   console.log((await load).out);
-  const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
-  console.log(checked.out, checked.err);
-  const verdict = JSON.parse(checked.out) as Verdict;
+  const { verdict, history: packed } = await cloud.judge(people);
   const written = await cloud.client.machine.fs.readText(people, "/history.jsonl");
-  fs.writeFileSync("history.jsonl", written);
   const history = written.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Told).filter((h) => h.told).sort((a, b) => a.told - b.told);
 
   const [first] = losses as [Loss];
@@ -98,12 +93,13 @@ try {
     [told(last), "client", `is told ${n(last)}`] as const,
     [told(next), "client", `is told ${n(next)}, on the connection it had`] as const,
   ].sort((a, b) => a[0] - b[0]);
-  save("try", { software: "redis 7.4, nothing on disk", losses: losses.map((l) => ({ ...l, ...pause(history, l) })), verdict });
+  save("try", { software: "redis 7.4, nothing on disk", losses: losses.map((l) => ({ ...l, ...pause(history, l) })), verdict, history: packed }, verdict.ok ? undefined : "the clients were told something wrong");
   show(page(losses, history, verdict, steps));
   await kept.stop();
   code = verdict.ok ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save("try", { losses }, error);
   show(`# The trial did not get to its end\n\n\`\`\`\n${String(error)}\n\`\`\`\n\nThe log of the step above says what came before that.`);
 } finally {
   await cloud.close();

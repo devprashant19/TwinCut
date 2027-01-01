@@ -1,3 +1,5 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "experiment/apps/*"
+  - "experiment/packages/*"

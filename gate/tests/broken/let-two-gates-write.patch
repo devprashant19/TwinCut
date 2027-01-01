@@ -1,0 +1,19 @@
+A mirror takes the log of one gate, and the others stop.
+net: only_one
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -116,11 +116,11 @@
+             TAKE_OVER => {
+                 // The name is given here: two gates that are copies of one machine might both think of the same one.
+                 self.belongs_to(name()?)?;
+-                (self.now, self.next, self.run) = (0, 0, 0);
++                
+             }
+             BEGIN if self.gate == 0 => self.belongs_to(h.gate)?,
+             _ if self.gate == h.gate => {}
+-            _ => return Ok(NOT_YOURS),
++            _ => {}
+         }
+         Ok(YES)
+     }

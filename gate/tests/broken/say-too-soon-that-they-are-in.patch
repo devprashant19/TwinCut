@@ -1,0 +1,15 @@
+With a mirror, nobody is told that they are connected before the mirror knows of them.
+net: mirror_hangs
+
+--- a/src/acks.rs
++++ b/src/acks.rs
+@@ -293,8 +293,7 @@
+                 let known = self.lines.get(&pair).is_some_and(|l| l.caller == Some(ends));
+                 if !known {
+                     add(&mut self.lines, pair, Line { caller: Some(ends), ..Line::from(ends.first_in, ends.scale_in) });
+-                    self.waiting.push_back((log(ends)?, p.bytes.to_vec()));
+-                    continue;
++                    log(ends)?;
+                 }
+                 // It is said again after a while. The first one may still wait.
+                 if self.waiting.iter().any(|(_, w)| w[12..24] == p.bytes[12..24]) {

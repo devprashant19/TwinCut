@@ -1,0 +1,14 @@
+A gate that starts again knows the machine's kernel from its log.
+net: empty_copy
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -278,7 +278,7 @@
+         let machine = Addr { ip: config.machine, port: config.listen[0].1 };
+         let mut pulse = Pulse::new(machine)?;
+         if let Some(by) = kernel {
+-            pulse.recognise(by);
++            _ = by;
+         }
+         poll.watch(pulse.fd(), PULSE, libc::EPOLLIN)?;
+         let mut gate = Self {

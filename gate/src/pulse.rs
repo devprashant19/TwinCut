@@ -9,6 +9,7 @@
 
 use crate::sys::{ACK, Addr, Prober, RST, SYN, address_towards};
 use std::io::Result;
+use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,10 @@ const PORTS: [u16; 3] = [1, 2, 3];
 const EVERY: Duration = Duration::from_millis(100);
 const AGAIN: Duration = Duration::from_millis(20);
 const SILENT: Duration = Duration::from_millis(500);
+/// The same while a second machine can take over: looks come more often, and silence is not waited for as long. If the
+/// first one was only slow after all, its clients are better off with the second one.
+const EVERY_BESIDE: Duration = Duration::from_millis(20);
+const SILENT_BESIDE: Duration = Duration::from_millis(100);
 /// The clock in the numbers ticks once in 64 ns. A busy machine may answer the three this far apart: 50 ms.
 /// Another kernel looks the same by chance once in seven million times.
 const SLACK: i32 = 50 * 15_625;
@@ -53,19 +58,41 @@ struct Round {
     heard: [Option<Number>; 3],
 }
 
+/// By what the kernel is known: how far the second and the third number are from the first.
+struct Kernel {
+    by: Option<[u32; 2]>,
+    /// Two rounds in a row have shown the same. One alone may have been read while the gate or the
+    /// machine was held still, and the right numbers would look like another kernel's for ever after.
+    sure: bool,
+    /// How many rounds in a row did not fit.
+    odd: u32,
+    odd_since: Instant,
+}
+
+impl Kernel {
+    /// What a round shows. Nothing if one more has to tell.
+    fn shows(&mut self, is: [u32; 2], now: Instant) -> Option<Verdict> {
+        let same = self.by.is_some_and(|by| alike(&by, &is));
+        if same || !self.sure {
+            (self.by, self.sure, self.odd) = (self.by.filter(|_| same).or(Some(is)), same, 0);
+            return same.then_some(Verdict::Same);
+        }
+        self.odd_since = if self.odd == 0 { now } else { self.odd_since };
+        self.odd += 1;
+        (self.odd >= ODD && now.saturating_duration_since(self.odd_since) >= ODD_FOR).then_some(Verdict::Another)
+    }
+}
+
 pub struct Pulse {
     prober: Prober,
     /// Known once there is a way to the machine.
     us: Option<Addr>,
     machine: Addr,
-    /// How far the second and the third number are from the first.
-    known: Option<[u32; 2]>,
-    /// How many rounds in a row did not fit.
-    odd: u32,
-    odd_since: Instant,
+    kernel: Kernel,
     round: Option<Round>,
     rounds: u64,
     wanted: bool,
+    every: Duration,
     next: Instant,
     answered: Instant,
     /// The machine, or the copy that took its place, has answered at all.
@@ -76,18 +103,18 @@ pub struct Pulse {
 }
 
 impl Pulse {
-    pub fn new(machine: Addr) -> Result<Self> {
+    /// Without `us` it speaks from the address that leads to the machine.
+    pub fn new(machine: Addr, us: Option<Ipv4Addr>) -> Result<Self> {
         let now = Instant::now();
         Ok(Self {
-            prober: Prober::new()?.only(PORTS)?,
-            us: None,
+            prober: Prober::new(us)?.only(PORTS)?,
+            us: us.map(|ip| Addr { ip, port: 0 }),
             machine,
-            known: None,
-            odd: 0,
-            odd_since: now,
+            kernel: Kernel { by: None, sure: false, odd: 0, odd_since: now },
             round: None,
             rounds: 0,
             wanted: false,
+            every: EVERY,
             next: now,
             answered: now,
             met: false,
@@ -99,22 +126,29 @@ impl Pulse {
         self.prober.fd()
     }
 
-    /// By what the kernel is known, if it answered once.
+    /// By what the kernel is known, if it answered often enough.
     pub fn known(&self) -> Option<[u32; 2]> {
-        self.known
+        self.kernel.by.filter(|_| self.kernel.sure)
     }
 
     /// The kernel was known before the gate was started again.
     pub fn recognise(&mut self, by: [u32; 2]) {
-        self.known = Some(by);
+        (self.kernel.by, self.kernel.sure) = (Some(by), true);
     }
 
     /// A copy takes the address. The secret is in its memory too, so its numbers have to fit as well.
     pub fn start_over(&mut self) {
-        self.odd = 0;
+        self.kernel.odd = 0;
         self.round = None;
+        self.wanted = true;
         self.answered = Instant::now();
         self.met = false;
+    }
+
+    /// Whether there is a second machine.
+    pub fn hurry(&mut self, yes: bool) {
+        self.every = if yes { EVERY_BESIDE } else { EVERY };
+        self.next = self.next.min(Instant::now() + self.every);
     }
 
     /// Asks for a look that begins from now on, and says which one that will be.
@@ -127,6 +161,11 @@ impl Pulse {
     /// answered may still be on its way up.
     pub fn is_silent(&self) -> bool {
         self.met && self.unanswered(20, SILENT)
+    }
+
+    /// It has not answered for a moment, and the second machine has. So neither the gate nor the way is what is slow.
+    pub fn is_silent_beside(&self, second: &Self) -> bool {
+        self.met && self.unanswered(3, SILENT_BESIDE) && second.met && second.answered.elapsed() < 2 * EVERY_BESIDE
     }
 
     pub fn is_late(&self) -> bool {
@@ -198,22 +237,13 @@ impl Pulse {
             let _ = self.prober.send(said.to, said.from, said.next_in, 0, RST, 0);
             r.heard[i].get_or_insert((said.next_out, now));
             if let [Some(a), Some(b), Some(c)] = r.heard {
-                let is = [difference(a, b), difference(a, c)];
-                self.careful &= self.known.is_some();
-                let same = alike(self.known.get_or_insert(is), &is);
-                if same {
-                    self.odd = 0;
-                } else {
-                    self.careful = true;
-                    self.odd_since = if self.odd == 0 { now } else { self.odd_since };
-                    self.odd += 1;
-                }
+                let verdict = self.kernel.shows([difference(a, b), difference(a, c)], now);
+                self.careful = verdict != Some(Verdict::Same);
                 let number = self.over()?;
-                if !same && (self.odd < ODD || self.odd_since.elapsed() < ODD_FOR) {
-                    self.next = now + AGAIN;
-                    continue;
+                if let Some(verdict) = verdict {
+                    return Some((number, verdict));
                 }
-                return Some((number, if same { Verdict::Same } else { Verdict::Another }));
+                self.next = now + AGAIN;
             } else if self.careful {
                 self.ask(Addr { port: 0, ..said.to });
             }
@@ -222,7 +252,7 @@ impl Pulse {
     }
 
     fn over(&mut self) -> Option<u64> {
-        self.next = Instant::now() + EVERY;
+        self.next = Instant::now() + self.every;
         self.round.take().map(|r| r.number)
     }
 }
@@ -256,5 +286,23 @@ mod tests {
         let another = difference(number(a ^ 0x5a5a_0000, 64), number(b ^ 0x0101_1010, 64));
         assert!(alike(&[known, 5], &[known.wrapping_add(500_000), 5]));
         assert!(!alike(&[known, 5], &[another, 5]) && !alike(&[known, 5], &[known, another]), "both have to fit");
+    }
+
+    #[test]
+    fn a_kernel_is_known_once_two_rounds_agree() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut kernel = Kernel { by: None, sure: false, odd: 0, odd_since: start };
+        let (it, late, other) = ([70_000_000, 5], [70_000_000, 5 + 2 * SLACK as u32], [9, 4_000_000_000]);
+        assert_eq!(kernel.shows(late, at(0)), None, "the gate was held still while it read the first round");
+        assert_eq!(kernel.shows(it, at(20)), None);
+        assert_eq!(kernel.shows(it, at(40)), Some(Verdict::Same));
+        assert_eq!(kernel.by, Some(it));
+        for n in 0..4 {
+            assert_eq!(kernel.shows(other, at(60 + 20 * n)), None, "a few odd rounds say nothing yet");
+        }
+        assert_eq!(kernel.shows(it, at(140)), Some(Verdict::Same));
+        assert_eq!([150, 200, 250].map(|ms| kernel.shows(other, at(ms))), [None, None, Some(Verdict::Another)]);
+        assert_eq!(kernel.by, Some(it), "the one that came after it is never taken for it");
     }
 }

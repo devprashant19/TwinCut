@@ -1,0 +1,13 @@
+A client that ends right behind its request keeps its turn until the answer.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -965,7 +965,7 @@
+         // An end alone is soon dealt with, and most software has nothing to say to it.
+         let noticed = self.conns.get(&id).is_some_and(|c| !c.end_held && !c.far_gone);
+         self.queue.ended(id, self.now, noticed);
+-        if let Some(t) = self.turn.as_mut().filter(|t| t.id == id && !t.asked) {
++        if let Some(t) = self.turn.as_mut().filter(|t| t.id == id) {
+             t.until = t.until.min(self.now + END_PATIENCE_MS);
+             // Nobody waits for an end that cannot be told yet, and to a break there is no answer.
+             if !noticed {

@@ -10,6 +10,7 @@
 #   live/servers.sh meet          joins the network, once the others do too
 #   on each worker:
 #   live/servers.sh stay          is there until ctl is done with it
+#   live/servers.sh bury          ends the run on GitHub, once ctl's job is over
 #   on ctl:
 #   live/servers.sh up            makes the cluster
 #   live/servers.sh who           what tells the servers apart, as JSON
@@ -57,10 +58,14 @@ role)
     done
     [ ! -e "all/$n.json" ] || jq -r '"server \(.number): \(.processor)\(if .steady then "" else ", seen at another port by everyone it speaks to" end)"' "all/$n.json"
   done
-  # A machine goes on only where the processor has all that it has seen. So the last worker by name, where it starts,
-  # is the one that has least, and the other two have that as well.
+  # A machine goes on only where the processor has all that it has seen. Here the kept one starts on two, and its gate
+  # may start on one and go to two. So those have the same, and three has that as well.
   jq -rs '[.[] | select(.steady)] | sort_by(.number) as $all
-    | first($all[] as $two | [$all[] | select(.number != $two.number and .maker == $two.maker and $two.can - .can == [])] | select(length > 1) | [.[0], $two, .[1]]) as $workers
+    | first($all[] as $two
+        | [$all[] | select(. != $two and .maker == $two.maker and $two.can - .can == [])] as $fit
+        | first($fit[] | select(.can - $two.can == [])) as $one
+        | first($fit[] | select(. != $one)) as $three
+        | [$one, $two, $three]) as $workers
     | [first($all[] | select([.] - $workers != [])), $workers[]][].number' all/*.json > chosen
   [ "$(wc -l < chosen)" = ${#servers[@]} ] || { echo "not enough servers that the others can find, or their processors differ too much: run it again" >&2; exit 1; }
   me=$(cat number); mine=spare
@@ -127,6 +132,15 @@ stay)
   done
   ;;
 
+bury)
+  # Nobody is left on a server that was lost to end its job, and GitHub would wait for it until the time is up. Whoever
+  # is still there does it, and GitHub calls the jobs that it ends here cancelled.
+  name="server $(awk '$1 == "ctl" {print $2}' roles)"
+  run=repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+  until [ "$(gh api "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" --jq ".jobs[] | select(.name == \"$name\") | .status")" = completed ]; do sleep 5; done
+  gh api -X POST "$run/force-cancel" >/dev/null
+  ;;
+
 up)
   for s in "${servers[@]}"; do timeout 60 sh -c "until ssh ${at[$s]} true; do sleep 1; done"; done
   serve_pool "${at[ctl]}"
@@ -189,5 +203,5 @@ done)
   for s in "${workers[@]}"; do on "$s" "touch $work/done" || echo "$s is gone"; done
   ;;
 
-*) echo "card, role, meet, stay, up, who, kill, off, cut, join, logs or done?" >&2; exit 2 ;;
+*) echo "card, role, meet, stay, bury, up, who, kill, off, cut, join, logs or done?" >&2; exit 2 ;;
 esac

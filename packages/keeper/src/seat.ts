@@ -1,5 +1,5 @@
-import { failed, type Arrival, type BlockDevice, type Client, type DiskId, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
-import { FOR, onceFree, type Kept } from "./gate.js";
+import { failed, type Arrival, type BlockDevice, type Client, type DiskId, type Machine, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
+import { FACE, FOR, isMasked, netOf, onceFree, SECOND_FOR, type Create, type Kept } from "./gate.js";
 
 /** What a machine is made from: a copy of each disk of the point. */
 export interface Copies {
@@ -9,8 +9,19 @@ export interface Copies {
 
 const WAIT = { wait: true } as const;
 
+/** Names a worker, but none of those that are full. */
+export type Choose = (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>;
+
+interface Described {
+  readonly name: string;
+  readonly labels: Readonly<Record<string, string>>;
+}
+
 /** The cluster gives up a machine of a worker that is gone only once it calls the worker dead, which takes 30 s unless it is told otherwise. */
 const WORKER_GONE_MS = 180_000;
+
+/** How soon a machine is told again to stop that has not done so. */
+const ASK_AGAIN_MS = 150;
 
 /** What a worker says of a copy of a machine that has seen a newer processor than its own. The cluster does not look at that when it places one. */
 const UNFIT = "processor lacks features";
@@ -32,9 +43,14 @@ export class Seat {
     return { [FOR]: this.kept.name };
   }
 
+  private get secondLabels() {
+    return { [SECOND_FOR]: this.kept.name };
+  }
+
   async taken(): Promise<OciMachine | undefined> {
-    const [machine] = await this.client.machine.list({ labels: this.labels });
-    return machine?.kind === "oci" ? machine : undefined;
+    const machines = await this.client.machine.list({ labels: this.labels });
+    // One whose place a second machine took may still be there for a while.
+    return machines.find((m): m is OciMachine => m.kind === "oci" && netOf(m).ip === this.kept.ip);
   }
 
   /** Removes whatever is there, and says on which worker that was. Its disks stay. */
@@ -44,11 +60,52 @@ export class Seat {
       was = machine.on;
       await removeMachine(this.client, machine.id);
     }
+    await this.clearSecond();
     return was;
   }
 
-  async copies(point: OciPoint): Promise<Copies> {
-    const copy = async (disk: DiskId) => this.client.disk.copy(disk, { name: this.kept.name, labels: this.labels }, WAIT);
+  /**
+   * Begins to remove whatever is there now, and says on which worker the machine was. `free` is over once nothing has
+   * this address any more. That may take long: a worker that is gone lets go of nothing before the cluster calls it dead.
+   */
+  async vacate(address: string, leaving: Map<string, Promise<void>>): Promise<{ was: NodeName | undefined; free: Promise<void> }> {
+    const [ours, seconds] = await Promise.all([this.labels, this.secondLabels].map((labels) => this.client.machine.list({ labels })));
+    const there = [...ours!, ...seconds!].filter((m): m is OciMachine => m.kind === "oci");
+    for (const { id } of there) {
+      if (leaving.has(id)) continue;
+      const gone = removeMachine(this.client, id).finally(() => leaving.delete(id));
+      gone.catch(() => undefined);
+      leaving.set(id, gone);
+    }
+    const free = Promise.all(there.filter((m) => netOf(m).ip === address).map((m) => leaving.get(m.id))).then(() => undefined);
+    free.catch(() => undefined);
+    return { was: ours!.at(-1)?.on, free };
+  }
+
+  async clearSecond(): Promise<void> {
+    for (const machine of await this.client.machine.list({ labels: this.secondLabels })) await removeMachine(this.client, machine.id);
+  }
+
+  /** Removes those that are not at the machine's address: a second one took their place. */
+  async clearOthers(): Promise<void> {
+    for (const m of await this.client.machine.list({ labels: this.labels })) {
+      if (m.kind === "oci" && netOf(m).ip !== this.kept.ip) await removeMachine(this.client, m.id);
+    }
+  }
+
+  /** The second machine at this address is the machine now, and says so. */
+  async take(ip: string): Promise<OciMachine | undefined> {
+    const [seconds, ours] = await Promise.all([this.secondLabels, this.labels].map((labels) => this.client.machine.list({ labels })));
+    const machine = [...seconds!, ...ours!].find((m): m is OciMachine => m.kind === "oci" && netOf(m).ip === ip);
+    if (!machine) return undefined;
+    const { name, nic, names } = this.kept;
+    await this.client.machine.update(machine, { name, labels: allLabels(this.kept) });
+    if (names.length > 0) await this.client.machine.setNames(machine, nic, names);
+    return machine;
+  }
+
+  async copies(point: OciPoint, labels: Readonly<Record<string, string>> = this.labels): Promise<Copies> {
+    const copy = async (disk: DiskId) => this.client.disk.copy(disk, { name: this.kept.name, labels }, WAIT);
     const { boot, ...others } = point.disks;
     if (!boot) throw new Error(`${point.name ?? point.id} has no boot disk`);
     const [image, ...blocks] = await Promise.all([
@@ -61,51 +118,26 @@ export class Seat {
     return { image, blocks };
   }
 
-  /** Starts a copy, on another worker if the one that `choose` names has no room after all. Says on which one. */
-  async start({ image, blocks }: Copies, choose: (full: ReadonlySet<NodeName>) => Promise<NodeName | undefined>): Promise<NodeName | undefined> {
-    const { name, labels, network, nic, ip, egress, names } = this.kept;
-    const net = this.client.machine.device.net({ name: nic, network, ip, egress, names });
-    const full = new Set(this.unfit);
-    let on = await choose(full);
-    for (;;) {
-      if (!on && this.unfit.size > 0) throw new NoneFits(`${[...this.unfit].join(" and ")} cannot run it, since its processor lacks features that the machine has seen, and no other worker has room`);
-      try {
-        const where = on ? { on } : {};
-        const made = await this.unlessUnfit((signal) => onceFree(() => this.client.machine.create({ name, labels, from: image, devices: [net, ...blocks], ...where }, { wait: true, signal })));
-        if (!made) {
-          await this.clear();
-          for (const worker of this.unfit) full.add(worker);
-          on = await choose(full);
-          continue;
-        }
-        if (!("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
-        return made.arrived.on;
-      } catch (error) {
-        if (!on || !failed(error) || error.failure.code !== "no-room") throw error;
-        full.add(on);
-        on = await choose(full);
-      }
-    }
+  /** Starts a copy in the machine's place, and says on which worker. */
+  async start(copies: Copies, choose: Choose): Promise<NodeName | undefined> {
+    const { name, ip, names } = this.kept;
+    return (await this.make(copies, choose, { name, labels: allLabels(this.kept) }, { ip, names })).on;
   }
 
-  /** Waits for the copy to run. Its worker would try again for minutes, so this stops when the worker says that it never can. */
-  private async unlessUnfit(make: (signal: AbortSignal) => Promise<Arrival>): Promise<Arrival | undefined> {
-    const never = new AbortController();
-    const look = setInterval(() => {
-      void this.taken().then((copy) => {
-        if (!copy?.waiting?.includes(UNFIT)) return;
-        this.unfit.add(copy.on);
-        never.abort();
-      }, () => undefined);
-    }, 200);
-    try {
-      return await make(never.signal);
-    } catch (error) {
-      if (never.signal.aborted) return undefined;
-      throw error;
-    } finally {
-      clearInterval(look);
-    }
+  /** Starts a copy beside the machine. It has whatever address is free. */
+  startSecond(copies: Copies, choose: Choose): Promise<OciMachine> {
+    return this.make(copies, choose, { name: `${this.kept.name}-second`, labels: this.secondLabels }, {});
+  }
+
+  /** Starts a copy that takes no part in anything. */
+  startScene(copies: Copies, choose: Choose, as: Described): Promise<OciMachine> {
+    return this.make(copies, choose, as, {});
+  }
+
+  private async make({ image, blocks }: Copies, choose: Choose, as: Described, net: { ip?: string; names?: readonly string[] }): Promise<OciMachine> {
+    const { network, nic, egress } = this.kept;
+    const device = this.client.machine.device.net({ name: nic, network, egress, ...net });
+    return makeCopy(this.client, as.labels, choose, (where, signal) => onceFree(() => this.client.machine.create({ ...as, from: image, devices: [device, ...blocks], ...where }, { wait: true, signal })), this.unfit);
   }
 
   /**
@@ -117,12 +149,59 @@ export class Seat {
   }
 }
 
-/** Removes the disks with these labels that no machine with them and no point holds. */
+/**
+ * Makes a machine from a point, on another worker if the one that `choose` names has no room after all, or a processor
+ * that lacks something. Those go into `unfit`.
+ */
+export async function makeCopy(client: Client, labels: Readonly<Record<string, string>>, choose: Choose, create: Create, unfit = new Set<NodeName>()): Promise<OciMachine> {
+  const full = new Set(unfit);
+  for (;;) {
+    const on = await choose(full);
+    if (!on && unfit.size > 0) throw new NoneFits(`${[...unfit].join(" and ")} cannot run it, since its processor lacks features that the machine has seen, and no other worker has room`);
+    try {
+      const made = await unlessUnfit(client, labels, unfit, (signal) => create(on ? { on } : {}, signal));
+      if (made && !("arrived" in made)) throw new Error("calledOff" in made ? `the copy did not start: ${made.why}` : "someone else changed the copy");
+      if (made) return made.arrived as OciMachine;
+      for (const worker of unfit) full.add(worker);
+    } catch (error) {
+      if (!on || !failed(error) || error.failure.code !== "no-room") throw error;
+      full.add(on);
+    }
+  }
+}
+
+/** Waits for the copy to run. Its worker would try again for minutes, so this takes it away when the worker says that it never can. */
+async function unlessUnfit(client: Client, labels: Readonly<Record<string, string>>, unfit: Set<NodeName>, make: (signal: AbortSignal) => Promise<Arrival>): Promise<Arrival | undefined> {
+  const never = new AbortController();
+  let copy: Machine | undefined;
+  const look = setInterval(() => {
+    void client.machine.list({ labels }).then((machines) => {
+      copy ??= machines.find((m) => m.waiting?.includes(UNFIT));
+      if (copy) never.abort();
+    }, () => undefined);
+  }, 200);
+  try {
+    return await make(never.signal);
+  } catch (error) {
+    if (!copy) throw error;
+    unfit.add(copy.on);
+    await removeMachine(client, copy.id);
+    return undefined;
+  } finally {
+    clearInterval(look);
+  }
+}
+
+function allLabels(kept: Kept): Readonly<Record<string, string>> {
+  return isMasked(kept) ? { ...kept.labels, [FACE]: kept.face! } : kept.labels;
+}
+
+/** Removes the disks with these labels that no machine and no point holds. */
 export async function sweepDisks(client: Client, labels: Record<string, string>, first: () => Promise<void> = async () => undefined): Promise<void> {
   const used = new Set<DiskId>();
   // The disks are listed first: one that is made after that is not looked at.
   const disks = await client.disk.list({ labels });
-  for (const machine of await client.machine.list({ labels })) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
+  for (const machine of await client.machine.list()) for (const d of machine.devices) if (d.kind === "block") used.add(d.disk);
   for (const point of await client.point.list()) for (const disk of Object.values(point.disks)) used.add(disk);
   for (const disk of disks) {
     if (used.has(disk.id)) continue;
@@ -153,9 +232,9 @@ export async function removeMachine(client: Client, machine: OciMachine["id"], d
   for (let tries = 0; ; ) {
     try {
       const { phase, wanted } = await client.machine.get(machine);
-      // One that could not be started yet is stopped, but not wanted so. And one is asked again every second, in case
-      // it was just crashing and did not take notice.
-      if (wanted !== "stopped" || (phase !== "stopped" && Date.now() - asked > 1000)) {
+      // One that could not be started yet is stopped, but not wanted so. And one is asked again and again, in case it was
+      // just crashing and did not take notice.
+      if (wanted !== "stopped" || (phase !== "stopped" && Date.now() - asked > ASK_AGAIN_MS)) {
         asked = Date.now();
         await client.machine.stop(machine, { force: true });
       }

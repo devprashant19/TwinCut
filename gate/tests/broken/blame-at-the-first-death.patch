@@ -1,0 +1,13 @@
+No request is taken out after a single death.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1466,7 +1466,7 @@
+         // At the second death only one that is likely in every way. From the third on it may be any, and
+         // the machine may have said something since that is not due to it.
+         let likely = |((at, id), s): &(&(Lsn, Id), &Suspect)| match s.times {
+-            1 => false,
++            1 => true,
+             2 => s.fresh && *at >= s.word.max(last_unasked) && open[id].since.is_some_and(|since| since.0 == *at),
+             _ => true,
+         };

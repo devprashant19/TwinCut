@@ -1,0 +1,13 @@
+A copy that ends a connection sooner than the machine did is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -987,7 +987,7 @@
+         let Some(c) = self.conns.get_mut(&id).filter(|c| c.near == Near::Up && !c.out_end_seen) else {
+             return;
+         };
+-        if c.written < c.output.end() {
++        if false {
+             let (written, before) = (c.written, c.output.end());
+             return self.refuse(format!("connection {id}: the machine ended it after {written} bytes, before after {before}"));
+         }

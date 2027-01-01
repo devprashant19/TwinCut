@@ -1,0 +1,13 @@
+With queued turns, whoever said something that no answer belongs to speaks beside others only after two answers to what came later.
+
+--- a/src/core/queue.rs
++++ b/src/core/queue.rs
+@@ -116,7 +116,7 @@
+ 
+     /// Whether the server may still have this connection on its list since it last read from it.
+     fn is_early(&self, id: Id, c: &Conn) -> bool {
+-        c.input.end() > 0 && (self.answered <= c.said_at || self.loose.contains_key(&id))
++        c.input.end() > 0 && (self.answered <= c.said_at || (self.loose.contains_key(&id) && false))
+     }
+ 
+     /// Asks a client for what it has to say. Says how many more requests may race with others from now on.

@@ -1,0 +1,13 @@
+A point whose machine had said more by then than was read is no way back for a machine that said less.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1319,7 +1319,7 @@
+ 
+     /// The machine had said more by the time of this point than was read before it was ready.
+     pub fn is_ahead(&mut self, name: &str) {
+-        self.ahead.insert(name.into());
++        let _ = name;
+     }
+ 
+     /// Gives up a point that nobody will say the end of. The ends of connections wait for that.

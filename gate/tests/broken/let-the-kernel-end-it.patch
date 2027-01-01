@@ -1,0 +1,13 @@
+When the gate is lost, its kernel does not say goodbye to the machine in the usual way.
+net: both_die worker_dies_anywhere
+
+--- a/src/sys.rs
++++ b/src/sys.rs
+@@ -87,7 +87,6 @@
+ /// Lets the packets of this socket out to the machine. If the gate dies, its kernel must not bring the connection to an
+ /// end on its own: a copy would hear that later, and the address would be taken until then.
+ fn mark(fd: RawFd) -> Result<()> {
+-    reset_on_close(fd);
+     set(fd, libc::SOL_SOCKET, libc::SO_MARK, &MARK)
+ }
+ 

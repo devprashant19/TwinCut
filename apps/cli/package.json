@@ -5,16 +5,15 @@
   "type": "module",
   "main": "./dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && pnpm run bundle",
+    "bundle": "esbuild src/main.ts --bundle --minify --platform=node --format=esm --target=node22 --outfile=dist/keeper.mjs --log-level=warning --banner:js=\"import{createRequire}from'node:module';const require=createRequire(import.meta.url);\"",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@twincut/contracts": "workspace:*",
-    "@twincut/domain": "workspace:*",
     "@twincut/keeper": "workspace:*",
-    "@twincut/runner": "workspace:*",
-    "@twincut/telemetry": "workspace:*",
-    "@twincut/virtax": "workspace:*",
     "virtax": "0.1.29"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
   }
 }

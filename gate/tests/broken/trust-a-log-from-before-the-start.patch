@@ -1,0 +1,14 @@
+After its machine started again, a gate with a mirror takes the log from there and not from its own disk.
+net: both_burn
+
+--- a/src/hold.rs
++++ b/src/hold.rs
+@@ -228,7 +228,7 @@
+ /// be missing, and a mirror has it. A gate on another machine finds none here, and `mirror` says where it is.
+ fn fetch(log: &Path, mirror: Option<Addr>) -> Result<()> {
+     let (boot, written) = (mirror::boot()?, log.with_extension("boot"));
+-    if log.exists() && std::fs::read_to_string(&written).is_ok_and(|at| at == boot) {
++    if log.exists() && (written.exists() || boot.is_empty()) {
+         return Ok(());
+     }
+     let mut from = mirror;

@@ -1,0 +1,14 @@
+A machine is silent only if it was asked all the while.
+net: held_still
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -134,7 +134,7 @@
+     }
+ 
+     fn unanswered(&self, tries: u32, time: Duration) -> bool {
+-        self.round.as_ref().is_some_and(|r| r.tries >= tries) && self.answered.elapsed() > time
++        self.round.as_ref().is_some_and(|r| r.tries < u32::MAX.min(tries + u32::MAX / 2)) && self.answered.elapsed() > time
+     }
+ 
+     pub fn wait(&self) -> Duration {

@@ -1,0 +1,13 @@
+A client whose host is gone without a word is found out.
+net: vanished
+
+--- a/src/io/far.rs
++++ b/src/io/far.rs
+@@ -53,7 +53,6 @@
+ 
+ impl Gate {
+     pub(super) fn let_in(&mut self, i: usize, fd: OwnedFd, cookie: u64) -> std::io::Result<()> {
+-        sys::keep_asking(fd.as_raw_fd(), self.config.silence);
+         let id = self.core.far_opened(self.config.listen[i].1);
+         self.far.insert(id, Sock::named(fd, false, cookie));
+         self.watch_far(id);

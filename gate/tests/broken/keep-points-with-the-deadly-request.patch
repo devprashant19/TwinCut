@@ -1,0 +1,12 @@
+A point that may hold the request is no way back while that is left out.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1550,7 +1550,6 @@
+     /// Puts a break in the place of an input, and nothing in the place of what followed it. What the
+     /// machine said since stays, before the break, so that a copy has to say it as well.
+     fn cut_from(&mut self, id: Id, lsn: Lsn) -> LeftOut {
+-        self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
+         let first = self.first;
+         let of = |(_, r): &(usize, &mut Record)| r.id == id;
+         let mut places: Vec<_> = self.log.iter_mut().enumerate().skip((lsn - first) as usize).filter(of).collect();

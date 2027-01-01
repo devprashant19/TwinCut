@@ -37,8 +37,8 @@ key=$(cat .virtax-state/api-key)
 VIRTAX_API=$addr VIRTAX_API_KEY=$key "$HOME/.local/bin/vx" node list
 if [ -n "${GITHUB_ENV:-}" ]; then
   echo "::add-mask::$key"
-  printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\n' "$addr" "$key" >> "$GITHUB_ENV"
+  printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\nVIRTAX_VERSION=%s\n' "$addr" "$key" "$version" >> "$GITHUB_ENV"
   echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 else
-  printf '\nexport VIRTAX_API=%s VIRTAX_API_KEY=$(cat %s)\n' "$addr" "$PWD/.virtax-state/api-key"
+  printf '\nexport VIRTAX_API=%s VIRTAX_API_KEY=$(cat %s) VIRTAX_VERSION=%s\n' "$addr" "$PWD/.virtax-state/api-key" "$version"
 fi

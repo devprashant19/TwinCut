@@ -1,0 +1,12 @@
+A call that only a lost copy made is struck from the log, since the service never heard of it.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1670,7 +1670,6 @@
+             // One that waits for a point may be in that point.
+             let may_be = !c.owed.is_empty() && self.from.as_ref().is_none_or(|(_, end)| c.opened < *end);
+             if c.side == Side::Service && !c.far_wanted && !may_be {
+-                void.insert(*id);
+             }
+         }
+         for r in self.log.iter_mut().filter(|r| void.contains(&r.id)) {

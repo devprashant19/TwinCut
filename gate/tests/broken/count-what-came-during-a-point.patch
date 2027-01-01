@@ -1,0 +1,13 @@
+A point holds for certain only what was said before it was begun.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1119,7 +1119,7 @@
+         }
+         let begin = p.begin;
+         self.entries.push(Entry::Point(p.clone()));
+-        self.proving.push_back((begin, end));
++        self.proving.push_back((end.max(begin), end));
+         self.release_ends();
+         Ok(())
+     }

@@ -1,6 +1,7 @@
 //! The few things Linux offers that the standard library does not: TCP repair, a raw probe, a
 //! routing rule and epoll.
 
+use crate::netlink::{Netlink, attr, rule};
 use std::io::{Error, ErrorKind, Result};
 use std::mem::{size_of, zeroed};
 use std::net::Ipv4Addr;
@@ -24,7 +25,7 @@ pub fn check(n: i32) -> Result<i32> {
     if n < 0 { Err(Error::last_os_error()) } else { Ok(n) }
 }
 
-fn set<T>(fd: RawFd, level: i32, name: i32, value: &T) -> Result<()> {
+pub fn set<T>(fd: RawFd, level: i32, name: i32, value: &T) -> Result<()> {
     // SAFETY: the pointer and the length describe one live value of T.
     check(unsafe { libc::setsockopt(fd, level, name, (value as *const T).cast(), size_of::<T>() as u32) }).map(drop)
 }
@@ -79,34 +80,78 @@ pub fn socket(kind: i32, protocol: i32) -> Result<OwnedFd> {
 }
 
 fn bind(fd: RawFd, at: Addr) -> Result<()> {
-    set(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
     // SAFETY: `raw` outlives the call.
     check(unsafe { libc::bind(fd, (&at.raw() as *const libc::sockaddr_in).cast(), ADDR_LEN) }).map(drop)
+}
+
+/// Lets the packets of this socket out to the machine. If the gate dies, its kernel must not bring the connection to an
+/// end on its own: a copy would hear that later, and the address would be taken until then.
+fn mark(fd: RawFd) -> Result<()> {
+    reset_on_close(fd);
+    set(fd, libc::SOL_SOCKET, libc::SO_MARK, &MARK)
 }
 
 pub fn listen(at: Addr, marked: bool) -> Result<OwnedFd> {
     let fd = socket(libc::SOCK_STREAM, 0)?;
     if marked {
-        set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
+        mark(fd.as_raw_fd())?;
     }
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
     bind(fd.as_raw_fd(), at)?;
     // SAFETY: a plain call on an owned descriptor.
     check(unsafe { libc::listen(fd.as_raw_fd(), 1024) })?;
     Ok(fd)
 }
 
-/// Starts to connect. The socket turns writable once it is known how that went.
-pub fn connect(to: Addr, marked: bool) -> Result<OwnedFd> {
+/// Lets a listener not even see what comes from this address, or everything again. Its kernel would answer a
+/// packet of a connection that has no socket yet with a reset, and that one is marked.
+pub fn turn_deaf(listener: RawFd, to: Option<Ipv4Addr>) -> Result<()> {
+    let Some(from) = to else {
+        return match set(listener, libc::SOL_SOCKET, libc::SO_DETACH_FILTER, &0i32) {
+            Err(e) if e.raw_os_error() != Some(libc::ENOENT) => Err(e),
+            _ => Ok(()),
+        };
+    };
+    const LOAD: u16 = (libc::BPF_LD | libc::BPF_W | libc::BPF_ABS) as u16;
+    const IS: u16 = (libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K) as u16;
+    const TAKE: u16 = (libc::BPF_RET | libc::BPF_K) as u16;
+    // From the start of the network header.
+    let source = (libc::SKF_NET_OFF + 12) as u32;
+    let step = |code, jf, k| libc::sock_filter { code, jt: 0, jf, k };
+    let mut steps = [step(LOAD, 0, source), step(IS, 1, u32::from(from)), step(TAKE, 0, 0), step(TAKE, 0, u32::MAX)];
+    let program = libc::sock_fprog { len: steps.len() as u16, filter: steps.as_mut_ptr() };
+    set(listener, libc::SOL_SOCKET, libc::SO_ATTACH_FILTER, &program)
+}
+
+/// Starts to connect, from this address if one is given. The socket turns writable once it is known how that went.
+pub fn connect(to: Addr, marked: bool, from: Option<Ipv4Addr>) -> Result<OwnedFd> {
     let fd = socket(libc::SOCK_STREAM, 0)?;
-    if marked {
-        set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
+    if let Some(ip) = from {
+        bind(fd.as_raw_fd(), Addr { ip, port: 0 })?;
     }
+    if marked {
+        mark(fd.as_raw_fd())?;
+    }
+    begin(fd, to)
+}
+
+fn begin(fd: OwnedFd, to: Addr) -> Result<OwnedFd> {
     no_delay(fd.as_raw_fd());
     // SAFETY: `raw` outlives the call.
     match check(unsafe { libc::connect(fd.as_raw_fd(), (&to.raw() as *const libc::sockaddr_in).cast(), ADDR_LEN) }) {
         Err(e) if e.raw_os_error() != Some(libc::EINPROGRESS) => Err(e),
         _ => Ok(fd),
     }
+}
+
+/// The same, when the way to `to` is not where the kernel would find its own address.
+pub fn connect_past(to: Addr) -> Result<OwnedFd> {
+    const NO_PORT_YET: i32 = 24;
+    let fd = socket(libc::SOCK_STREAM, 0)?;
+    set(fd.as_raw_fd(), libc::IPPROTO_IP, NO_PORT_YET, &1)?;
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
+    bind(fd.as_raw_fd(), Addr { ip: address_towards(to.ip)?, port: 0 })?;
+    begin(fd, to)
 }
 
 /// Nobody, if nobody waits. An error says that there is no room for another one now.
@@ -179,7 +224,7 @@ pub fn unsent(fd: RawFd) -> u64 {
     n.max(0) as u64
 }
 
-fn unread(fd: RawFd) -> u32 {
+pub fn unread(fd: RawFd) -> u32 {
     let mut n = 0i32;
     // SAFETY: FIONREAD writes one int.
     unsafe { libc::ioctl(fd, libc::FIONREAD, &mut n) };
@@ -190,6 +235,27 @@ pub fn read(fd: RawFd, buf: &mut [u8]) -> Result<usize> {
     // SAFETY: the buffer is live and `len` is its length.
     let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), 0) };
     if n < 0 { Err(Error::last_os_error()) } else { Ok(n as usize) }
+}
+
+/// Reads what is there and leaves it there.
+pub fn peek(fd: RawFd, buf: &mut [u8]) -> Result<usize> {
+    // SAFETY: the buffer is live and `len` is its length.
+    let n = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), libc::MSG_PEEK) };
+    if n < 0 { Err(Error::last_os_error()) } else { Ok(n as usize) }
+}
+
+/// Takes away `n` bytes that were seen already.
+pub fn skip(fd: RawFd, mut n: usize) -> Result<()> {
+    while n > 0 {
+        // SAFETY: with MSG_TRUNC, TCP drops the bytes and writes nothing.
+        match unsafe { libc::recv(fd, std::ptr::null_mut(), n, libc::MSG_TRUNC) } {
+            0 => return Err(ErrorKind::UnexpectedEof.into()),
+            took @ 1.. => n -= took as usize,
+            _ if Error::last_os_error().kind() == ErrorKind::Interrupted => {}
+            _ => return Err(Error::last_os_error()),
+        }
+    }
+    Ok(())
 }
 
 pub fn write(fd: RawFd, buf: &[u8]) -> Result<usize> {
@@ -242,37 +308,84 @@ pub fn name(fd: RawFd, peer: bool) -> Result<Addr> {
 
 /// Reads the ends of a connection on which we have not sent anything yet.
 pub fn ends(fd: RawFd) -> Result<Ends> {
-    let tcp = libc::IPPROTO_TCP;
-    let info: [u8; 24] = get(fd, tcp, libc::TCP_INFO, [0; 24])?;
+    let info: [u8; 24] = get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0; 24])?;
     let (us, them) = (name(fd, false)?, name(fd, true)?);
+    let (first_out, first_in) = place(fd)?;
+    let mss = u32::from_ne_bytes(info[16..20].try_into().expect("four bytes"));
+    Ok(Ends { us, them, first_out, first_in, mss, scale_out: info[6] & 15, scale_in: info[6] >> 4, options: info[5] })
+}
+
+/// The sequence numbers of the next byte that will be written to the socket, and of the next one that will be read.
+pub fn place(fd: RawFd) -> Result<(u32, u32)> {
+    let tcp = libc::IPPROTO_TCP;
+    let state = || get(fd, tcp, libc::TCP_INFO, [0u8; 24]).map(|info| i32::from(info[0]));
     set(fd, tcp, TCP_REPAIR, &REPAIR_ON)?;
     let numbers = (|| -> Result<(u32, u32)> {
         set(fd, tcp, TCP_REPAIR_QUEUE, &SEND_QUEUE)?;
         let out: u32 = get(fd, tcp, TCP_QUEUE_SEQ, 0)?;
         set(fd, tcp, TCP_REPAIR_QUEUE, &RECV_QUEUE)?;
-        // The peer may speak first, so take what is unread off, once both numbers hold still.
+        // The peer may speak or end first, so take what is unread off, once all numbers hold still.
         loop {
-            let before = unread(fd);
+            let before = (state()?, unread(fd));
             let next: u32 = get(fd, tcp, TCP_QUEUE_SEQ, 0)?;
-            if unread(fd) == before {
-                return Ok((out, next.wrapping_sub(before)));
+            if (state()?, unread(fd)) == before {
+                // An end has a number too.
+                let (sent, heard) = (SENT_END.contains(&before.0), HEARD_END.contains(&before.0));
+                return Ok((out.wrapping_sub(sent.into()), next.wrapping_sub(before.1).wrapping_sub(heard.into())));
             }
         }
     })();
     set(fd, tcp, TCP_REPAIR, &REPAIR_OFF_QUIETLY)?;
     set(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
-    let (first_out, first_in) = numbers?;
-    let mss = u32::from_ne_bytes(info[16..20].try_into().expect("four bytes"));
-    Ok(Ends { us, them, first_out, first_in, mss, scale_out: info[6] & 15, scale_in: info[6] >> 4, options: info[5] })
+    numbers
 }
 
-/// Builds the connection again, with `sent` and `received` bytes behind it.
+/// Once both ends are through, whichever was first, the state is CLOSE.
+const CLOSE: i32 = 7;
+/// FIN_WAIT1, FIN_WAIT2, LAST_ACK and CLOSING.
+const SENT_END: [i32; 5] = [4, 5, 9, 11, CLOSE];
+/// CLOSE_WAIT, LAST_ACK and CLOSING.
+const HEARD_END: [i32; 4] = [8, 9, 11, CLOSE];
+
+/// Whether nothing more comes from the other side, be it an end or a break.
+pub fn has_ended(fd: RawFd) -> bool {
+    get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0u8; 24]).is_ok_and(|info| HEARD_END.contains(&i32::from(info[0])))
+}
+
+/// Whether the connection ended without the ends of both sides.
+pub fn is_broken(fd: RawFd) -> bool {
+    get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0u8; 24]).is_ok_and(|info| i32::from(info[0]) == CLOSE) && take_error(fd).is_some()
+}
+
+/// Whether the other side has yet to say that it got everything.
+pub fn waits(fd: RawFd) -> bool {
+    let over = get(fd, libc::IPPROTO_TCP, libc::TCP_INFO, [0u8; 24]).is_ok_and(|info| i32::from(info[0]) == CLOSE);
+    !over && unacknowledged(fd) > 0
+}
+
+/// By what the kernel knows this socket, whichever process has it.
+pub fn cookie(fd: RawFd) -> Result<u64> {
+    const SO_COOKIE: i32 = 57;
+    get(fd, libc::SOL_SOCKET, SO_COOKIE, 0u64)
+}
+
+/// Builds a connection to the machine again, with `sent` and `received` bytes behind it.
 pub fn rebuild(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
-    let tcp = libc::IPPROTO_TCP;
     let fd = socket(libc::SOCK_STREAM, 0)?;
+    mark(fd.as_raw_fd())?;
+    rebuild_on(fd, e, sent, received, window)
+}
+
+/// The same for a client or a service.
+pub fn rebuild_far(e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
+    rebuild_on(socket(libc::SOCK_STREAM, 0)?, e, sent, received, window)
+}
+
+fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16) -> Result<OwnedFd> {
+    let tcp = libc::IPPROTO_TCP;
     let raw = fd.as_raw_fd();
-    set(raw, libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
     set(raw, tcp, TCP_REPAIR, &REPAIR_ON)?;
+    // In repair mode it fits beside anything, also beside a listener that lets others in here.
     bind(raw, e.us)?;
     set(raw, tcp, TCP_REPAIR_QUEUE, &SEND_QUEUE)?;
     set(raw, tcp, TCP_QUEUE_SEQ, &e.first_out.wrapping_add(sent as u32))?;
@@ -324,8 +437,12 @@ pub struct Said {
 }
 
 impl Prober {
-    pub fn new() -> Result<Self> {
+    /// Speaks from this address if one is given, and hears only what is said to it.
+    pub fn new(us: Option<Ipv4Addr>) -> Result<Self> {
         let fd = socket(libc::SOCK_RAW, libc::IPPROTO_TCP)?;
+        if let Some(ip) = us {
+            bind(fd.as_raw_fd(), Addr { ip, port: 0 })?;
+        }
         set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
         let _ = set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVBUF, &(4 << 20));
         Ok(Self(fd))
@@ -359,6 +476,12 @@ impl Prober {
         self.send(e.us, e.them, seq, e.first_in.wrapping_add(received as u32), ACK, 1)
     }
 
+    /// Acknowledges what was received. A copy has bytes on their way that were received long ago, and it would find
+    /// that out only when it sends them again, after a while.
+    pub fn acknowledge(&self, e: &Ends, sent: u64, received: u64) -> Result<()> {
+        self.send(e.us, e.them, e.first_out.wrapping_add(sent as u32), e.first_in.wrapping_add(received as u32), ACK, 0)
+    }
+
     pub fn send(&self, us: Addr, them: Addr, seq: u32, ack: u32, flags: u8, bytes: usize) -> Result<()> {
         let mut p = [0u8; 21];
         let p = &mut p[..20 + bytes];
@@ -369,15 +492,7 @@ impl Prober {
         p[12] = 5 << 4;
         p[13] = flags;
         p[14..16].copy_from_slice(&1024u16.to_be_bytes());
-        let mut sum = u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32;
-        let ips = [us.ip.octets(), them.ip.octets()].concat();
-        for pair in ips.chunks(2).chain(p.chunks(2)) {
-            sum += u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]));
-        }
-        while sum > 0xffff {
-            sum = (sum & 0xffff) + (sum >> 16);
-        }
-        p[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+        sum_up(us.ip, them.ip, p);
         let to = Addr { port: 0, ..them }.raw();
         // SAFETY: buffer and address are live.
         let n = unsafe { libc::sendto(self.fd(), p.as_ptr().cast(), p.len(), 0, (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) };
@@ -409,6 +524,70 @@ impl Prober {
     }
 }
 
+/// How often a kernel may have doubled its patience: from a fifth of a second to two minutes.
+const DOUBLED: usize = 10;
+
+/// Has the other side send again at once what it sent after the first `received` bytes. Nobody was here to take it, and
+/// it waits twice as long after each try. Word that it did not get here takes one doubling back (RFC 6069), and if that
+/// time is over by now, the next try comes at once. It must have been told that everything before that arrived.
+pub fn wake(e: &Ends, received: u64) -> Result<()> {
+    let mut p = [0u8; 36];
+    // No way to the host. Then the head of the packet that did not get here, and eight bytes of what was in it.
+    p[..2].copy_from_slice(&[3, 1]);
+    p[8..20].copy_from_slice(&[5 | 4 << 4, 0, 0, 40, 0, 0, 0, 0, 64, libc::IPPROTO_TCP as u8, 0, 0]);
+    p[20..24].copy_from_slice(&e.them.ip.octets());
+    p[24..28].copy_from_slice(&e.us.ip.octets());
+    p[28..30].copy_from_slice(&e.them.port.to_be_bytes());
+    p[30..32].copy_from_slice(&e.us.port.to_be_bytes());
+    p[32..36].copy_from_slice(&e.first_in.wrapping_add(received as u32).to_be_bytes());
+    let head = checksum(0, &p[8..28]);
+    p[18..20].copy_from_slice(&head);
+    let all = checksum(0, &p);
+    p[2..4].copy_from_slice(&all);
+    let fd = socket(libc::SOCK_RAW, libc::IPPROTO_ICMP)?;
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
+    (0..DOUBLED).try_for_each(|_| send_whole(fd.as_raw_fd(), e.them.ip, &p))
+}
+
+/// The checksum of IP, ICMP and TCP, for `p` and what was added up before it.
+fn checksum(before: u32, p: &[u8]) -> [u8; 2] {
+    let mut sum = before + p.chunks(2).map(|pair| u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]))).sum::<u32>();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    (!(sum as u16)).to_be_bytes()
+}
+
+/// Writes the checksum of a TCP packet into it.
+pub fn sum_up(us: Ipv4Addr, them: Ipv4Addr, p: &mut [u8]) {
+    p[16..18].fill(0);
+    let ends =
+        us.octets().chunks(2).chain(them.octets().chunks(2)).map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]]))).sum::<u32>();
+    let sum = checksum(ends + u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32, p);
+    p[16..18].copy_from_slice(&sum);
+}
+
+/// Sends a packet as it is.
+pub fn send_whole(fd: RawFd, to: Ipv4Addr, packet: &[u8]) -> Result<()> {
+    let to = Addr { ip: to, port: 0 }.raw();
+    // SAFETY: buffer and address are live.
+    let n = unsafe { libc::sendto(fd, packet.as_ptr().cast(), packet.len(), 0, (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) };
+    if n < 0 { Err(Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Sends what a file holds from `at` on, and says how much of that the kernel took.
+pub fn send_file(fd: RawFd, file: &std::fs::File, at: u64, long: usize) -> Result<usize> {
+    let mut at = at as i64;
+    // SAFETY: `at` outlives the call.
+    let n = unsafe { libc::sendfile(fd, file.as_raw_fd(), &mut at, long) };
+    if n < 0 { Err(Error::last_os_error()) } else { Ok(n as usize) }
+}
+
+/// Brings to the disk what files there are beside this one.
+pub fn sync_dir(path: &std::path::Path) -> Result<()> {
+    path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(Ok(()), |dir| std::fs::File::open(dir)?.sync_all())
+}
+
 /// How far `number` is from `first`, given that it is close to `near` bytes.
 pub fn distance(number: u32, first: u32, near: u64) -> i128 {
     let off = number.wrapping_sub(first.wrapping_add(near as u32)) as i32;
@@ -418,52 +597,11 @@ pub fn distance(number: u32, first: u32, near: u64) -> i128 {
 /// Lets only marked packets out to the machine. Its kernel would otherwise hear a reset for every
 /// packet it sends while its connection has no socket here.
 pub fn guard(machine: Ipv4Addr) -> Result<()> {
-    const NLM_F_CREATE: u16 = 0x400;
-    // SAFETY: a fresh descriptor that nobody else owns.
-    let fd =
-        unsafe { OwnedFd::from_raw_fd(check(libc::socket(libc::AF_NETLINK, libc::SOCK_RAW | libc::SOCK_CLOEXEC, libc::NETLINK_ROUTE))?) };
-    let attr = |kind: u16, value: &[u8]| {
-        let mut a = ((4 + value.len()) as u16).to_ne_bytes().to_vec();
-        a.extend(kind.to_ne_bytes());
-        a.extend(value);
-        a
-    };
-    let rule = |dst_len: u8, table: u8, action: u8, attrs: Vec<u8>| {
-        // struct fib_rule_hdr: family, dst_len, src_len, tos, table, two reserved, action, flags.
-        let mut m = vec![libc::AF_INET as u8, dst_len, 0, 0, table, 0, 0, action, 0, 0, 0, 0];
-        m.extend(attrs);
-        let mut h = ((16 + m.len()) as u32).to_ne_bytes().to_vec();
-        h.extend(libc::RTM_NEWRULE.to_ne_bytes());
-        h.extend(((libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_EXCL) as u16 | NLM_F_CREATE).to_ne_bytes());
-        h.extend([0; 8]);
-        h.extend(m);
-        h
-    };
     const DST: u16 = 1;
-    const PRIORITY: u16 = 6;
     const FWMARK: u16 = 10;
-    const TO_TABLE: u8 = 1;
-    const BLACKHOLE: u8 = 6;
-    let ours = rule(0, libc::RT_TABLE_MAIN, TO_TABLE, [attr(PRIORITY, &100u32.to_ne_bytes()), attr(FWMARK, &MARK.to_ne_bytes())].concat());
-    let rest = rule(32, 0, BLACKHOLE, [attr(PRIORITY, &200u32.to_ne_bytes()), attr(DST, &machine.octets())].concat());
-    for m in [ours, rest] {
-        // SAFETY: both buffers are live for their calls.
-        unsafe {
-            if libc::send(fd.as_raw_fd(), m.as_ptr().cast(), m.len(), 0) < 0 {
-                return Err(Error::last_os_error());
-            }
-            let mut r = [0u8; 256];
-            let n = libc::recv(fd.as_raw_fd(), r.as_mut_ptr().cast(), r.len(), 0);
-            if n < 20 {
-                return Err(Error::other("a short answer from the kernel"));
-            }
-            match -i32::from_ne_bytes([r[16], r[17], r[18], r[19]]) {
-                0 | libc::EEXIST => {}
-                e => return Err(Error::from_raw_os_error(e)),
-            }
-        }
-    }
-    Ok(())
+    let route = Netlink::open(libc::NETLINK_ROUTE)?;
+    route.add(libc::RTM_NEWRULE, &rule((0, 0), libc::RT_TABLE_MAIN, 100, &[attr(FWMARK, &MARK.to_ne_bytes())]))?;
+    route.add(libc::RTM_NEWRULE, &rule((32, 0), 0, 200, &[attr(DST, &machine.octets())]))
 }
 
 /// Settings the gate relies on. A restored machine's clock is behind, so connections to it carry no
@@ -516,6 +654,10 @@ impl Poll {
         }
     }
 
+    pub fn fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+
     pub fn forget(&self, fd: RawFd) {
         // SAFETY: a plain call. It fails only if the descriptor is not there.
         unsafe { libc::epoll_ctl(self.0.as_raw_fd(), libc::EPOLL_CTL_DEL, fd, std::ptr::null_mut()) };
@@ -541,6 +683,47 @@ pub fn address_towards(to: Ipv4Addr) -> Result<Ipv4Addr> {
     // SAFETY: `to` outlives the call. Connecting a datagram socket sends nothing.
     check(unsafe { libc::connect(fd.as_raw_fd(), (&to as *const libc::sockaddr_in).cast(), ADDR_LEN) })?;
     Ok(name(fd.as_raw_fd(), false)?.ip)
+}
+
+/// Has `work` done by a process of its own that goes on after this one, and keeps what came of it for as long as the
+/// computer runs. Gives what it has to say.
+pub fn stay<T>(work: impl FnOnce() -> std::result::Result<(T, String), String>) -> std::result::Result<String, String> {
+    let words = |e: Error| e.to_string();
+    let mut pipe = [0; 2];
+    // SAFETY: there is room for two descriptors, and both are owned from here on.
+    let (mut said, mut says) = unsafe {
+        check(libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC)).map_err(words)?;
+        (std::fs::File::from_raw_fd(pipe[0]), std::fs::File::from_raw_fd(pipe[1]))
+    };
+    // SAFETY: this process has one thread.
+    if check(unsafe { libc::fork() }).map_err(words)? > 0 {
+        drop(says);
+        let mut all = String::new();
+        std::io::Read::read_to_string(&mut said, &mut all).map_err(words)?;
+        return match all.split_at_checked(1) {
+            Some(("+", said)) => Ok(said.into()),
+            Some((_, why)) => Err(why.into()),
+            None => Err("it ended without a word".into()),
+        };
+    }
+    drop(said);
+    // If the memory runs out, this goes before the software that it is there for.
+    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+    let done = work();
+    let line = done.as_ref().map_or_else(|why| format!("-{why}"), |(_, said)| format!("+{said}"));
+    let _ = std::io::Write::write_all(&mut says, line.as_bytes());
+    // SAFETY: plain calls. Whoever started this may wait until nobody has its output open any more.
+    unsafe {
+        libc::setsid();
+        let nothing = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+        (0..3).for_each(|fd| _ = libc::dup2(nothing, fd));
+    }
+    drop(says);
+    while done.is_ok() {
+        // SAFETY: a plain call.
+        unsafe { libc::pause() };
+    }
+    std::process::exit(1)
 }
 
 /// A copy of this process that works with the memory as it was when it began, while this one goes on.
@@ -610,6 +793,116 @@ impl Drop for Fork {
         unsafe {
             libc::kill(self.pid, libc::SIGKILL);
             libc::waitpid(self.pid, std::ptr::null_mut(), 0);
+        }
+    }
+}
+
+/// Takes the file for this process and those that it splits into, if nobody has it.
+pub fn take(file: &std::fs::File) -> Result<()> {
+    // SAFETY: a plain call on an open file.
+    check(unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }).map(drop)
+}
+
+/// Two ends of a line between two processes. What is told on it comes in whole pieces, and may bring a descriptor.
+pub fn line() -> Result<(OwnedFd, OwnedFd)> {
+    let mut both = [0; 2];
+    // SAFETY: there is room for two descriptors, and both are owned from here on.
+    unsafe {
+        check(libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, both.as_mut_ptr()))?;
+        Ok((OwnedFd::from_raw_fd(both[0]), OwnedFd::from_raw_fd(both[1])))
+    }
+}
+
+pub type Words = [u64; 4];
+
+/// Room for one descriptor beside a message.
+#[repr(C, align(8))]
+struct Beside([u8; 24]);
+
+fn message(words: &mut libc::iovec, beside: &mut Beside) -> libc::msghdr {
+    // SAFETY: all zeroes is a valid msghdr.
+    let mut m: libc::msghdr = unsafe { zeroed() };
+    (m.msg_iov, m.msg_iovlen) = (words, 1);
+    (m.msg_control, m.msg_controllen) = (beside.0.as_mut_ptr().cast(), size_of::<Beside>() as _);
+    m
+}
+
+pub fn tell(line: &OwnedFd, words: &Words, fd: Option<RawFd>) -> Result<()> {
+    let mut beside = Beside([0; 24]);
+    let mut what = libc::iovec { iov_base: words.as_ptr().cast_mut().cast(), iov_len: size_of::<Words>() };
+    let mut m = message(&mut what, &mut beside);
+    if let Some(fd) = fd {
+        // SAFETY: there is room for one header and one descriptor behind it.
+        unsafe {
+            let head = libc::CMSG_FIRSTHDR(&m);
+            (*head).cmsg_level = libc::SOL_SOCKET;
+            (*head).cmsg_type = libc::SCM_RIGHTS;
+            (*head).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as u32) as _;
+            std::ptr::write_unaligned(libc::CMSG_DATA(head).cast(), fd);
+        }
+    } else {
+        (m.msg_control, m.msg_controllen) = (std::ptr::null_mut(), 0);
+    }
+    loop {
+        // SAFETY: everything the message points to is live.
+        match check(unsafe { libc::sendmsg(line.as_raw_fd(), &m, libc::MSG_NOSIGNAL) } as i32) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            r => return r.map(drop),
+        }
+    }
+}
+
+/// Waits for the next message. None if the other process is gone.
+pub fn listen_to(line: &OwnedFd) -> Result<Option<(Words, Option<OwnedFd>)>> {
+    let (mut words, mut beside) = (Words::default(), Beside([0; 24]));
+    let mut what = libc::iovec { iov_base: words.as_mut_ptr().cast(), iov_len: size_of::<Words>() };
+    let mut m = message(&mut what, &mut beside);
+    loop {
+        // SAFETY: everything the message points to is live. A descriptor that comes with it has no other owner here.
+        unsafe {
+            match check(libc::recvmsg(line.as_raw_fd(), &mut m, libc::MSG_CMSG_CLOEXEC) as i32) {
+                // The second is said once, before what the other process still said.
+                Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::ConnectionReset) => {}
+                Err(e) => return Err(e),
+                Ok(0) => return Ok(None),
+                Ok(_) => {
+                    let head = libc::CMSG_FIRSTHDR(&m);
+                    let brings = !head.is_null() && (*head).cmsg_type == libc::SCM_RIGHTS;
+                    let fd = brings.then(|| OwnedFd::from_raw_fd(std::ptr::read_unaligned(libc::CMSG_DATA(head).cast())));
+                    return Ok(Some((words, fd)));
+                }
+            }
+        }
+    }
+}
+
+/// Splits in two. The new process gets None, and dies with this one. Only for a process with one thread.
+pub fn fork_with_us() -> Result<Option<i32>> {
+    let parent = std::process::id();
+    // SAFETY: there is one thread, so nobody holds a lock.
+    let pid = check(unsafe { libc::fork() })?;
+    if pid > 0 {
+        return Ok(Some(pid));
+    }
+    // SAFETY: plain calls.
+    unsafe {
+        check(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL))?;
+        if libc::getppid() as u32 != parent {
+            libc::_exit(1);
+        }
+    }
+    Ok(None)
+}
+
+/// Waits until this child is gone. Says what it ended with, or None if it was killed.
+pub fn wait_for(pid: i32) -> Result<Option<i32>> {
+    let mut status = 0;
+    loop {
+        // SAFETY: the kernel writes one int.
+        match check(unsafe { libc::waitpid(pid, &mut status, 0) }) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+            Ok(_) => return Ok(libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status))),
         }
     }
 }

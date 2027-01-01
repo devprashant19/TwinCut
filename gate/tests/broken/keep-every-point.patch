@@ -1,0 +1,13 @@
+Points are given up when the log outgrows its place.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -694,7 +694,7 @@
+         self.grown = 0;
+         self.held = self.held_for_points();
+         let over = self.held > self.limit;
+-        while self.held > self.limit {
++        while false {
+             // The second machine is the first to go, if it is what the log is kept for.
+             let low = self.points.iter().map(|p| p.low).min().unwrap_or(self.cursor);
+             if self.second.as_ref().is_some_and(|s| s.cursor < low) {

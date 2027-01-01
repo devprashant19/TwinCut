@@ -1,0 +1,13 @@
+Once a copy has said another thing, the points that may hold the first are given up.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1519,7 +1519,7 @@
+             self.proving.push_back((from.end, self.end()));
+         }
+         let stay = self.without(&from.point, gone);
+-        for p in self.points.extract_if(.., |p| !stay.contains(&p.name)) {
++        for p in self.points.extract_if(.., |p| false && !stay.contains(&p.name)) {
+             self.entries.push(Entry::Forget { name: p.name, first: self.first });
+         }
+     }

@@ -1,0 +1,13 @@
+A copy that breaks a connection off before it said all that the machine said is refused.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1015,7 +1015,7 @@
+             return;
+         };
+         if self.state == State::Replaying {
+-            if c.written < c.output.end() {
++            if false {
+                 let (written, before) = (c.written, c.output.end());
+                 return self.refuse(format!("connection {id}: the machine broke it off after {written} bytes, before after {before}"));
+             }

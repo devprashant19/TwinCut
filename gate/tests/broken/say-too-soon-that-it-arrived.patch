@@ -1,0 +1,14 @@
+With a mirror, nobody is told that something arrived before the mirror has it.
+net: cut_off
+
+--- a/src/acks.rs
++++ b/src/acks.rs
+@@ -173,7 +173,7 @@
+     /// What to say in place of `ack`, and how large the window is from there.
+     fn instead(&self, ack: u32, window: u32) -> (u32, u16) {
+         let may = self.safe.map_or(ack, |safe| later(safe, self.said));
+-        if !after(ack, may) {
++        if !after(ack, may) || may != ack {
+             return (ack, window as u16);
+         }
+         (may, (window + (ack.wrapping_sub(may) >> self.scale)).min(0xffff) as u16)

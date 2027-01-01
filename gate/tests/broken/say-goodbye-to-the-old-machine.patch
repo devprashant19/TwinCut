@@ -1,0 +1,16 @@
+The gate lets go of the old machine without a word, which the copy would take for its own.
+net: under_load many_deaths
+
+--- a/src/sys.rs
++++ b/src/sys.rs
+@@ -210,9 +210,7 @@
+ 
+ /// Closes without a word on the wire.
+ pub fn vanish(fd: OwnedFd) {
+-    if set(fd.as_raw_fd(), libc::IPPROTO_TCP, TCP_REPAIR, &REPAIR_ON).is_err() {
+-        reset_on_close(fd.as_raw_fd());
+-    }
++    drop(fd);
+ }
+ 
+ /// What is needed to build a connection a second time.

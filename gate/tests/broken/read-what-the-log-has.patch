@@ -1,0 +1,14 @@
+The next process of the gate skips what is in a socket and in the log already.
+net: worker_dies_anywhere
+
+--- a/src/io/far.rs
++++ b/src/io/far.rs
+@@ -120,7 +120,7 @@
+             return self.hands.let_go(cookie);
+         };
+         // This is in the log, and the last gate died before it took it from the socket.
+-        if sys::skip(raw, logged as usize).is_err() {
++        if logged > 1 << 40 {
+             return self.hands.let_go(cookie);
+         }
+         let mut s = Sock::named(fd, false, cookie);

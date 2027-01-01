@@ -32,11 +32,13 @@ try {
   const back = await kept.next("recovered", at);
   const verdict = { keys_before: Number(before), keys_after_flushall: Number(after), keys_after_rewind: Number(await redis("dbsize")), last_key: await redis("get key:3000"), written_after_flushall: await redis("exists after"), took_ms: back.at - at, newest_point: point.point, came_back_from: back.recovery.point };
   console.log(verdict);
-  save("rewind", { software: "redis 7.4, nothing on disk", verdict });
+  const right = before === "3000" && after === "1" && verdict.keys_after_rewind === 3000 && verdict.last_key === "3000" && verdict.written_after_flushall === "0";
+  save("rewind", { software: "redis 7.4, nothing on disk", verdict }, right ? undefined : "it is not what it was before the request");
   await kept.stop();
-  code = before === "3000" && after === "1" && verdict.keys_after_rewind === 3000 && verdict.last_key === "3000" && verdict.written_after_flushall === "0" ? 0 : 1;
+  code = right ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save("rewind", {}, error);
 } finally {
   await cloud.close();
 }

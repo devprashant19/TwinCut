@@ -2,6 +2,11 @@
 
 use std::collections::BTreeMap;
 use twincut_gate::core::*;
+use twincut_gate::journal::Entry;
+use twincut_gate::sys::{Addr, Ends};
+
+const NOBODY: Addr = Addr { ip: std::net::Ipv4Addr::UNSPECIFIED, port: 0 };
+const ENDS: Ends = Ends { us: NOBODY, them: NOBODY, first_out: 0, first_in: 0, mss: 0, scale_out: 0, scale_in: 0, options: 0 };
 
 fn core() -> Core {
     let mut core = Core::new(Turns::Strict { patience: 100 });
@@ -68,6 +73,31 @@ fn a_copy_that_says_nothing_is_refused_at_the_original_pace_too() {
 }
 
 #[test]
+fn a_copy_at_the_original_pace_gets_each_request_as_late_as_the_machine_did() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    for at in [1_000, 6_000] {
+        c.tick(at);
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+    }
+    c.lost();
+    c.tick(10_000);
+    drain(&mut c);
+    c.restored("p", true, &[(a, Answer::Holds { read: 0, written: 0 })].into()).unwrap();
+    c.go_on();
+    let q = Action::SendNear(a, b"q\n".into());
+    assert_eq!(drain(&mut c), std::slice::from_ref(&q));
+    c.near_bytes(a, b"r\n");
+    assert_eq!(c.next_tick(), Some(15_000));
+    c.tick(14_999);
+    assert_eq!(drain(&mut c), [], "five seconds went by between the two");
+    c.tick(15_000);
+    assert_eq!(drain(&mut c), [q]);
+}
+
+#[test]
 fn a_request_that_someone_else_heard_of_stays_after_two_losses() {
     let mut c = core();
     let listener = client(&mut c);
@@ -85,6 +115,110 @@ fn a_request_that_someone_else_heard_of_stays_after_two_losses() {
         c.near_bytes(listener, b"hi\n");
         assert_eq!(c.state, State::Live);
     }
+}
+
+#[test]
+fn a_copy_has_to_be_where_the_machine_was_at_its_point() {
+    let mut c = core();
+    let a = client(&mut c);
+    let round = |c: &mut Core| {
+        ask(c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+    };
+    point(&mut c, "old");
+    round(&mut c);
+    point(&mut c, "p");
+    round(&mut c);
+    c.lost();
+    let holds = |read, written| Some(Answer::Holds { read, written });
+    let mut refused = |answer: Option<Answer>, why: &str| {
+        let said = c.restored("p", false, &answer.map(|answer| (a, answer)).into_iter().collect()).unwrap_err();
+        assert!(said.contains(why), "{answer:?}: {said}");
+    };
+    refused(None, "did not answer");
+    refused(Some(Answer::Silent), "did not answer");
+    refused(Some(Answer::Unknown), "does not know it");
+    refused(holds(0, 2), "older than p");
+    refused(holds(2, 0), "older than p");
+    // Four bytes went in, and one more would be the end.
+    refused(holds(6, 4), "do not fit the log");
+    c.forget("old").unwrap();
+    let why = c.restored("p", false, &[(a, Answer::Holds { read: 2, written: 1 })].into()).unwrap_err();
+    assert!(why.contains("do not fit the log"), "{why}");
+    back(&mut c, "p", false, &[(a, 4, 2)]);
+    c.near_bytes(a, b"r\n");
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_copy_that_ends_or_breaks_a_connection_where_the_machine_did_not_is_refused() {
+    let world = || {
+        let mut c = core();
+        let (a, b) = (client(&mut c), client(&mut c));
+        point(&mut c, "p");
+        for id in [a, b] {
+            ask(&mut c, id, b"q\n");
+            c.near_bytes(id, b"r\n");
+        }
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, b"r\n");
+        c.lost();
+        back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+        (c, a)
+    };
+    let refused = |c: &Core, why: &str| assert!(matches!(&c.state, State::Refused(is) if is.contains(why)), "{why}: {:?}", c.state);
+    let (mut c, a) = world();
+    c.near_ended(a);
+    refused(&c, "ended it after 0 bytes, before after 4");
+    let (mut c, a) = world();
+    c.near_broke(a);
+    refused(&c, "broke it off after 0 bytes, before after 4");
+    // It said all that it had to by then, and the next request finds nobody.
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, b, b"q\n");
+    c.near_bytes(b, b"r\n");
+    ask(&mut c, a, b"q\n");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_broke(a);
+    refused(&c, "had not before");
+}
+
+#[test]
+fn a_request_that_came_after_an_end_waits_for_that_end() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    point(&mut c, "p");
+    ask(&mut c, a, b"quit\n");
+    c.near_bytes(a, b"bye\n");
+    c.near_ended(a);
+    ask(&mut c, b, b"who is there?\n");
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0), (b, 0, 0)]);
+    c.near_bytes(a, b"bye\n");
+    assert_eq!(drain(&mut c), [], "the first one may still be there");
+    c.near_ended(a);
+    assert_eq!(drain(&mut c), [Action::SendNear(b, b"who is there?\n".into())]);
+}
+
+#[test]
+fn what_a_lost_machine_still_says_is_for_nobody() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"q\n");
+    let end = c.end();
+    c.lost();
+    assert!(drain(&mut c).contains(&Action::DropNear(a)), "the copy gets its address, and must not hear from it");
+    c.near_bytes(a, b"late\n");
+    c.near_ended(a);
+    c.near_broke(a);
+    assert_eq!((drain(&mut c), c.end()), (vec![], end));
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"r\n");
+    assert!(drain(&mut c).contains(&Action::SendFar(a, b"r\n".into())));
 }
 
 #[test]
@@ -138,6 +272,20 @@ fn points_go_when_the_log_outgrows_its_place() {
     assert!(c.mark_end("p").unwrap_err().contains("went by"));
     point(&mut c, "q");
     assert_eq!(talk(&mut c, "fifth"), ["q"]);
+}
+
+#[test]
+fn the_oldest_point_goes_first() {
+    let mut c = core();
+    c.limit = 100_000;
+    let a = client(&mut c);
+    point(&mut c, "old");
+    ask(&mut c, a, &[7; 60_000]);
+    c.near_bytes(a, b"ok");
+    point(&mut c, "young");
+    ask(&mut c, a, &[7; 60_000]);
+    assert!(c.relieve());
+    assert_eq!(c.points.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["young"]);
 }
 
 #[test]
@@ -222,6 +370,18 @@ fn a_service_that_never_answers_makes_only_its_own_request_wait_longer() {
     c.far_ready(a);
     c.tick(900);
     assert_eq!(drain(&mut c).iter().filter(|x| matches!(x, Action::ReadFar(_))).count(), 0);
+}
+
+#[test]
+fn a_machine_that_is_lost_is_not_worth_a_point() {
+    let mut c = core();
+    point(&mut c, "p");
+    c.lost();
+    assert!(c.mark_begin("late", |_| 0).unwrap_err().contains("not live"));
+    c.restored("p", false, &BTreeMap::new()).unwrap();
+    assert!(c.mark_begin("early", |_| 0).unwrap_err().contains("not live"), "nor is one that has not caught up");
+    c.go_on();
+    c.mark_begin("p2", |_| 0).unwrap();
 }
 
 #[test]
@@ -313,6 +473,16 @@ fn a_point_does_not_have_to_know_a_client_that_was_still_at_the_door() {
 }
 
 #[test]
+fn a_client_is_read_once_the_machine_has_let_it_in() {
+    let mut c = core();
+    let a = c.far_opened(1);
+    c.far_ready(a);
+    assert!(!drain(&mut c).contains(&Action::ReadFar(a)), "a machine that serves one at a time may never come to it");
+    c.near_connected(a);
+    assert_eq!(drain(&mut c), [Action::ReadFar(a)]);
+}
+
+#[test]
 fn a_client_that_leaves_from_the_door_holds_nobody_up() {
     let mut c = core();
     let a = client(&mut c);
@@ -353,7 +523,7 @@ fn a_log_on_disk_begins_where_the_one_in_memory_did() {
     again.restored("p", false, &[(a, Answer::Holds { read: 2, written: 2 })].into()).unwrap();
 }
 
-fn ask_and_keep(c: &mut Core, id: Id, disk: &mut Vec<twincut_gate::journal::Entry>) {
+fn ask_and_keep(c: &mut Core, id: Id, disk: &mut Vec<Entry>) {
     c.far_ready(id);
     c.far_bytes(id, b"q\n");
     c.near_bytes(id, b"r\n");
@@ -439,6 +609,20 @@ fn a_kernel_that_ended_many_connections_may_have_forgotten_one() {
     (0..600).for_each(|_| _ = guest(&mut c));
     c.tick(60_001);
     crossing(&mut c, "later").unwrap();
+}
+
+#[test]
+fn a_kernel_remembers_nothing_of_a_connection_that_broke() {
+    let mut c = core();
+    c.mark_begin("p", |_| 0).unwrap();
+    let a = client(&mut c);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r\n");
+    c.near_broke(a);
+    c.mark_end("p").unwrap();
+    c.lost();
+    let why = knows_nobody(&mut c, "p").unwrap_err();
+    assert!(why.contains("came and went"), "the request may have been done before the point or not: {why}");
 }
 
 #[test]
@@ -686,7 +870,7 @@ fn going_back_keeps_what_came_in_one_piece_with_the_mistake() {
     point(&mut c, "p");
     ask(&mut c, a, b"set k 1\nflushall\n");
     c.near_bytes(a, b"ok\nok\n");
-    c.rewind(b"flushall").unwrap();
+    c.rewind(To::Before(b"flushall")).unwrap();
     assert_eq!(c.conns[&a].input.copy(0, 8), b"set k 1\n");
     assert_eq!((c.conns[&a].input.end(), c.end()), (8, 2));
     back(&mut c, "p", false, &[(a, 0, 0)]);
@@ -926,7 +1110,7 @@ fn what_a_copy_took_back_is_there_again_for_the_next_one() {
     back(&mut c, "p", false, &[(a, 0, 0)]);
     c.near_bytes(a, b"r2\n");
     // No request holds this, and the copy that is on its way does not notice the question.
-    assert!(c.rewind(b"nothing").is_err());
+    assert!(c.rewind(To::Before(b"nothing")).is_err());
     c.lost();
     back(&mut c, "p2", false, &[(a, 2, 3), (b, 2, 0)]);
     c.near_bytes(b, b"s\n");
@@ -975,6 +1159,29 @@ fn a_service_is_not_called_before_the_call_is_in_a_point() {
 
 /// Otherwise the answer is out, and the only point that has it kills every copy.
 #[test]
+fn only_the_time_in_which_the_machine_works_has_to_be_made_up_for() {
+    let mut c = core();
+    let a = client(&mut c);
+    assert_eq!(c.behind(), None);
+    point(&mut c, "p");
+    c.tick(10_000);
+    assert_eq!(c.behind(), Some(0));
+    ask(&mut c, a, b"q\n");
+    c.tick(10_040);
+    c.near_bytes(a, b"r\n");
+    c.tick(20_000);
+    assert_eq!(c.behind(), Some(40));
+    // One that waits for something that may never come is no work.
+    ask(&mut c, a, b"wait\n");
+    for now in (20_000..60_000).step_by(100) {
+        c.tick(now);
+    }
+    assert_eq!(c.behind(), Some(1_040));
+    point(&mut c, "p2");
+    assert_eq!(c.behind(), Some(0));
+}
+
+#[test]
 fn a_point_counts_once_the_machine_has_outlived_what_is_in_it() {
     let (mut c, a) = covered(None);
     let (b, r1) = (client(&mut c), Action::SendFar(a, b"r1\n".into()));
@@ -997,4 +1204,465 @@ fn a_point_counts_once_the_machine_has_outlived_what_is_in_it() {
         c.near_bytes(b, b"fine\n");
         drain(&mut c);
     }
+}
+
+/// A second machine goes on from this point. Each connection has read and written this much there.
+fn beside(c: &mut Core, name: &str, holds: &[(Id, u64, u64)]) {
+    let answers = holds.iter().map(|(id, read, written)| (*id, Answer::Holds { read: *read, written: *written })).collect();
+    c.follow(name, &answers).unwrap();
+    c.go_on_beside();
+}
+
+fn fed(c: &mut Core) -> Vec<u8> {
+    let sent = |a| if let Action::SendNear(_, bytes) = a { bytes } else { Vec::new() };
+    c.take_second_actions().into_iter().flat_map(sent).collect()
+}
+
+#[test]
+fn the_second_machine_gets_a_request_once_the_first_one_answered_or_outlived_it() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 0, 0)]);
+    ask(&mut c, a, b"one\n");
+    assert_eq!(fed(&mut c), b"");
+    c.near_bytes(a, b"1\n");
+    assert_eq!(fed(&mut c), b"one\n");
+    c.second_bytes(a, b"1\n");
+    ask(&mut c, a, b"wait\n");
+    c.tick(1_900);
+    assert_eq!(fed(&mut c), b"");
+    c.tick(2_100);
+    assert_eq!(fed(&mut c), b"wait\n");
+    assert_eq!(c.following().map(|f| f.compared), Some(2));
+}
+
+#[test]
+fn a_second_machine_that_differs_or_stands_still_costs_the_first_one_nothing() {
+    for quiet in [false, true] {
+        let mut c = core();
+        let a = client(&mut c);
+        point(&mut c, "p");
+        beside(&mut c, "p", &[(a, 0, 0)]);
+        ask(&mut c, a, b"one\n");
+        c.near_bytes(a, b"1\n");
+        if quiet {
+            (1..=13).for_each(|s| c.tick(s * 900));
+        } else {
+            c.second_bytes(a, b"2\n");
+        }
+        assert_eq!(c.following(), None);
+        assert!(
+            c.second_why().is_some_and(|why| why.contains(if quiet { "said nothing" } else { "now says \"2" })),
+            "{:?}",
+            c.second_why()
+        );
+        assert_eq!(c.state, State::Live);
+        c.lost();
+        assert!(c.take_over().is_err());
+        back(&mut c, "p", false, &[(a, 0, 0)]);
+        c.near_bytes(a, b"1\n");
+        assert_eq!(c.state, State::Live);
+    }
+}
+
+#[test]
+fn a_second_machine_that_takes_over_answers_what_the_first_one_left_open() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 0, 0)]);
+    ask(&mut c, a, b"one\n");
+    c.near_bytes(a, b"1\n");
+    c.second_bytes(a, b"1\n");
+    ask(&mut c, a, b"two\n");
+    drain(&mut c);
+    c.lost();
+    drain(&mut c);
+    c.take_over().unwrap();
+    c.go_on();
+    let sent = drain(&mut c);
+    assert!(sent.contains(&Action::SendNear(a, b"two\n".to_vec())), "{sent:?}");
+    assert_eq!(c.state, State::Live);
+    c.near_bytes(a, b"2\n");
+    assert!(drain(&mut c).contains(&Action::SendFar(a, b"2\n".to_vec())));
+    // The point is still one of this machine, as it did all that the first one did.
+    c.lost();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"1\n2\n");
+    assert_eq!(c.state, State::Live);
+}
+
+#[test]
+fn a_second_machine_goes_on_behind_what_nobody_had_read_at_its_point() {
+    for heard in [true, false] {
+        let mut c = core();
+        let a = client(&mut c);
+        ask(&mut c, a, b"one\n");
+        // The first machine had said the answer by then, and it was still in the kernel here.
+        point(&mut c, "p");
+        beside(&mut c, "p", &[(a, 4, 2)]);
+        if heard {
+            c.near_bytes(a, b"1\n");
+            assert_eq!(c.following().map(|f| f.cursor), Some(c.end()), "{:?}", c.second_why());
+        }
+        c.lost();
+        assert_eq!(c.take_over().is_ok(), heard);
+    }
+}
+
+#[test]
+fn a_second_machine_may_have_said_half_an_answer_or_one_that_came_first_here() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    ask(&mut c, a, b"slow\n");
+    c.tick(c.now() + 200);
+    ask(&mut c, b, b"slow\n");
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 5, 0), (b, 5, 0)]);
+    c.near_bytes(a, b"1\n");
+    // Here the second machine is the quicker one, and then the first one says that too.
+    c.second_bytes(b, b"2\n");
+    c.near_bytes(b, b"2\n");
+    c.lost();
+    drain(&mut c);
+    c.take_over().unwrap();
+    c.go_on();
+    c.near_bytes(a, b"1\n");
+    assert_eq!(c.state, State::Live);
+
+    ask(&mut c, b, b"next\n");
+    point(&mut c, "q");
+    beside(&mut c, "q", &[(a, 5, 2), (b, 10, 2)]);
+    c.second_bytes(b, b"hal");
+    c.lost();
+    drain(&mut c);
+    c.take_over().unwrap();
+    c.go_on();
+    c.near_bytes(b, b"f\n");
+    assert_eq!((drain(&mut c), c.state), (vec![Action::SendFar(b, b"hal".into()), Action::SendFar(b, b"f\n".into())], State::Live));
+}
+
+#[test]
+fn a_second_machine_is_no_use_if_no_point_would_be_one_of_it() {
+    let (mut c, a) = covered(None);
+    let b = client(&mut c);
+    beside(&mut c, "p", &[(a, 0, 0), (b, 0, 0)]);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"r1\n");
+    ask(&mut c, b, b"q\n");
+    point(&mut c, "p2");
+    assert_eq!(drain(&mut c), [], "the machine may die of the other request");
+    c.forget("p").unwrap();
+    c.lost();
+    let why = c.take_over().unwrap_err();
+    assert!(why.contains("no point would be left"), "{why}");
+    back(&mut c, "p2", false, &[(a, 2, 3), (b, 2, 0)]);
+    c.near_bytes(b, b"s\n");
+    assert_eq!((drain(&mut c), c.state), (vec![Action::SendFar(a, b"r1\n".into())], State::Live));
+}
+
+#[test]
+fn a_second_machine_that_falls_behind_goes_before_any_point_does() {
+    let mut c = core();
+    c.limit = 100_000;
+    let a = client(&mut c);
+    point(&mut c, "p");
+    beside(&mut c, "p", &[(a, 0, 0)]);
+    // It never answers the first of these, so it needs all that comes after it.
+    for size in [10, 60_000] {
+        ask(&mut c, a, &vec![7; size]);
+        c.near_bytes(a, b"ok");
+    }
+    point(&mut c, "q");
+    c.forget("p").unwrap();
+    c.relieve();
+    assert!(c.following().is_some());
+    ask(&mut c, a, &[7; 60_000]);
+    c.near_bytes(a, b"ok");
+    c.relieve();
+    assert_eq!(c.following(), None);
+    assert_eq!(c.points.iter().map(|p| &p.name).collect::<Vec<_>>(), ["q"]);
+}
+
+// --- Queued turns ---
+
+/// Three clients that were answered once.
+fn queued() -> (Core, [Id; 3]) {
+    let mut c = Core::new(Turns::Queued { patience: 1_000 });
+    c.tick(1);
+    let ids = [0; 3].map(|_| client(&mut c));
+    for id in ids {
+        says(&mut c, id, b"hello\n");
+        c.near_bytes(id, b"yes\n");
+    }
+    (c, ids)
+}
+
+/// Whether the gate asks this client now for what it has to say.
+fn may_speak(core: &mut Core, id: Id) -> bool {
+    core.far_ready(id);
+    drain(core).contains(&Action::ReadFar(id))
+}
+
+fn says(core: &mut Core, id: Id, bytes: &[u8]) {
+    assert!(may_speak(core, id), "{id} has to wait");
+    core.far_bytes(id, bytes);
+    drain(core);
+}
+
+#[test]
+fn an_answered_client_speaks_beside_others_once_a_later_request_was_answered() {
+    let (mut c, [a, b, d]) = queued();
+    says(&mut c, a, b"1\n");
+    says(&mut c, b, b"1\n");
+    // The last one that was answered may still be on the list, ahead of both.
+    assert!(!may_speak(&mut c, d));
+    c.near_bytes(a, b"1\n");
+    assert!(drain(&mut c).contains(&Action::ReadFar(d)));
+}
+
+#[test]
+fn a_request_that_a_server_may_read_in_parts_has_the_machine_to_itself() {
+    for (length, alone) in [(4_096, false), (4_097, true)] {
+        let (mut c, [a, b, _]) = queued();
+        says(&mut c, a, &vec![b'x'; length]);
+        assert_eq!(!may_speak(&mut c, b), alone, "{length} bytes");
+        c.near_bytes(a, b"1\n");
+        assert_eq!(drain(&mut c).contains(&Action::ReadFar(b)), alone, "{length} bytes");
+    }
+}
+
+#[test]
+fn half_a_request_keeps_its_sender_waiting_for_two_answers_to_others() {
+    let (mut c, [a, b, d]) = queued();
+    // This one does not wait for answers, and the gate has seen that.
+    says(&mut c, a, b"1\n2\n");
+    c.near_bytes(a, b"1\n");
+    c.near_bytes(a, b"2\n");
+    says(&mut c, a, b"3\n4\n");
+    c.near_bytes(a, b"3\n");
+    says(&mut c, a, b"5");
+    c.near_bytes(a, b"4\n");
+    c.tick(20);
+    // A copy may read this one together with the half before it. Then that one is still on the list.
+    says(&mut c, b, b"1\n");
+    c.near_bytes(b, b"1\n");
+    says(&mut c, d, b"1\n");
+    assert!(!may_speak(&mut c, a));
+    c.near_bytes(d, b"1\n");
+    assert!(drain(&mut c).contains(&Action::ReadFar(a)));
+}
+
+#[test]
+fn that_a_machine_was_quick_to_read_says_nothing_of_its_copies() {
+    let (mut c, [a, b, d]) = queued();
+    says(&mut c, a, b"1\n2\n");
+    says(&mut c, b, b"1\n");
+    c.near_bytes(a, b"1\n");
+    c.near_bytes(b, b"1\n");
+    c.near_bytes(a, b"2\n");
+    says(&mut c, a, b"3\n");
+    c.near_bytes(a, b"3\n");
+    // By now it has read that surely, and so it has waited since it answered the other one. A copy may not have.
+    c.tick(20);
+    says(&mut c, d, b"1\n");
+    assert!(!may_speak(&mut c, b));
+}
+
+/// What the next gate finds, after this one died.
+fn next_gate(c: &mut Core, disk: &mut Vec<Entry>) -> Core {
+    disk.extend(c.take_entries());
+    let mut again = Core::resume(Turns::Strict { patience: 100 }, disk.iter().cloned());
+    again.tick(c.now());
+    again
+}
+
+/// The log on disk as it is when it was just written anew.
+fn anew(c: &mut Core) -> Vec<Entry> {
+    let mut disk = Vec::new();
+    c.take_entries();
+    let put: Result<(), ()> = c.snapshot(|e| {
+        disk.push(e);
+        Ok(())
+    });
+    put.unwrap();
+    disk
+}
+
+#[test]
+fn what_a_client_does_not_have_yet_outlives_its_point_and_the_gate() {
+    let mut c = core();
+    let a = client(&mut c);
+    c.far_known(a);
+    let mut disk = anew(&mut c);
+    disk.push(Entry::Far { id: a, cookie: 0, ends: ENDS });
+    point(&mut c, "p");
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"0123456789");
+    c.far_lacks(a, 6);
+    point(&mut c, "q");
+    c.forget("p").unwrap();
+    assert_eq!(c.first(), c.end(), "no point needs any of it");
+    let mut disk = [anew(&mut c), disk.split_off(disk.len() - 1)].concat();
+    let mut again = next_gate(&mut c, &mut disk);
+    again.far_is_back(a, 5);
+    assert_eq!(again.take_actions(), [Action::SendFar(a, b"56789".into())], "without waiting for the machine");
+    again.far_lacks(a, 0);
+    back(&mut again, "q", false, &[(a, 2, 10)]);
+    point(&mut again, "r");
+    assert_eq!(again.conns[&a].output.base(), 10, "now nobody needs it");
+}
+
+#[test]
+fn who_reads_slowly_costs_no_point() {
+    let mut c = core();
+    c.limit = 100_000;
+    let a = client(&mut c);
+    c.far_known(a);
+    for name in ["o", "p", "q"] {
+        ask(&mut c, a, b"q\n");
+        c.near_bytes(a, &[7; 60_000]);
+        point(&mut c, name);
+        if c.points.len() > 1 {
+            let oldest = c.points[0].name.clone();
+            c.forget(&oldest).unwrap();
+        }
+    }
+    c.relieve();
+    assert_eq!((c.points.len(), c.conns[&a].output.base()), (1, 0));
+}
+
+#[test]
+fn whoever_had_the_turn_when_the_gate_died_has_it_again() {
+    for written_anew in [false, true] {
+        let mut c = core();
+        let (a, b) = (c.far_opened(1), c.far_opened(1));
+        c.near_connected(a);
+        c.near_connected(b);
+        c.mark_begin("p", |_| 0).unwrap();
+        c.mark_end("p").unwrap();
+        let mut disk = c.take_entries();
+        c.far_ready(a);
+        c.far_bytes(a, b"q\n");
+        if written_anew {
+            // The point has the question, so the log begins after it.
+            c.mark_begin("q", |_| 0).unwrap();
+            c.mark_end("q").unwrap();
+            c.forget("p").unwrap();
+            disk = anew(&mut c);
+        }
+        let mut again = next_gate(&mut c, &mut disk);
+        again.far_is_back(a, 0);
+        again.far_is_back(b, 0);
+        back(&mut again, if written_anew { "q" } else { "p" }, false, &[(a, if written_anew { 2 } else { 0 }, 0), (b, 0, 0)]);
+        assert_eq!(again.state, State::Live);
+        again.far_ready(b);
+        assert_eq!(again.take_actions(), [], "the first question has no answer yet");
+        again.near_bytes(a, b"r\n");
+        assert!(again.take_actions().contains(&Action::ReadFar(b)));
+    }
+}
+
+#[test]
+fn a_service_is_called_by_the_next_gate_if_the_last_one_did_not_get_to_it() {
+    let mut c = core();
+    point(&mut c, "p");
+    let mut disk = anew(&mut c);
+    let s = c.near_opened(2);
+    c.near_bytes(s, b"charge\n");
+    let mut again = next_gate(&mut c, &mut disk);
+    again.far_unasked(s);
+    assert_eq!(again.take_actions(), [Action::ConnectFar(s)]);
+    // The machine dies once more before it caught up, and the call stays in the log.
+    again.lost();
+    assert!(again.conns.contains_key(&s));
+    again.far_connected(s);
+    back(&mut again, "p", false, &[]);
+    assert_eq!(again.near_opened(2), s);
+    again.near_bytes(s, b"charge\n");
+    assert_eq!(again.take_actions(), [Action::SendFar(s, b"charge\n".into())]);
+}
+
+#[test]
+fn what_was_heard_is_not_taken_back_by_a_gate_that_counts_answers_anew() {
+    let (mut c, a) = covered(Some(1));
+    c.far_known(a);
+    ask(&mut c, a, b"q\n");
+    c.near_bytes(a, b"secret\n");
+    c.tick(5_000);
+    point(&mut c, "q");
+    c.tick(10_000);
+    c.forget("p").unwrap();
+    // The first answer is in no record any more, and the second one leaves at once.
+    let mut disk = anew(&mut c);
+    ask_and_keep(&mut c, a, &mut disk);
+    assert_eq!(c.owed().count(), 0);
+    assert_eq!(next_gate(&mut c, &mut disk).owed().count(), 0);
+}
+
+#[test]
+fn what_nobody_had_read_when_the_gate_died_is_in_the_log() {
+    let mut c = core();
+    let (a, b) = (client(&mut c), client(&mut c));
+    let mut disk = anew(&mut c);
+    for id in [a, b] {
+        ask(&mut c, id, b"q\n");
+        c.near_bytes(id, b"01");
+        disk.extend(c.take_entries());
+        disk.push(Entry::Unread { id, at: 2, bytes: b"2345".to_vec() });
+    }
+    // Some of it was read later, and then there was more.
+    c.near_bytes(a, b"23");
+    disk.extend(c.take_entries());
+    disk.push(Entry::Unread { id: a, at: 6, bytes: b"67".to_vec() });
+    c.far_broke(b);
+    let again = next_gate(&mut c, &mut disk);
+    let said = |id| again.conns[&id].output.copy(0, again.conns[&id].output.end());
+    assert_eq!((said(a), said(b)), (b"01234567".to_vec(), b"01".to_vec()));
+}
+
+#[test]
+fn a_point_goes_that_may_hold_what_was_taken_back_though_it_was_read_after_it() {
+    for ahead in [true, false] {
+        let (mut c, a) = covered(None);
+        ask(&mut c, a, b"q\n");
+        c.mark_begin("q", |_| 0).unwrap();
+        if ahead {
+            // The machine had said something by then, and it was still in the kernel here.
+            c.is_ahead("q");
+        }
+        c.mark_end("q").unwrap();
+        c.near_bytes(a, b"one\n");
+        c.lost();
+        back(&mut c, "p", false, &[(a, 0, 0)]);
+        c.near_bytes(a, b"two\n");
+        assert_eq!(c.state, State::Live);
+        let left: Vec<_> = c.points.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(left, if ahead { vec!["p"] } else { vec!["p", "q"] });
+    }
+}
+
+#[test]
+fn queued_requests_that_the_last_gate_let_through_keep_the_others_waiting() {
+    let (mut c, [a, b, d]) = queued();
+    point(&mut c, "p");
+    let mut disk = anew(&mut c);
+    for id in [a, b] {
+        assert!(may_speak(&mut c, id));
+        c.far_bytes(id, b"1\n");
+        disk.extend(c.take_entries());
+    }
+    let mut c = Core::resume(Turns::Queued { patience: 1_000 }, disk);
+    c.tick(c.now());
+    [a, b, d].iter().for_each(|id| c.far_is_back(*id, 4));
+    back(&mut c, "p", false, &[(a, 6, 4), (b, 6, 4), (d, 6, 4)]);
+    assert_eq!(c.state, State::Live);
+    assert!(!may_speak(&mut c, d));
+    c.near_bytes(a, b"1\n");
+    assert!(!may_speak(&mut c, d), "the machine may have both on its list, in any order");
+    c.near_bytes(b, b"1\n");
+    // No more of these answers comes.
+    c.tick(c.now() + 20);
+    assert!(drain(&mut c).contains(&Action::ReadFar(d)));
 }

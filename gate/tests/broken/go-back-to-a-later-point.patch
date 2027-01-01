@@ -1,0 +1,13 @@
+Points from after the request to go back to are given up.
+net: rewound
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1864,7 +1864,6 @@
+         }
+         self.leave_second("the machine goes back");
+         self.let_go();
+-        self.points.retain(|p| p.end.is_some_and(|end| end <= lsn));
+         let begins = begins.unwrap_or(from);
+         let stays = self.conns[&id].input.copy(from, begins);
+         for r in self.log.drain((lsn - self.first) as usize..).rev() {

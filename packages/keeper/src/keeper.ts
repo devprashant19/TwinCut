@@ -1,14 +1,35 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, netOf, SPARE_FOR, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { AT, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, isMasked, netOf, reason, SPARE_FOR, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
-import { passes, removeMachine, Seat, sweepDisks } from "./seat.js";
+import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
+import { closeScenes } from "./scene.js";
+import { Second, type SecondEvent } from "./second.js";
+import { dismiss, inCluster, type Staff, type StaffEvent } from "./staff.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
   readonly every?: number;
+  /**
+   * How long a copy may take to catch up, in milliseconds. Under load a point is taken sooner than `every` says, before
+   * there is more to catch up with than that.
+   */
+  readonly pause?: number;
   /** How many points are kept. An older one is only needed when a newer one cannot be used. */
   readonly keep?: number;
+  /**
+   * How far back the past of the machine can be looked at, in milliseconds, for which older points stay as well. The
+   * gate's memory may hold less than that.
+   */
+  readonly history?: number;
+  /**
+   * Keeps a second machine beside the first one, on another worker, that does everything again and takes over when the
+   * first one is lost. It takes as much memory and work as the first one.
+   */
+  readonly standby?: boolean;
+  /** Keepers that run in the cluster. Whoever is at work sees to it that they are there. */
+  readonly staff?: Staff;
   readonly tell?: (event: KeeperEvent) => void;
 }
 
@@ -16,6 +37,8 @@ export interface Recovery {
   readonly why: string;
   readonly point: string;
   readonly paced: boolean;
+  /** The second machine took over. It was a copy from `point`, and `age` says how far it was behind. */
+  readonly second?: true;
   /** The worker that the machine was on, if it was still there to be asked, and the one it is on now. */
   readonly from?: NodeName;
   readonly to?: NodeName;
@@ -35,16 +58,40 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "waiting"; readonly why: string }
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
   | { readonly what: "recovered"; readonly recovery: Recovery }
+  | SecondEvent
   | { readonly what: "given-up"; readonly why: string }
+  /** The gate's own machine is lost, and then there is another one, `took` milliseconds later. */
+  | { readonly what: "gate-lost"; readonly why: string }
+  | { readonly what: "gate-back"; readonly on: NodeName; readonly took: number }
+  | MirrorEvent
+  | StaffEvent
 );
 
 type Said<E> = E extends unknown ? Omit<E, "at"> : never;
 
+/**
+ * A copy does the same work in less time, since no client is slow then. This much of it is a careful guess for the first
+ * recovery, and each one tells better.
+ */
+const CAREFUL = 0.6;
+
 /** A machine that lived this long after it came back is not dying of what it was fed. */
 const PROVEN_MS = 30_000;
 
+/** Old points are looked for no more often than this. While clients wait for points, there are several each second. */
+const PRUNE_MS = 1_000;
+
+/** An address that is free this soon is worth the wait: the machine keeps it then. */
+const FREE_SOON_MS = 250;
+
+/** After that much more a machine is where nobody can stop it, on a worker that is gone. */
+const FREE_LATER_MS = 1_500;
+
 /** The longest pause before something is tried again that the cluster could not do. */
 const PASSES_MS = 5_000;
+
+/** So many points, about, are kept of the time that is asked for. A copy may have to catch up with all between two. */
+const STEPS = 10;
 
 /** A gate that takes no commands for this long is not there any more. */
 const GATE_ANSWERS_MS = 10_000;
@@ -52,6 +99,13 @@ const GATE_ANSWERS_MS = 10_000;
 /** Keeps one machine: takes points of it, sees when it is lost, and brings it back behind its connections. */
 export class Keeper {
   private readonly every: number;
+  private readonly pauses: number;
+  /** How much of the time that the machine worked a copy takes for the same. */
+  private pace = CAREFUL;
+  /** How long the last point took until it was ready. */
+  private tookReady = 0;
+  private pruned = 0;
+  private pruning: Promise<void> | undefined;
   private readonly keep: number;
   private readonly stopping = new AbortController();
   /** Why a look at the machine is due before the next timer. */
@@ -62,49 +116,75 @@ export class Keeper {
   private taken = 0;
   /** The point that the machine last came back from, and until when it is kept beside the newest ones. */
   private proven = { point: "", until: 0 };
-  private readonly id = randomUUID().slice(0, 8);
+  private readonly id = inCluster() ?? randomUUID().slice(0, 8);
   private running = false;
   /** Whoever asks for the machine to be brought back while that is under way waits for the same thing. */
   private recovering: Promise<boolean> | undefined;
-  private readonly seat: Seat;
+  private seat: Seat;
+  private readonly second: Second | undefined;
+  private readonly wearer: Second;
+  /** Machines that are on their way out, also those of a worker that nobody hears of. */
+  private readonly leaving = new Map<string, Promise<void>>();
+  /** The machine that was let reach others than the gate, or is about to be. */
+  private opened: string | undefined;
+  private readonly mirror: Mirror;
+  private tending: Promise<void> | undefined;
+  private staffing: Promise<void> | undefined;
+  /** The gate is another one, and was told nothing yet. */
+  private isNew = false;
+  /** Ends when the gate is another one. */
+  private watching = new AbortController();
   /** How long to wait before the next try, while the cluster cannot do what is asked. */
   private patience = 0;
 
   private constructor(
     private readonly client: Client,
-    readonly gate: Gate,
-    private readonly kept: Kept,
+    public gate: Gate,
+    private kept: Kept,
     private readonly options: KeeperOptions,
   ) {
     this.every = options.every ?? 30_000;
+    this.pauses = options.pause ?? 3_000;
     this.keep = Math.max(1, options.keep ?? 3);
     this.seat = new Seat(client, kept);
+    this.wearer = new Second(client, () => this.gate, this.id, (event) => this.tell(event));
+    this.second = options.standby ? this.wearer : undefined;
+    this.mirror = new Mirror(client, kept.name, (event) => this.tell(event));
   }
 
   /** Puts a gate in front of a running machine, or finds the one that is there, and takes a first point. */
   static async protect(client: Client, name: string, gate: GateOptions, options: KeeperOptions = {}): Promise<Keeper> {
-    const known = await Gate.find(client, name);
-    if (known && !(await known.gone()) && (await known.complete())) return Keeper.resume(client, name, options);
-    if (known) await removeMachine(client, known.machine.id, "all");
+    if (await isKept(client, name)) {
+      const keeper = await Keeper.resume(client, name, options).catch((error: unknown) => {
+        if (!(error instanceof LogLost)) throw error;
+      });
+      if (keeper) return keeper;
+    }
+    await forgetGate(client, name);
     const machine = await theOne(client, { name }, `no machine is called ${name}`);
     if (machine.phase !== "running") throw new Error(`${name} is ${machine.phase}`);
+    // With more, each has packets of its own to take in, and one connection's may overtake another's.
+    if (gate.turns === "queued" && machine.cpus !== 1) throw new Error(`${name} has ${machine.cpus} processors: queued turns need a machine with one`);
+    if (gate.turns === "queued" && gate.services?.length) throw new Error("what a service answers would race with queued requests: use strict turns");
     const net = netOf(machine);
     const mounts = machine.devices.flatMap((d) => (d.kind === "block" && !d.boot && d.mountAt ? [[d.name, d.mountAt] as const] : []));
+    const { [FACE]: face, ...labels } = machine.labels ?? {};
     const kept: Kept = {
       name,
-      labels: { ...machine.labels, [FOR]: name },
+      labels: { ...labels, [FOR]: name },
       network: net.network,
       nic: net.name,
       ip: net.ip,
+      ...(face ? { face } : {}),
       egress: net.egress,
       names: net.names,
       mounts: Object.fromEntries(mounts),
     };
-    await client.machine.update(machine, { labels: kept.labels });
+    await client.machine.update(machine, { labels: { ...machine.labels, [FOR]: name } });
     const memory = gate.memory ?? GATE_MEMORY;
     // Points that are there already were taken behind an earlier gate, and clients know its address.
     const address = gate.address ?? fromLabels((await newest(client, name))?.labels)?.gate;
-    const made = await place(client, { needs: machine.needs, memory, apart: machine.on })
+    const made = await place(client, { needs: machine.needs, memory, apart: [machine.on] })
       .then((on) => Gate.create(client, kept, { ...gate, ...(address ? { address } : {}) }, memory, on))
       .catch(async (error: unknown) => {
         await sweepDisks(client, { [GATE_FOR]: name }).catch(() => undefined);
@@ -118,8 +198,9 @@ export class Keeper {
 
   /** Goes on where another keeper stopped. All it has to know is in the cluster and in the gate. */
   static async resume(client: Client, name: string, options: KeeperOptions = {}): Promise<Keeper> {
-    const gate = await Gate.find(client, name);
-    if (!gate) throw new Error(`${name} has no gate`);
+    const known = await Gate.find(client, name);
+    if (!known && !(await canGoOn(client, name))) throw new Error(`${name} has no gate`);
+    const gate = known?.mirrored === false ? known : await nextGate(client, name);
     await gate.up();
     return new Keeper(client, gate, { ...(await gate.kept()), gate: gate.address }, options);
   }
@@ -143,8 +224,10 @@ export class Keeper {
         try {
           if (!(await this.look())) return "given-up";
         } catch (error) {
-          if (!passes(error)) throw error;
-          await this.wait(reason(error));
+          if (error instanceof GateLost) {
+            if (!(await this.goOn(error.message))) return "given-up";
+          } else if (passes(error)) await this.wait(reason(error));
+          else throw error;
         }
       }
       return "stopped";
@@ -161,17 +244,28 @@ export class Keeper {
       await this.pause(500);
       return true;
     }
+    if (this.isNew) {
+      // It was made from what was known before a second machine may have taken over.
+      await this.gate.keep(this.kept);
+      this.isNew = false;
+    }
+    // Another keeper let a second machine take over, and did not get further.
+    if (status.machine !== this.kept.ip && (status.state === "live" || status.state === "suspect")) await this.settle(status.machine);
+    this.tend(status);
+    this.seeToStaff();
     const why = await this.trouble(status);
     if (why !== undefined) {
       try {
-        return await this.recover(why);
+        return await this.recover(why, status);
       } catch (error) {
+        if (error instanceof GateLost) throw error;
         // One that was held up for long enough finds another at work, and leaves it to that one.
         if ((await this.hold()).keeper === this.id && !this.stopping.signal.aborted) throw error;
         return true;
       }
     }
     this.patience = 0;
+    this.second?.tend(status, this.seat, (name) => this.points().then((points) => points.find((p) => p.name === name)));
     if (Date.now() >= this.due(status)) await this.takePoint();
     else if (!this.alarmed) await this.quiet(Math.min(1000, this.nextPoint - Date.now()));
     return true;
@@ -183,13 +277,77 @@ export class Keeper {
     return this.gate.command("hold", this.id);
   }
 
+  /**
+   * Sees to the gate's mirror beside everything else. Clients wait while the mirror is away, also in the middle of a
+   * recovery, and nothing here has to wait while a new one is made.
+   */
+  private tend(status: GateStatus): void {
+    if (status.keeper !== this.id || this.tending) return;
+    const tending = this.mirror
+      .tend(this.gate, status, this.id)
+      // What is due stays so, and is tried again.
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.tending === tending) this.tending = undefined;
+      });
+    this.tending = tending;
+  }
+
+  private seeToStaff(): void {
+    const { staff } = this.options;
+    if (!staff) return;
+    this.staffing ??= this.seat
+      .taken()
+      .then((machine) => staff.tend(this.gate.machine, machine, (event) => this.tell(event)))
+      .catch(() => undefined)
+      .finally(() => (this.staffing = undefined));
+  }
+
+  /** The gate's machine is lost. Another one gets its address and the log that the mirror has, and brings the machine back. */
+  private async goOn(why: string): Promise<boolean> {
+    this.tell({ what: "gate-lost", why });
+    const began = Date.now();
+    // What was under way for the last gate may never end.
+    this.tending = undefined;
+    while (!this.stopping.signal.aborted) {
+      try {
+        this.gate = await nextGate(this.client, this.kept.name);
+        this.isNew = true;
+        // It knows nothing of the second machine, whose connections went with the last gate as well.
+        this.second?.over();
+        this.watching.abort();
+        this.watching = new AbortController();
+        this.patience = 0;
+        this.tell({ what: "gate-back", on: this.gate.machine.on, took: Date.now() - began });
+        return true;
+      } catch (error) {
+        if (error instanceof LogLost) {
+          this.tell({ what: "given-up", why: error.message });
+          return false;
+        }
+        if (!(error instanceof GateLost) && !passes(error)) throw error;
+        await this.wait(reason(error));
+      }
+    }
+    return true;
+  }
+
   private async release(): Promise<void> {
     await this.gate.command("release", this.id).catch(() => undefined);
   }
 
-  /** When the next point is due: sooner when the log fills up, as the gate gives points up once it is full. */
-  private due({ log, points }: GateStatus): number {
-    const soon = !points.some((p) => p.ready) || log.bytes > log.limit / 2;
+  /**
+   * When the next point is due: at once while clients wait for one, and sooner when a copy would have much to catch up
+   * with or when the log fills up, as the gate gives points up once it is full.
+   */
+  private due({ log, points, held, behind }: GateStatus): number {
+    if (held > 0) return 0;
+    // A machine that is busy with its points has no time for its clients.
+    if ((behind ?? 0) * this.pace > this.pauses) return Math.min(this.nextPoint, this.lastPoint + 4 * this.tookReady);
+    const newest = points.findLast((p) => p.ready);
+    // How much of the log is newer than that.
+    const since = newest ? (log.bytes * (log.end - newest.low)) / Math.max(1, log.end - log.first) : Infinity;
+    const soon = since > log.limit / (this.keep + 1);
     return soon ? Math.min(this.nextPoint, this.lastPoint + 1000) : this.nextPoint;
   }
 
@@ -214,8 +372,8 @@ export class Keeper {
   private async listen(): Promise<void> {
     while (!this.stopping.signal.aborted) {
       try {
-        for await (const status of this.gate.changes(this.stopping.signal)) {
-          if (status.state !== "live") this.raise();
+        for await (const status of this.gate.changes(AbortSignal.any([this.stopping.signal, this.watching.signal]))) {
+          if (status.state !== "live" || status.held > 0) this.raise();
         }
       } catch {
         // The gate or the way to it is gone for now. The loop below looks once a second by itself.
@@ -244,6 +402,7 @@ export class Keeper {
   /** Says why the machine has to be brought back, if it has to. */
   private async trouble(status: GateStatus): Promise<string | undefined> {
     const machine = await this.seat.taken();
+    if (machine && isMasked(this.kept) && this.opened !== machine.id) void this.open(machine);
     if (machine?.phase === "paused" || machine?.phase === "hibernated") return undefined;
     switch (status.state) {
       case "live":
@@ -261,19 +420,20 @@ export class Keeper {
   }
 
   /**
-   * Goes back to right before the last request that holds `text`, as if nothing had happened since. All
+   * Goes back to right before the last request that holds a text, or what came in at a place, as if nothing had happened since. All
    * connections break. What services were asked since stays done. The keeper that is at work, here or
    * elsewhere, brings the machine back. If none is, this one does.
    */
-  async rewind(text: string): Promise<boolean> {
-    await this.gate.command("rewind", Buffer.from(text).toString("hex"));
+  async rewind(to: string | { readonly place: number }): Promise<boolean> {
+    const words = typeof to === "string" ? [Buffer.from(to).toString("hex")] : ["at", String(to.place)];
+    await this.gate.command("rewind", ...words);
     this.raise();
     for (const end = Date.now() + 60_000; Date.now() < end; await this.pause(50)) {
       const { state, keeper } = await (this.running ? this.gate.status() : this.hold());
       if (state === "live") return true;
       if (this.running && keeper === this.id && this.recovering) return this.recovering;
       if (this.running || keeper !== this.id) continue;
-      return this.recover(`it goes back to before "${text}"`).finally(() => this.release());
+      return this.recover(`it goes back to before ${typeof to === "string" ? `"${to}"` : `input ${to.place}`}`).finally(() => this.release());
     }
     return false;
   }
@@ -287,8 +447,13 @@ export class Keeper {
   async takePoint(): Promise<string | undefined> {
     const name = await this.atWork(() => this.capture());
     if (!this.running) await this.release();
-    // What is left over now goes the next time. The new point is good either way.
-    if (name) await this.prune().catch(() => undefined);
+    // What is left over now goes the next time. The new point is good either way, and somebody may wait for the one
+    // after it.
+    if (name && (!this.running || Date.now() - this.pruned >= PRUNE_MS)) {
+      this.pruned = Date.now();
+      this.pruning ??= this.prune().catch(() => undefined).finally(() => (this.pruning = undefined));
+      if (!this.running) await this.pruning;
+    }
     return name;
   }
 
@@ -302,16 +467,22 @@ export class Keeper {
     let point: OciPoint | undefined;
     try {
       await this.gate.command("mark-begin", name);
-      point = await this.client.machine.capture(machine, { name, labels: { ...toLabels(this.kept), [FOR]: this.kept.name } });
+      point = await this.client.machine.capture(machine, { name, labels: { ...toLabels(this.kept), [FOR]: this.kept.name, [AT]: this.kept.ip } });
       const answered = performance.now() - began;
       await this.ready(point);
       await this.gate.command("mark-end", name);
-      this.tell({ what: "point", point: name, answered: Math.round(answered), ready: Math.round(performance.now() - began) });
+      this.tookReady = Math.round(performance.now() - began);
+      this.tell({ what: "point", point: name, answered: Math.round(answered), ready: this.tookReady });
       return name;
     } catch (error) {
-      // Most likely the machine was lost meanwhile. The next look will say so.
-      await this.gate.command("forget", name).catch(() => undefined);
-      if (point) await this.client.point.remove(point).catch(() => undefined);
+      // Most likely the machine was lost meanwhile. The next look will say so. Somebody may have been told what only this
+      // point holds, if the gate counts it already. If it cannot be asked, the point goes when it can and does not know it.
+      const known = await this.gate.status().then(({ points }) => points.find((p) => p.name === name)?.ready ?? false, () => undefined);
+      if (known) return name;
+      if (known === false) {
+        await this.gate.command("forget", name).catch(() => undefined);
+        if (point) await this.client.point.remove(point).catch(() => undefined);
+      }
       this.tell({ what: "no-point", why: reason(error) });
       this.nextPoint = Date.now() + Math.min(this.every, 1000);
       return undefined;
@@ -337,27 +508,57 @@ export class Keeper {
     }
   }
 
-  /** Lets go of points beyond the newest few, and of those that the gate does not know. */
+  /**
+   * Lets go of points beyond the newest few, and of those that the gate does not know. The next point may be under way
+   * meanwhile, and a recovery may begin.
+   */
   private async prune(): Promise<void> {
-    const { points } = await this.gate.status();
+    const alone = async () => {
+      if (this.recovering) throw new Error("a recovery needs what is there");
+      await this.alone();
+    };
+    const { points, pinned } = await this.gate.status();
     const names = points.filter((p) => p.ready).map((p) => p.name);
-    const wanted = new Set(names.slice(-this.keep));
+    const newest = takenAt(names.at(-1) ?? "");
+    const wanted = new Set([...names.slice(-this.keep), ...pinned, ...this.past(names)]);
     // The machine may be dying again, and then the points taken since are of a dying machine.
     if (Date.now() < this.proven.until) wanted.add(this.proven.point);
-    for (const name of names) if (!wanted.has(name)) await this.gate.command("forget", name);
+    if (this.second?.from) wanted.add(this.second.from);
+    for (const name of names) {
+      if (wanted.has(name)) continue;
+      await alone();
+      // Somebody may have begun to look at it just now.
+      if ((await this.gate.command("forget", name)).pinned.includes(name)) wanted.add(name);
+    }
     for (const point of await this.points()) {
-      if (wanted.has(point.name ?? "")) continue;
-      await this.alone();
+      if (wanted.has(point.name ?? "") || takenAt(point.name ?? "") > newest) continue;
+      await alone();
       await this.client.point.remove(point).catch(() => undefined);
     }
-    await this.sweep();
+    await alone();
+    await this.sweep(alone);
+  }
+
+  /** The points that reach back as far as was asked, and no more of them than it takes. */
+  private past(names: readonly string[]): string[] {
+    const back = this.options.history ?? 0;
+    if (back <= 0) return [];
+    const kept: string[] = [];
+    const since = Date.now() - back;
+    // The newest one that is old enough, and after it one for each step.
+    const first = Math.max(0, names.findLastIndex((name) => takenAt(name) <= since));
+    for (const name of names.slice(first)) {
+      const last = kept.at(-1);
+      if (last === undefined || takenAt(name) - takenAt(last) >= back / STEPS) kept.push(name);
+    }
+    return kept;
   }
 
   // --- Recovery ---
 
-  private recover(why: string): Promise<boolean> {
+  private recover(why: string, status?: GateStatus): Promise<boolean> {
     if (this.recovering) return this.recovering;
-    this.recovering = this.atWork(() => this.bringBack(why)).finally(() => {
+    this.recovering = this.atWork(async () => (await this.takeOver(why, status)) || (await this.bringBack(why))).finally(() => {
       this.recovering = undefined;
     });
     return this.recovering;
@@ -365,7 +566,7 @@ export class Keeper {
 
   /** The gate has to hear from this keeper all the while, or another one would begin as well. */
   private async atWork<T>(work: () => Promise<T>): Promise<T> {
-    const beat = setInterval(() => void this.gate.command("hold", this.id).catch(() => undefined), 1000);
+    const beat = setInterval(() => void this.gate.command("hold", this.id).then((status) => this.tend(status), () => undefined), 1000);
     try {
       return await work();
     } finally {
@@ -386,7 +587,7 @@ export class Keeper {
       await this.stillAtWork();
       await this.seat.start(disks, this.placeFor(point, was));
       await this.stillAtWork();
-      await removeMachine(this.client, this.gate.machine.id, "all");
+      await forgetGate(this.client, this.kept.name);
     }).catch(async (error: unknown) => {
       await this.release();
       throw error;
@@ -405,12 +606,72 @@ export class Keeper {
     if (keeper && keeper !== this.id) throw new Error(`keeper ${keeper} is at work`);
   }
 
-  private async bringBack(why: string): Promise<boolean> {
+  /**
+   * Gives the second machine the place of the first one. It did all that one did, so there is nothing to make and little
+   * to catch up with. Says whether it is the machine now. If not, the points are still there.
+   */
+  private async takeOver(why: string, status: GateStatus | undefined): Promise<boolean> {
     this.tell({ what: "lost", why });
+    const second = status?.second;
+    if (second?.state !== "following") return false;
+    const clock = stopwatch();
+    try {
+      await this.gate.command("take-over", "by", this.id);
+      clock.lap("told");
+      const end = await this.gate.settled(async () => undefined);
+      if (end.state !== "live" && end.state !== "suspect") throw new Error(end.why ?? end.state);
+      clock.lap("caught_up");
+      const from = (await this.seat.taken().catch(() => undefined))?.on;
+      const to = (await this.settle(second.at))?.on;
+      const recovery = { why, point: second.point, paced: false, second: true, ...(from ? { from } : {}), ...(to ? { to } : {}), age: second.late, took: clock.laps, gate: end.recovery } as const;
+      this.tell({ what: "recovered", recovery });
+      this.nextPoint = Date.now();
+      return true;
+    } catch (error) {
+      this.tell({ what: "second-gone", why: reason(error) });
+      return false;
+    } finally {
+      this.second?.over();
+    }
+  }
+
+  /** The machine is at this address from now on. */
+  private async settle(ip: string): Promise<OciMachine | undefined> {
+    const next = this.at(ip);
+    const machine = await new Seat(this.client, next).take(ip);
+    await this.moveTo(ip);
+    return machine;
+  }
+
+  private at(ip: string): Kept {
+    return { ...this.kept, face: this.kept.face ?? this.kept.ip, ip };
+  }
+
+  private async moveTo(ip: string): Promise<void> {
+    if (ip === this.kept.ip) return;
+    this.kept = this.at(ip);
+    this.seat = new Seat(this.client, this.kept);
+    await this.gate.keep(this.kept);
+  }
+
+  /** Once nothing is left of the first machine, the second one may reach others than the gate as well. */
+  private async open(machine: OciMachine): Promise<void> {
+    this.opened = machine.id;
+    try {
+      await this.seat.clearOthers();
+      await this.wearer.wear(machine, this.kept, true);
+    } catch {
+      // The next look tries again.
+      if (this.opened === machine.id) this.opened = undefined;
+    }
+  }
+
+  private async bringBack(why: string): Promise<boolean> {
     const lostAt = Date.now();
     const clock = stopwatch();
     // The gate lets go of the old machine before anything else can answer at its address.
-    const { points, cut } = await this.gate.command("lost", this.id);
+    const { points, cut, behind } = await this.gate.command("lost", this.id);
+    const newest = points.findLast((p) => p.ready)?.name;
     if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
     let attempts = await this.attempts(points);
@@ -423,15 +684,24 @@ export class Keeper {
         const disks = this.seat.copies(point);
         disks.catch(() => undefined);
         await this.stillAtWork();
-        const was = await this.seat.clear();
+        // One that was a second machine once has its own address, and each of its points as well.
+        const home = point.labels?.[AT] ?? this.kept.ip;
+        const { was, free } = await this.seat.vacate(home, this.leaving);
         from ??= was;
+        const away = await this.elsewhere(point, was ?? from, free);
         clock.lap("cleared");
         const image = await disks;
         clock.lap("copied");
         await this.stillAtWork();
-        const to = await this.seat.start(image, this.placeFor(point, was ?? from));
+        let to: NodeName | undefined;
+        if (away) to = await this.startAway(image, away);
+        else {
+          await this.gate.command("expect", home, "by", this.id);
+          await this.moveTo(home);
+          to = await this.seat.start(image, this.placeFor(point, was ?? from));
+        }
         clock.lap("started");
-        await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "by", this.id);
+        await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "at", this.kept.ip, "by", this.id);
         // The gate may wait long for a copy to answer, since it cannot know that there is none.
         const status = await this.gate.settled(async () => {
           const phase = (await this.seat.taken())?.phase;
@@ -442,6 +712,8 @@ export class Keeper {
           const age = lostAt - takenAt(name);
           this.tell({ what: "recovered", recovery: { why, point: name, paced, ...(from ? { from } : {}), ...(to ? { to } : {}), age, took: clock.laps, gate: status.recovery } });
           this.patience = 0;
+          // A short one says more about how the copy began than about its pace.
+          if (name === newest && !paced && (behind ?? 0) > 1000) this.pace = Math.min(1.5, Math.max(0.1, status.recovery.replay_ms / behind!));
           this.nextPoint = Date.now();
           this.proven = { point: name, until: this.nextPoint + PROVEN_MS };
           await this.sweep().catch(() => undefined);
@@ -450,6 +722,7 @@ export class Keeper {
         last = status.why ?? status.state;
         this.tell({ what: "refused", point: name, paced, why: last });
       } catch (error) {
+        if (error instanceof GateLost) throw error;
         last = reason(error);
         if (passes(error)) {
           attempts.unshift(next);
@@ -470,6 +743,37 @@ export class Keeper {
     return false;
   }
 
+  /**
+   * Where a copy can go that does not wait for the address of the lost machine. Nowhere if that is free in a moment, or
+   * if there is no room, and then this waits until it is free.
+   */
+  private async elsewhere(point: OciPoint, was: NodeName | undefined, free: Promise<void>): Promise<Choose | undefined> {
+    const within = (ms: number) => Promise.race([free.then(() => true), this.pause(ms).then(() => false)]);
+    if (await within(FREE_SOON_MS)) return undefined;
+    const gate = await this.client.machine.get(this.gate.machine);
+    const wish = { needs: point.needs, memory: point.shape.memory, apart: [gate.on] };
+    // The gate is there as well, so that worker is alive. Of any other one nobody can say so before the cluster does.
+    if (was === gate.on) return this.placeFor(point, was);
+    const others: Choose = (full) => place(this.client, { ...wish, full: new Set(was ? [...full, was] : full) });
+    const next = await others(new Set());
+    if (next && next !== gate.on) return others;
+    if (await within(FREE_LATER_MS)) return undefined;
+    if (next) return others;
+    await free;
+    return undefined;
+  }
+
+  /** Starts the copy at an address that nobody had. Its kernel lets it go on as the machine that it was. */
+  private async startAway(copies: Copies, choose: Choose): Promise<NodeName | undefined> {
+    const made = await this.seat.startSecond(copies, choose);
+    const at = netOf(made).ip;
+    await this.gate.command("expect", at, "by", this.id);
+    await this.wearer.wear(made, this.at(at));
+    await this.stillAtWork();
+    await this.settle(at);
+    return made.on;
+  }
+
   /** From the newest point to the oldest, and then the newest again at the pace of the original. */
   private async attempts(points: GateStatus["points"]): Promise<{ point: OciPoint; paced: boolean }[]> {
     const stored = new Map((await this.points()).map((p) => [p.name, p]));
@@ -487,12 +791,13 @@ export class Keeper {
   private placeFor(point: OciPoint, was: NodeName | undefined) {
     return async (full: ReadonlySet<NodeName>): Promise<NodeName | undefined> => {
       const gate = await this.client.machine.get(this.gate.machine);
-      return place(this.client, { needs: point.needs, memory: point.shape.memory, apart: gate.on, rather: was, full });
+      return place(this.client, { needs: point.needs, memory: point.shape.memory, apart: [gate.on], rather: was, full });
     };
   }
 
-  private sweep(): Promise<void> {
-    return this.seat.sweep(() => this.alone());
+  private async sweep(alone = () => this.alone()): Promise<void> {
+    // The disks of a machine that is just being made look like nobody's.
+    if (!this.second?.busy) await this.seat.sweep(alone);
   }
 
   private tell(event: Said<KeeperEvent>): void {
@@ -507,6 +812,12 @@ async function runs(client: Client, name: string): Promise<OciMachine | undefine
   return machines.find((m): m is OciMachine => m.kind === "oci" && m.phase !== "stopped" && !gone.has(m.on));
 }
 
+/** Whether the machine has a gate that can go on, or a mirror that the next one can be made from. */
+export async function isKept(client: Client, name: string): Promise<boolean> {
+  const gate = await Gate.find(client, name);
+  return (gate !== undefined && !(await gate.gone()) && (await gate.complete())) || canGoOn(client, name);
+}
+
 /**
  * Takes the gate away again. The machine stays as it is, and clients reach it at its own address. While no machine
  * is there, its points are all that is left of it, so they go only if `evenIfLost` says so.
@@ -516,10 +827,14 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   const points = await client.point.list({ labels });
   if (!evenIfLost && points.length > 0 && !(await runs(client, name)))
     throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
-  for (const gate of await client.machine.list({ labels: { [GATE_FOR]: name } })) await removeMachine(client, gate.id, "all");
-  for (const label of [GATE_FOR, SPARE_FOR]) await sweepDisks(client, { [label]: name });
+  // They would bring back what goes here.
+  await dismiss(client, name);
+  await forgetGate(client, name);
+  await sweepDisks(client, { [SPARE_FOR]: name });
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
+  await new Seat(client, { name } as Kept).clearSecond();
   await new Seat(client, { name } as Kept).sweep();
+  await closeScenes(client, name);
   for (const machine of await client.machine.list({ labels })) {
     const { [FOR]: _, ...rest } = machine.labels ?? {};
     await client.machine.update(machine, { labels: rest });
@@ -535,6 +850,8 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
   const old = await Gate.find(client, name);
   const point = await newest(client, name);
   if (!point) throw new Error(`${name} has no point`);
+  // They may still try to bring back what is given up here.
+  await dismiss(client, name);
   const kept = fromLabels(point.labels) ?? (await old?.kept());
   if (!kept) throw new Error(`${name} has no gate, and its point does not say how the machine was made`);
   if (old && (await answers(old))) await (await Keeper.resume(client, name, options)).replace(point);
@@ -543,7 +860,7 @@ export async function startOver(client: Client, name: string, gate: GateOptions,
     const seat = new Seat(client, kept);
     const copies = await seat.copies(point);
     const rather = await seat.clear();
-    if (old) await removeMachine(client, old.machine.id, "all");
+    await forgetGate(client, name);
     await seat.start(copies, (full) => place(client, { needs: point.needs, memory: point.shape.memory, rather, full }));
   }
   try {
@@ -583,8 +900,4 @@ function stopwatch(): { laps: Record<string, number>; lap(name: string): void } 
   const began = performance.now();
   const laps: Record<string, number> = {};
   return { laps, lap: (name) => void (laps[name] = Math.round(performance.now() - began)) };
-}
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

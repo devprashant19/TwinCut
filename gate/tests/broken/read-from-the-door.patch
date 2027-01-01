@@ -1,0 +1,13 @@
+A client is read only once the machine has let it in.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1969,7 +1969,7 @@
+             // the rest of that request does not wait for its own turn. But while there is no machine,
+             // everything stays with whoever sends it.
+             let may_speak = |id: &Id| match self.conns.get(id) {
+-                Some(c) if c.side == Side::Client => live && c.is_through() && (!strict || turn.is_none_or(|t| t == *id)),
++                Some(c) if c.side == Side::Client => live && (!strict || turn.is_none_or(|t| t == *id)),
+                 _ => live,
+             };
+             let Some(mut i) = self.waiting.iter().position(may_speak) else { return };

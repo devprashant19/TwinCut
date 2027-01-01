@@ -1,0 +1,19 @@
+With queued turns, the rest of a request that has begun comes in while nothing else is under way.
+
+--- a/src/core/queue.rs
++++ b/src/core/queue.rs
+@@ -88,12 +88,12 @@
+                 closed = true;
+             } else if self.goes_on(*id) {
+                 // The rest of a request that has begun, and the machine may wait for nothing else.
+-                if free {
++                if free || !closed {
+                     return Some(i);
+                 }
+                 closed = true;
+             } else if c.in_parts {
+-                if free && new.is_none() {
++                if (free || !closed) && new.is_none() {
+                     return Some(i);
+                 }
+                 closed = true;

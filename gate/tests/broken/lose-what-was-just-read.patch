@@ -1,0 +1,25 @@
+What a client says stays in its socket until the log has it.
+net: worker_dies_writing
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -949,7 +949,7 @@
+             return self.core.far_silent(id);
+         };
+         // It stays in the socket until it is in the log.
+-        match sys::peek(s.fd.as_raw_fd(), &mut self.buffer) {
++        match sys::read(s.fd.as_raw_fd(), &mut self.buffer) {
+             Ok(0) => {
+                 self.core.far_ended(id);
+                 self.close_far_if_over(id);
+--- a/src/io/far.rs
++++ b/src/io/far.rs
+@@ -139,7 +139,7 @@
+         for (id, n) in self.heard.drain(..) {
+             if let Some(s) = self.far.get(&id) {
+                 // An error shows again at the next read.
+-                let _ = sys::skip(s.fd.as_raw_fd(), n);
++                let _ = (s, n);
+             }
+         }
+     }

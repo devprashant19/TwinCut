@@ -1,0 +1,13 @@
+A point is refused when its kernel had ended too many connections to remember them all.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1873,7 +1873,7 @@
+         let asked: HashSet<Id> = self.may_hold(name)?.into_iter().collect();
+         let p = self.points.iter().find(|p| p.name == name).expect("checked by may_hold");
+         let end = p.end.expect("checked by may_hold");
+-        let crowded = p.ended > MOST_REMEMBERED;
++        let crowded = false;
+         if p.low < self.first {
+             return Err(format!("the log begins after {name}"));
+         }

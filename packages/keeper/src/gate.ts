@@ -1,13 +1,23 @@
-import { failed, type Client, type Egress, type NetState, type NetworkId, type NodeName, type OciImage, type OciMachine } from "virtax";
+import { failed, type Arrival, type Client, type Egress, type Machine, type NetState, type NetworkId, type NodeName, type OciImage, type OciMachine, type OciPoint } from "virtax";
 
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
 export const FOR = "twincut";
 export const GATE_FOR = "twincut-gate";
-/** On a disk with the gate's system that no machine has ever run from. */
+/** On a disk of an image that no machine has ever run from. */
 export const SPARE_FOR = "twincut-gate-spare";
+export const SECOND_FOR = "twincut-second";
+export const SCENE_FOR = "twincut-scene";
+/** On a point: the address of the machine that it is of. */
+export const AT = "twincut-at";
+/** On a machine: the address that its connections have, if that is not its own. */
+export const FACE = "twincut-face";
 
-const HOME = "/twincut";
-const IMAGE = "docker.io/library/alpine:3.20";
+/** On a gate whose log another machine has as well, and on the point that the next gate is made from. */
+const MIRRORED = "twincut-mirrored";
+export const SEED_FOR = "twincut-seed";
+
+export const HOME = "/twincut";
+export const IMAGE = "docker.io/library/alpine:3.20";
 
 export type GateState = "live" | "suspect" | "lost" | "probing" | "replaying" | "refused";
 
@@ -16,12 +26,33 @@ export interface GateStatus {
   readonly why: string | null;
   readonly connections: number;
   readonly clients: number;
+  /** How many connections wait with something to say that a point has to hold first. */
+  readonly held: number;
+  /** For how many milliseconds the machine has worked since the newest point that is ready. A copy does that again. */
+  readonly behind: number | null;
   readonly log: { readonly first: number; readonly cursor: number; readonly end: number; readonly bytes: number; readonly limit: number };
   readonly points: readonly { readonly name: string; readonly low: number; readonly ready: boolean }[];
+  /** Points that somebody needs for now, however old they are. */
+  readonly pinned: readonly string[];
+  /** The gate's clock, in milliseconds. The log goes by it. */
+  readonly now: number;
+  /** Where the machine is that counts now. */
+  readonly machine: string;
+  /** A copy that does everything again beside the machine, from `point` on. `late` says by how many milliseconds. */
+  readonly second: ({ readonly at: string; readonly point: string } & ({ readonly state: "asked" } | { readonly state: "following"; readonly behind: number; readonly late: number; readonly compared: number })) | null;
+  /** Why the last one was given up. */
+  readonly second_why: string | null;
   /** The keeper that is at work. No other one brings the machine back meanwhile. */
   readonly keeper: string | null;
   /** The request that was taken out at the last loss, because the machine died of it twice. */
   readonly cut?: string | null;
+  /**
+   * How the machine stands that has the log as well: it has all of it, or not yet, or it cannot be reached, and then
+   * clients wait. Or there is none for now. Null for a gate that was made without one.
+   */
+  readonly mirror?: "whole" | "behind" | "away" | "alone" | "fenced" | null;
+  /** How many clients and services of the last gate this one still looks for. */
+  readonly sought?: number;
   readonly recovery: {
     readonly fed_again: number;
     readonly compared: number;
@@ -39,11 +70,18 @@ export interface Kept {
   readonly network: NetworkId;
   readonly nic: string;
   readonly ip: string;
+  /** The address that its connections have, if a second machine took over: it goes on as the first one. */
+  readonly face?: string;
   readonly egress: Egress;
   readonly names: readonly string[];
   readonly mounts: Readonly<Record<string, string>>;
   /** The gate's own address, once it has one. Clients know that one only. */
   readonly gate?: string;
+}
+
+/** Whether the machine has its connections under another address than the network knows it by. */
+export function isMasked({ face, ip }: Kept): boolean {
+  return face !== undefined && face !== ip;
 }
 
 /** What a label holds, and how many of them this may take. */
@@ -71,16 +109,39 @@ export interface Service {
   readonly to: string;
 }
 
+export interface Cover {
+  readonly port: number;
+  /** Only the first few answers of each connection. All of them if it does not say. */
+  readonly opening?: number;
+}
+
+export type Turns = "strict" | "queued" | "free";
+
 export interface GateOptions {
   /** The gate's program, built for Linux without any shared library. */
   readonly program: Uint8Array;
   /** Ports of the machine that clients use. The gate listens on the same ones. */
   readonly ports: readonly number[];
   readonly services?: readonly Service[];
-  readonly turns?: "strict" | "free";
+  /**
+   * `strict`, unless it says otherwise: one client request at a time. `queued`: as many as there are, in an order that
+   * software with one thread takes them in again, on a machine with one processor. `free`: all at once, and a copy may
+   * take them in another order and be refused.
+   */
+  readonly turns?: Turns;
   readonly patience?: number;
+  /**
+   * Ports, of the machine or of a service, whose answers no copy could give again, such as those with random numbers or
+   * the time in them. Each waits until a point holds it. Or only the first few on each connection, as for a handshake.
+   */
+  readonly cover?: readonly Cover[];
   /** Wait for the disk before anything is passed on, so that the log outlives the gate's own machine. */
   readonly sync?: boolean;
+  /**
+   * Have a machine on another worker keep the log as well, so that connections outlive the loss of the gate's worker.
+   * Nothing is passed on before that machine has it.
+   */
+  readonly mirror?: boolean;
   /** Output that may differ in a replay, as `twincut-gate --excuse` takes it, such as `http-date`. */
   readonly excuse?: readonly string[];
   /** The gate's own address, to have the one that clients know from an earlier gate. */
@@ -100,46 +161,85 @@ export function netOf(machine: OciMachine): NetState {
 /** The cluster may take a moment to let the address of a machine go that was just removed. */
 const ADDRESS_MS = 5_000;
 
-export async function onceFree<T>(make: () => Promise<T>): Promise<T> {
+/** `enough` says that somebody else has made what was to be made. */
+export async function onceFree<T>(make: () => Promise<T>, enough: () => Promise<boolean> = async () => false): Promise<T> {
   for (const began = Date.now(); ; await new Promise((r) => setTimeout(r, 50))) {
     try {
       return await make();
     } catch (error) {
-      if (!failed(error) || error.failure.code !== "address-taken" || Date.now() - began > ADDRESS_MS) throw error;
+      if (!failed(error) || error.failure.code !== "address-taken" || Date.now() - began > ADDRESS_MS || (await enough())) throw error;
     }
   }
 }
 
 /**
- * A disk for a gate. In Virtax one worker makes all disks from images, the first by name, and while that one is dead
- * nobody does. A gate may be lost together with it. So the first gate leaves a disk that was never used, and every gate
- * gets a copy, which any worker can make.
+ * A disk for a machine of TwinCut's own. In Virtax one worker makes all disks from images, the first by name, and while
+ * that one is dead nobody does. So the first time leaves a disk that no machine ever runs from, and each machine gets a
+ * copy, which any worker can make.
  */
-async function diskFor(client: Client, name: string, image: string, labels: Record<string, string>): Promise<OciImage> {
-  const spares = await client.disk.list({ labels: { [SPARE_FOR]: name, "twincut-image": image } });
-  const spare = spares.find((d) => d.ready)?.id ?? (await client.image.oci(image, { name: `${name}-gate-spare`, labels: { [SPARE_FOR]: name, "twincut-image": image } })).disk;
-  return client.image.oci(await client.disk.copy(spare, { name: `${name}-gate`, labels }, { wait: true }));
+export async function diskFor(client: Client, kept: string, image: string, as: { readonly name: string; readonly labels: Readonly<Record<string, string>> }): Promise<OciImage> {
+  const labels = { [SPARE_FOR]: kept, "twincut-image": image };
+  const spares = await client.disk.list({ labels });
+  const spare = spares.find((d) => d.ready)?.id ?? (await client.image.oci(image, { name: `${kept}-spare`, labels })).disk;
+  return client.image.oci(await client.disk.copy(spare, as, { wait: true }));
 }
+
+/** Makes a machine on the worker that is named, if one is, and waits for it until `signal` ends that. */
+export type Create = (where: { on?: NodeName }, signal: AbortSignal) => Promise<Arrival>;
 
 /** In bytes, unless it is said otherwise. */
 export const GATE_MEMORY = 512 << 20;
 
+export async function workerIsDead(client: Client, machine: Machine): Promise<boolean> {
+  return (await client.node.list({ kind: "worker" })).some((w) => w.name === machine.on && w.health === "dead");
+}
+
+/** One that was just made is stopped as well, but it is wanted. */
+export function hasEnded(machine: Machine): boolean {
+  return machine.phase === "stopped" && machine.wanted === "stopped";
+}
+
+/** The gate's machine is lost, and another machine may have what it knew. */
+export class GateLost extends Error {}
+
+/** How often to look whether a gate that does not answer is lost. */
+const LOST_MS = 1_000;
+
 /** The gate's own machine, which stands in front of the one that is protected. */
 export class Gate {
+  private program: Uint8Array | undefined;
+
   private constructor(
     private readonly client: Client,
     readonly machine: OciMachine,
     readonly address: string,
   ) {}
 
-  static async find(client: Client, name: string): Promise<Gate | undefined> {
-    const [machine] = await client.machine.list({ labels: { [GATE_FOR]: name } });
-    return machine?.kind === "oci" ? new Gate(client, machine, netOf(machine).ip) : undefined;
+  static of(client: Client, machine: OciMachine): Gate {
+    return new Gate(client, machine, netOf(machine).ip);
   }
 
-  /** Whether its worker is gone for good, and its log with it. */
+  static async find(client: Client, name: string): Promise<Gate | undefined> {
+    const [machine] = await client.machine.list({ labels: { [GATE_FOR]: name } });
+    return machine?.kind === "oci" ? Gate.of(client, machine) : undefined;
+  }
+
+  get mirrored(): boolean {
+    return MIRRORED in (this.machine.labels ?? {});
+  }
+
+  /**
+   * Whether its worker is gone for good, and its log with it. When another machine has the log, it is not started again
+   * either after it ended: its new kernel would tell the clients that it knows none of them.
+   */
   async gone(): Promise<boolean> {
-    return (await this.client.node.list({ kind: "worker" })).some((w) => w.name === this.machine.on && w.health === "dead");
+    if (await workerIsDead(this.client, this.machine)) return true;
+    if (!this.mirrored) return false;
+    const machine = await this.client.machine.get(this.machine).catch((error: unknown) => {
+      if (failed(error, "missing")) return undefined;
+      throw error;
+    });
+    return !machine || hasEnded(machine);
   }
 
   /** Whether it was set up to the end. Whoever began that may have died on the way. */
@@ -147,9 +247,14 @@ export class Gate {
     return this.client.machine.fs.exists(this.machine, `${HOME}/run`).catch(() => true);
   }
 
+  /** Whether it cannot start, since the mirror that it was told of does not have all of the log. */
+  hasNoLog(): Promise<boolean> {
+    return this.client.machine.fs.readText(this.machine, `${HOME}/out`).then((said) => said.includes("has no complete log"), () => false);
+  }
+
   static async create(client: Client, kept: Kept, options: GateOptions, memory: number, on?: NodeName): Promise<Gate> {
-    const labels = { [GATE_FOR]: kept.name };
-    const image = await diskFor(client, kept.name, options.image ?? IMAGE, labels);
+    const labels = { [GATE_FOR]: kept.name, ...(options.mirror ? { [MIRRORED]: "yes" } : {}) };
+    const image = await diskFor(client, kept.name, options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
     const machine = {
       name: `${kept.name}-gate`,
       labels,
@@ -166,38 +271,109 @@ export class Gate {
     if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the gate's machine did not start");
     const gate = new Gate(client, made.arrived, netOf(made.arrived).ip);
     await gate.install(kept, options, memory);
+    await gate.up();
     return gate;
   }
 
   private async install(kept: Kept, options: GateOptions, memory: number): Promise<void> {
     const fs = this.client.machine.fs;
-    const words = [
-      `${HOME}/gate run`,
-      `--machine ${kept.ip}`,
-      ...options.ports.map((port) => `--listen ${this.address}:${port}`),
-      ...(options.services ?? []).map((s) => `--service ${this.address}:${s.port}=${s.to}`),
-      `--turns ${options.turns ?? "strict"}`,
-      `--patience ${options.patience ?? 1000}`,
-      `--log ${HOME}/log`,
-      // The rest is for what is on its way, and for the kernel.
-      `--hold ${Math.max(1, memory >> 22)}`,
-      ...(options.sync ? ["--sync"] : []),
+    const far = [
+      ...options.ports.flatMap((port) => ["--listen", `${this.address}:${port}`]),
+      ...(options.services ?? []).flatMap((s) => ["--service", `${this.address}:${s.port}=${s.to}`]),
     ];
-    if (words.some((word) => !/^[\w./:= -]+$/.test(word))) throw new Error("a port, address or number is not one");
+    const words = [
+      ...["--machine", kept.ip],
+      ...far,
+      ...["--turns", options.turns ?? "strict"],
+      ...["--patience", String(options.patience ?? 1000)],
+      ...(options.cover ?? []).flatMap((c) => (c.opening ? ["--cover-opening", `${c.port}=${c.opening}`] : ["--cover", String(c.port)])),
+    ];
+    if (words.some((word) => !/^[\w./:=-]+$/.test(word))) throw new Error("a port, address or number is not one");
     for (const what of options.excuse ?? []) {
       if (what.includes("'")) throw new Error(`${what}: write the quote as \\x27`);
-      words.push(`--excuse '${what}'`);
+      words.push("--excuse", what);
     }
+    // These are for the gate itself. A copy that lives the past again needs the others only. What is left of the memory
+    // is for what is on its way, and for the kernel.
+    const own = ["--log", `${HOME}/log`, "--hold", String(Math.max(1, memory >> 22)), ...(options.sync ? ["--sync"] : [])];
+    const run = [`${HOME}/gate`, "run", ...words, ...own].map((word) => (/^[\w./:=-]+$/.test(word) ? word : `'${word}'`)).join(" ");
     await fs.mkdir(this.machine, HOME);
-    await fs.write(this.machine, `${HOME}/kept.json`, JSON.stringify({ ...kept, gate: this.address }));
+    await this.keep(kept);
+    await fs.write(this.machine, `${HOME}/words.json`, JSON.stringify(words));
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
-    await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${words.join(" ")} $again\n`);
+    if (!options.mirror) {
+      await fs.write(this.machine, `${HOME}/run.new`, `[ -e ${HOME}/log ] && again=--resume\nexec ${run} $again\n`);
+      return this.begin();
+    }
+    // One that begins with a mirror goes on with the log that is there.
+    const lines = [
+      `mirror=$(cat ${HOME}/mirror)`,
+      `[ -e ${HOME}/log ] || [ $mirror != none ] && again=--resume`,
+      `exec ${run} --mirror $mirror $again`,
+    ];
+    await fs.write(this.machine, `${HOME}/run.new`, `${lines.join("\n")}\n`);
+    const shut = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "shut", ...far], { timeout: 10 });
+    if (shut.code !== 0) throw new Error(`the gate's kernel cannot be silenced: ${Buffer.from(shut.errors).toString().trim()}`);
+    await this.keepSeed({ ...kept, gate: this.address });
+    await this.begin("none");
+  }
+
+  /**
+   * Takes a point of the machine before a gate runs on it. A copy has the same address, and its kernel says nothing to
+   * anyone until a gate is there that knows who is connected.
+   */
+  private async keepSeed(kept: Kept): Promise<void> {
+    const labels = { ...toLabels(kept), [SEED_FOR]: kept.name };
+    if (!fromLabels(labels)) throw new Error(`there is too much to say of ${kept.name} for labels, which the next gate is made from`);
+    await this.client.waitForReady(await this.client.machine.capture(this.machine, { name: `${kept.name}-seed`, labels }));
+  }
+
+  /** Has `make` make the next gate from such a point, unless `enough` says that there is one. It does not start yet. */
+  static async again(client: Client, seed: OciPoint, make: (labels: Record<string, string>, create: Create) => Promise<OciMachine>, enough: () => Promise<boolean>): Promise<Gate> {
+    const kept = fromLabels(seed.labels);
+    const { boot } = seed.disks;
+    if (!kept?.gate || !boot) throw new Error(`${seed.name ?? seed.id} does not say how the gate was made`);
+    const labels = { [GATE_FOR]: kept.name, [MIRRORED]: "yes" };
+    const name = `${kept.name}-gate`;
+    const disk = await client.disk.copy(boot, { name, labels }, { wait: true });
+    const from = await client.image.point(seed, { disk });
+    const devices = [client.machine.device.net({ name: "eth0", network: kept.network, ip: kept.gate })];
+    const machine = await make(labels, (where, signal) => onceFree(() => client.machine.create({ name, labels, from, devices, ...where }, { wait: true, signal }), enough));
+    return new Gate(client, machine, kept.gate);
+  }
+
+  /** Has the gate start. If there is a mirror, it is told which one has the log that it goes on with. */
+  async begin(mirror?: string): Promise<void> {
+    const fs = this.client.machine.fs;
+    if (mirror) await fs.write(this.machine, `${HOME}/mirror`, mirror);
     await fs.rename(this.machine, `${HOME}/run.new`, `${HOME}/run`);
-    await this.up();
+  }
+
+  async keep(kept: Kept): Promise<void> {
+    const { fs } = this.client.machine;
+    await fs.write(this.machine, `${HOME}/kept.new`, JSON.stringify({ ...kept, gate: this.address }));
+    await fs.rename(this.machine, `${HOME}/kept.new`, `${HOME}/kept.json`);
+  }
+
+  /** Puts the gate's program into another machine, and says where it is there. */
+  async lend(machine: OciMachine): Promise<string> {
+    const { fs } = this.client.machine;
+    const as = { user: "root" };
+    const program = `${HOME}/gate`;
+    this.program ??= await fs.read(this.machine, program);
+    await fs.mkdir(machine, HOME, as);
+    await fs.write(machine, `${program}.new`, this.program, { mode: 0o755, ...as });
+    await fs.rename(machine, `${program}.new`, program, as);
+    return program;
   }
 
   async kept(): Promise<Kept> {
     return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/kept.json`)) as Kept;
+  }
+
+  /** How the gate was started, but for what concerns only itself. */
+  async words(): Promise<readonly string[]> {
+    return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/words.json`)) as string[];
   }
 
   /** Waits until the gate takes commands, and starts its machine if that had stopped. */
@@ -207,6 +383,8 @@ export class Gate {
       try {
         return await this.status();
       } catch (error) {
+        if (error instanceof GateLost) throw error;
+        if (this.mirrored && (await this.gone().catch(() => false))) throw new GateLost(`the gate's machine is lost: ${String(error)}`);
         if (Date.now() > end) throw new Error(`the gate takes no commands: ${String(error)}`, { cause: error });
       }
       const machine = await this.client.machine.get(this.machine).catch(() => undefined);
@@ -215,16 +393,32 @@ export class Gate {
     }
   }
 
-  async command(...words: string[]): Promise<GateStatus> {
-    const { output, errors } = await this.client.machine.exec(this.machine, [`${HOME}/gate`, "ctl", ...words], { timeout: 10 });
+  /** A worker that is gone does not even say that. */
+  private async unlessLost<T>(answer: Promise<T>): Promise<T> {
+    if (!this.mirrored) return answer;
+    let timer: NodeJS.Timeout | undefined;
+    const lost = new Promise<never>((_, reject) => {
+      timer = setInterval(() => void this.gone().then((gone) => gone && reject(new GateLost("the gate's worker is gone")), () => undefined), LOST_MS);
+    });
+    return Promise.race([answer, lost]).finally(() => clearInterval(timer));
+  }
+
+  command(...words: string[]): Promise<GateStatus> {
+    return this.ask(["ctl", ...words], 10);
+  }
+
+  /** Runs the gate's program beside the gate, and takes what it says. */
+  async ask<T extends object>(words: readonly string[], timeout: number): Promise<T> {
+    const { output, errors } = await this.unlessLost(this.client.machine.exec(this.machine, [`${HOME}/gate`, ...words], { timeout }));
     const text = Buffer.from(output).toString();
-    let answer: GateStatus | { error: string };
+    const asked = words.slice(0, 2).join(" ");
+    let answer: T | { error: string };
     try {
       answer = JSON.parse(text) as typeof answer;
     } catch {
-      throw new Error(`gate ${words.join(" ")}: ${text}${Buffer.from(errors).toString()}`.trim());
+      throw new Error(`gate ${asked}: ${text}${Buffer.from(errors).toString()}`.trim());
     }
-    if ("error" in answer) throw new Error(`gate ${words.join(" ")}: ${answer.error}`);
+    if ("error" in answer) throw new Error(`gate ${asked}: ${answer.error}`);
     return answer;
   }
 
@@ -253,3 +447,5 @@ export class Gate {
     }
   }
 }
+
+export const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));

@@ -10,5 +10,5 @@
 - **Vitest** (`^2.1.8`), **pg-mem** (`^3.0.1`) — MIT / Apache-2.0 Licenses
 
 ## Research & Benchmark Dataset
-- **Online Retail Dataset** — Chen, D. (2015), *Online Retail*, UCI Machine Learning Repository, DOI: `10.24432/C5BW33`, licensed under **CC BY 4.0** (`https://creativecommons.org/licenses/by/4.0/`). Used under `fixtures/retail-v1/manifest.json` as deterministic pseudonymous replay inputs (`L-0001`–`L-0005`).
+- **Online Retail Dataset** — Chen, D. (2015), *Online Retail*, UCI Machine Learning Repository, DOI: `10.24432/C5BW33`, licensed under **CC BY 4.0** (`https://creativecommons.org/licenses/by/4.0/`). Used under `experiment/fixtures/retail-v1/manifest.json` as deterministic pseudonymous replay inputs (`L-0001`–`L-0005`).
 - **Conceptual References** — SQLite Atomic Commit (`sqlite.org/atomiccommit.html`), `agent-retry-idempotency-lab` (`fabioffigueiredo/agent-retry-idempotency-lab`), Stripe Idempotent Requests (`docs.stripe.com/api/idempotent_requests`).

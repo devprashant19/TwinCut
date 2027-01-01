@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-31T14:09:15.758Z",
+  "generatedAt": "2026-12-31T20:33:20.624Z",
   "fullStrict": {
     "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
     "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
@@ -439,8 +439,14 @@
     "roundsCount": 12
   },
   "roundsStrict": {
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
+    "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
+    "every_ms": 4000,
+    "rate": 150,
     "asked_for": 12,
     "recovered": 12,
+    "min_back_ms": 1290,
+    "max_back_ms": 3152,
     "verdict": {
       "ok": true,
       "answers": 165956,
@@ -456,129 +462,33 @@
       "wrong": {},
       "longest_wait_s": 3.027,
       "answers_per_second": 1380
-    },
-    "sample_rounds": [
-      {
-        "how": "kernel panic",
-        "noticed_ms": 724,
-        "back_ms": 2586,
-        "point_age_ms": 1467,
-        "refused_first": 0,
-        "fed_again": 41601,
-        "compared": 29904,
-        "excused": 0,
-        "probe_ms": 6,
-        "replay_ms": 327,
-        "down_ms": 1838,
-        "took": {
-          "told": 8,
-          "cleared": 1218,
-          "copied": 1218,
-          "started": 1502,
-          "caught_up": 1862
-        }
-      },
-      {
-        "how": "hypervisor killed",
-        "noticed_ms": 570,
-        "back_ms": 2181,
-        "point_age_ms": 3637,
-        "refused_first": 0,
-        "fed_again": 171969,
-        "compared": 237855,
-        "excused": 0,
-        "probe_ms": 10,
-        "replay_ms": 1246,
-        "down_ms": 1597,
-        "took": {
-          "told": 6,
-          "cleared": 96,
-          "copied": 96,
-          "started": 335,
-          "caught_up": 1611
-        }
-      },
-      {
-        "how": "removed",
-        "noticed_ms": 125,
-        "back_ms": 1290,
-        "point_age_ms": 2449,
-        "refused_first": 0,
-        "fed_again": 124430,
-        "compared": 240272,
-        "excused": 0,
-        "probe_ms": 7,
-        "replay_ms": 887,
-        "down_ms": 1156,
-        "took": {
-          "told": 5,
-          "cleared": 24,
-          "copied": 24,
-          "started": 258,
-          "caught_up": 1165
-        }
-      },
-      {
-        "how": "reset",
-        "noticed_ms": 652,
-        "back_ms": 2405,
-        "point_age_ms": 1286,
-        "refused_first": 0,
-        "fed_again": 31215,
-        "compared": 81460,
-        "excused": 0,
-        "probe_ms": 7,
-        "replay_ms": 234,
-        "down_ms": 1731,
-        "took": {
-          "told": 7,
-          "cleared": 1210,
-          "copied": 1210,
-          "started": 1487,
-          "caught_up": 1753
-        }
-      },
-      {
-        "how": "kernel panic",
-        "noticed_ms": 656,
-        "back_ms": 2388,
-        "point_age_ms": 752,
-        "refused_first": 0,
-        "fed_again": 3034,
-        "compared": 58615,
-        "excused": 0,
-        "probe_ms": 9,
-        "replay_ms": 62,
-        "down_ms": 1692,
-        "took": {
-          "told": 7,
-          "cleared": 1209,
-          "copied": 1209,
-          "started": 1619,
-          "caught_up": 1732
-        }
-      },
-      {
-        "how": "hypervisor killed",
-        "noticed_ms": 503,
-        "back_ms": 1891,
-        "point_age_ms": 3163,
-        "refused_first": 0,
-        "fed_again": 134047,
-        "compared": 345813,
-        "excused": 0,
-        "probe_ms": 6,
-        "replay_ms": 945,
-        "down_ms": 1368,
-        "took": {
-          "told": 5,
-          "cleared": 122,
-          "copied": 122,
-          "started": 413,
-          "caught_up": 1388
-        }
-      }
-    ]
+    }
+  },
+  "roundsStandby": {
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/53029865158",
+    "commit": "f25b96e6dd9b83eb02fce049fc145811f2e82cc6",
+    "every_ms": 4000,
+    "rate": 150,
+    "asked_for": 4,
+    "recovered": 4,
+    "min_back_ms": 184,
+    "max_back_ms": 768,
+    "verdict": {
+      "ok": true,
+      "answers": 70494,
+      "acknowledged_writes": 64087,
+      "counted": 29132,
+      "lost": 0,
+      "forgotten": 0,
+      "unanswered": 0,
+      "doubled": 0,
+      "connections": 8,
+      "broken": 0,
+      "breaks": 0,
+      "wrong": {},
+      "longest_wait_s": 0.637,
+      "answers_per_second": 1758
+    }
   },
   "roundsFree": {
     "asked_for": 8,
@@ -1379,6 +1289,222 @@
           24844.72,
           24271.84,
           29368.58
+        ]
+      }
+    ]
+  },
+  "speedElsewhere": {
+    "run": "https://github.com/devprashant19/TwinCut/actions/runs/52902207051",
+    "commit": "66cb97cd3d43dccc5cfa183c93e2fb2099e73d1d",
+    "machine": "one CPU each, all on one worker",
+    "worker": "2 x INTEL(R) XEON(R) PLATINUM 8573C",
+    "rows": [
+      {
+        "way": "direct",
+        "connections": 1,
+        "pipeline": 1,
+        "requests_per_second": 13386.88,
+        "p50_ms": 0.063,
+        "p99_ms": 0.207,
+        "rounds": [
+          13089,
+          14347.2,
+          13386.88
+        ]
+      },
+      {
+        "way": "direct",
+        "connections": 8,
+        "pipeline": 1,
+        "requests_per_second": 31595.58,
+        "p50_ms": 0.183,
+        "p99_ms": 0.519,
+        "rounds": [
+          30864.2,
+          32786.88,
+          31595.58
+        ]
+      },
+      {
+        "way": "direct",
+        "connections": 50,
+        "pipeline": 1,
+        "requests_per_second": 36297.64,
+        "p50_ms": 0.839,
+        "p99_ms": 2.143,
+        "rounds": [
+          36297.64,
+          34423.41,
+          36429.87
+        ]
+      },
+      {
+        "way": "direct",
+        "connections": 8,
+        "pipeline": 16,
+        "requests_per_second": 392156.88,
+        "p50_ms": 0.295,
+        "p99_ms": 0.647,
+        "rounds": [
+          370370.38,
+          392156.88,
+          400000
+        ]
+      },
+      {
+        "way": "strict",
+        "connections": 1,
+        "pipeline": 1,
+        "requests_per_second": 4142.5,
+        "p50_ms": 0.167,
+        "p99_ms": 1.639,
+        "rounds": [
+          4142.5,
+          4666.36,
+          4135.65
+        ]
+      },
+      {
+        "way": "strict",
+        "connections": 8,
+        "pipeline": 1,
+        "requests_per_second": 1119.19,
+        "p50_ms": 7.543,
+        "p99_ms": 14.071,
+        "rounds": [
+          1132.89,
+          1119.19,
+          1072.16
+        ]
+      },
+      {
+        "way": "strict",
+        "connections": 50,
+        "pipeline": 1,
+        "requests_per_second": 990.3,
+        "p50_ms": 53.855,
+        "p99_ms": 104.383,
+        "rounds": [
+          990.3,
+          985.08,
+          1045.37
+        ]
+      },
+      {
+        "way": "strict",
+        "connections": 8,
+        "pipeline": 16,
+        "requests_per_second": 15479.88,
+        "p50_ms": 8.535,
+        "p99_ms": 12.783,
+        "rounds": [
+          15479.88,
+          16474.46,
+          15255.53
+        ]
+      },
+      {
+        "way": "free",
+        "connections": 1,
+        "pipeline": 1,
+        "requests_per_second": 4032.26,
+        "p50_ms": 0.175,
+        "p99_ms": 1.695,
+        "rounds": [
+          3611.41,
+          4032.26,
+          4126.26
+        ]
+      },
+      {
+        "way": "free",
+        "connections": 8,
+        "pipeline": 1,
+        "requests_per_second": 5511.16,
+        "p50_ms": 0.815,
+        "p99_ms": 4.911,
+        "rounds": [
+          5292.41,
+          5511.16,
+          5546.31
+        ]
+      },
+      {
+        "way": "free",
+        "connections": 50,
+        "pipeline": 1,
+        "requests_per_second": 12070.01,
+        "p50_ms": 3.367,
+        "p99_ms": 10.175,
+        "rounds": [
+          9900.99,
+          12070.01,
+          12602.39
+        ]
+      },
+      {
+        "way": "free",
+        "connections": 8,
+        "pipeline": 16,
+        "requests_per_second": 72202.16,
+        "p50_ms": 1.151,
+        "p99_ms": 5.583,
+        "rounds": [
+          72202.16,
+          68965.52,
+          92165.9
+        ]
+      },
+      {
+        "way": "strict-sync",
+        "connections": 1,
+        "pipeline": 1,
+        "requests_per_second": 310.24,
+        "p50_ms": 2.919,
+        "p99_ms": 10.527,
+        "rounds": [
+          310.2,
+          310.24,
+          483.29
+        ]
+      },
+      {
+        "way": "strict-sync",
+        "connections": 8,
+        "pipeline": 1,
+        "requests_per_second": 692.64,
+        "p50_ms": 10.799,
+        "p99_ms": 26.047,
+        "rounds": [
+          679.58,
+          692.64,
+          1282.63
+        ]
+      },
+      {
+        "way": "strict-sync",
+        "connections": 50,
+        "pipeline": 1,
+        "requests_per_second": 587.27,
+        "p50_ms": 83.647,
+        "p99_ms": 206.847,
+        "rounds": [
+          587.27,
+          569.64,
+          1113.52
+        ]
+      },
+      {
+        "way": "strict-sync",
+        "connections": 8,
+        "pipeline": 16,
+        "requests_per_second": 9784.74,
+        "p50_ms": 12.375,
+        "p99_ms": 33.055,
+        "rounds": [
+          9784.74,
+          8186.66,
+          22396.42
         ]
       }
     ]

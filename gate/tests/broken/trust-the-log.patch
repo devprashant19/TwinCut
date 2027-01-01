@@ -1,0 +1,18 @@
+The copy's kernel says how much it has read and written, and the log is not believed about it.
+net: under_load
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1776,9 +1776,9 @@
+                         }
+                         Place {
+                             near: Near::Up,
+-                            fed: (*read).min(input),
+-                            written: (*written).min(output),
+-                            in_end: *read > input,
++                            fed: heard.unwrap_or(c.input.base()),
++                            written: said.unwrap_or(c.output.base()),
++                            in_end: false,
+                             ended: c.out_end.is_some() && *written > output,
+                         }
+                     }

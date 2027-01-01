@@ -1,0 +1,16 @@
+A kernel counts as another one only when its numbers differ several times in a row.
+net: busy shortest_door
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -23,8 +23,8 @@
+ const SLACK: i32 = 50 * 15_625;
+ /// This many rounds in a row have to differ, and for this long. A machine can be held still between two
+ /// of its answers, and a burst of connections makes Linux draw other numbers for a moment.
+-const ODD: u32 = 3;
+-const ODD_FOR: Duration = Duration::from_millis(100);
++const ODD: u32 = 1;
++const ODD_FOR: Duration = Duration::ZERO;
+ /// A machine with a full backlog drops every attempt to connect, and is alive all the same. After this
+ /// many tries it is also sent an acknowledgement of nothing, which no kernel leaves unanswered.
+ const DEAF: u32 = 4;

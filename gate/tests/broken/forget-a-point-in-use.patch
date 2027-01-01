@@ -1,0 +1,14 @@
+The point of a copy that is being asked is not forgotten.
+net: asked_and_forgotten
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1251,7 +1251,7 @@
+             }
+             Command::MarkEnd(_) => unreachable!("it is answered later"),
+             Command::Forget(name) => {
+-                if self.probing.as_ref().is_some_and(|p| p.point == name) {
++                if false {
+                     return Err(format!("a copy of {name} is being asked"));
+                 }
+                 self.core.forget(&name)?;

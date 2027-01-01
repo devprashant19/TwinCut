@@ -6,9 +6,10 @@
 //! log useless: what it no longer tells may have been told to a client.
 
 use crate::core::{Id, Lsn, Point, Side};
+use crate::mirror::Mirror;
 use crate::sys::{Addr, Ends, Fork};
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, BufWriter, Error, Read, Result, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -104,6 +105,56 @@ pub enum Entry {
     Covered {
         lsn: Lsn,
     },
+    /// What it takes to build the connection of a client or a service again. The kernel knows its socket by `cookie`.
+    Far {
+        id: Id,
+        cookie: u64,
+        ends: Ends,
+    },
+    /// The far side has the output before `to` for certain.
+    Got {
+        id: Id,
+        to: u64,
+    },
+    /// Output that no record holds any more, and that the far side may not have.
+    Rest {
+        id: Id,
+        bytes: Vec<u8>,
+    },
+    /// The far side has all that it will get.
+    FarOver {
+        id: Id,
+    },
+    /// How many answers there were on this connection before the log begins, and whether it heard something since.
+    Count {
+        id: Id,
+        answers: u32,
+        heard: bool,
+    },
+    /// This client asked last, and has no answer yet.
+    Turn {
+        id: Id,
+    },
+    /// The machine that has the log as well, by what it knows this gate, and whether it had that log ever. None if
+    /// the gate goes on alone.
+    Mirror {
+        at: Option<(Addr, u64, bool)>,
+    },
+    /// While there was no mirror, the far side was told that the input before `to` has arrived.
+    Acked {
+        id: Id,
+        to: u64,
+    },
+    /// Someone called and was told that they are connected. There is no connection for them in the log yet.
+    Call {
+        ends: Ends,
+    },
+    /// Output from `at` on that the gate had not read when a point was taken. The machine takes it for delivered.
+    Unread {
+        id: Id,
+        at: u64,
+        bytes: Vec<u8>,
+    },
 }
 
 fn crc(bytes: &[u8]) -> u32 {
@@ -143,6 +194,13 @@ impl Out {
     fn side(&mut self, s: Side) -> &mut Self {
         self.n(u64::from(s == Side::Service))
     }
+    fn addr(&mut self, a: &Addr) -> &mut Self {
+        self.n(u64::from(u32::from(a.ip))).n(u64::from(a.port))
+    }
+    fn ends(&mut self, e: &Ends) -> &mut Self {
+        self.addr(&e.us).addr(&e.them).n(u64::from(e.first_out)).n(u64::from(e.first_in)).n(u64::from(e.mss));
+        self.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
+    }
 }
 
 struct In<'a>(&'a [u8]);
@@ -170,6 +228,18 @@ impl In<'_> {
     fn addr(&mut self) -> Option<Addr> {
         Some(Addr { ip: (self.n()? as u32).into(), port: self.n()? as u16 })
     }
+    fn ends(&mut self) -> Option<Ends> {
+        Some(Ends {
+            us: self.addr()?,
+            them: self.addr()?,
+            first_out: self.n()? as u32,
+            first_in: self.n()? as u32,
+            mss: self.n()? as u32,
+            scale_out: self.n()? as u8,
+            scale_in: self.n()? as u8,
+            options: self.n()? as u8,
+        })
+    }
 }
 
 impl Entry {
@@ -195,20 +265,24 @@ impl Entry {
                 p.outside.iter().fold(&mut o, |o, id| o.n(*id))
             }
             Entry::Forget { name, first } => o.n(12).bytes(name.as_bytes()).n(*first),
-            Entry::Ends { id, ends: e } => {
-                o.n(13).n(*id);
-                for a in [e.us, e.them] {
-                    o.n(u64::from(u32::from(a.ip))).n(u64::from(a.port));
-                }
-                o.n(u64::from(e.first_out)).n(u64::from(e.first_in)).n(u64::from(e.mss));
-                o.n(u64::from(e.scale_out)).n(u64::from(e.scale_in)).n(u64::from(e.options))
-            }
+            Entry::Ends { id, ends } => o.n(13).n(*id).ends(ends),
             Entry::Cut { id, lsn } => o.n(14).n(*id).n(*lsn),
             Entry::Break { id, at } => o.n(16).n(*id).n(*at),
             Entry::Kernel(by) => o.n(15).n(u64::from(by[0])).n(u64::from(by[1])),
             Entry::Unsaid { id, at, from } => o.n(17).n(*id).n(*at).n(*from),
             Entry::Unsay { id, lsn, to } => o.n(18).n(*id).n(*lsn).maybe(*to),
             Entry::Covered { lsn } => o.n(19).n(*lsn),
+            Entry::Far { id, cookie, ends } => o.n(30).n(*id).n(*cookie).ends(ends),
+            Entry::Got { id, to } => o.n(31).n(*id).n(*to),
+            Entry::Rest { id, bytes } => o.n(32).n(*id).bytes(bytes),
+            Entry::FarOver { id } => o.n(33).n(*id),
+            Entry::Turn { id } => o.n(34).n(*id),
+            Entry::Count { id, answers, heard } => o.n(35).n(*id).n(u64::from(*answers)).n(u64::from(*heard)),
+            Entry::Mirror { at: None } => o.n(36),
+            Entry::Mirror { at: Some((at, gate, known)) } => o.n(36).addr(at).n(*gate).n(u64::from(*known)),
+            Entry::Acked { id, to } => o.n(37).n(*id).n(*to),
+            Entry::Call { ends } => o.n(38).ends(ends),
+            Entry::Unread { id, at, bytes } => o.n(39).n(*id).n(*at).bytes(bytes),
         };
         o.0
     }
@@ -244,25 +318,24 @@ impl Entry {
                 outside: (0..i.n()?).map(|_| i.n()).collect::<Option<_>>()?,
             }),
             12 => Entry::Forget { name: i.name()?, first: i.n()? },
-            13 => Entry::Ends {
-                id: i.n()?,
-                ends: Ends {
-                    us: i.addr()?,
-                    them: i.addr()?,
-                    first_out: i.n()? as u32,
-                    first_in: i.n()? as u32,
-                    mss: i.n()? as u32,
-                    scale_out: i.n()? as u8,
-                    scale_in: i.n()? as u8,
-                    options: i.n()? as u8,
-                },
-            },
+            13 => Entry::Ends { id: i.n()?, ends: i.ends()? },
             14 => Entry::Cut { id: i.n()?, lsn: i.n()? },
             15 => Entry::Kernel([i.n()? as u32, i.n()? as u32]),
             16 => Entry::Break { id: i.n()?, at: i.n()? },
             17 => Entry::Unsaid { id: i.n()?, at: i.n()?, from: i.n()? },
             18 => Entry::Unsay { id: i.n()?, lsn: i.n()?, to: i.maybe()? },
             19 => Entry::Covered { lsn: i.n()? },
+            30 => Entry::Far { id: i.n()?, cookie: i.n()?, ends: i.ends()? },
+            31 => Entry::Got { id: i.n()?, to: i.n()? },
+            32 => Entry::Rest { id: i.n()?, bytes: i.bytes()? },
+            33 => Entry::FarOver { id: i.n()? },
+            34 => Entry::Turn { id: i.n()? },
+            35 => Entry::Count { id: i.n()?, answers: i.n()? as u32, heard: i.n()? == 1 },
+            36 if i.0.is_empty() => Entry::Mirror { at: None },
+            36 => Entry::Mirror { at: Some((i.addr()?, i.n()?, i.n()? == 1)) },
+            37 => Entry::Acked { id: i.n()?, to: i.n()? },
+            38 => Entry::Call { ends: i.ends()? },
+            39 => Entry::Unread { id: i.n()?, at: i.n()?, bytes: i.bytes()? },
             _ => return None,
         };
         i.0.is_empty().then_some(e)
@@ -290,8 +363,8 @@ struct Due {
 }
 
 impl Syncer {
-    fn start(file: Arc<File>) -> Result<Self> {
-        let due = Due { file, next: None, written: 0, synced: 0, failed: false, over: false };
+    fn start(file: Arc<File>, size: u64) -> Result<Self> {
+        let due = Due { file, next: None, written: size, synced: size, failed: false, over: false };
         let (shared, bell) = (Arc::new((Mutex::new(due), Condvar::new())), Arc::new(crate::sys::bell()?));
         let (its, rings) = (shared.clone(), bell.clone());
         std::thread::spawn(move || {
@@ -341,6 +414,8 @@ pub struct Journal {
     also: Option<Arc<File>>,
     rewrite: Option<Rewrite>,
     syncer: Option<Syncer>,
+    /// The other machine that has the log as well, if there is one.
+    pub mirror: Option<Mirror>,
     /// Bytes written since the gate started, over all files.
     written: u64,
     pub size: u64,
@@ -363,14 +438,13 @@ impl Journal {
     /// Starts a new log in place of whatever was there.
     pub fn create(path: &Path, sync: bool, entries: impl FnOnce(Sink) -> Result<()>) -> Result<Self> {
         let (file, size) = Self::fresh(path, entries)?;
-        let syncer = sync.then(|| Syncer::start(file.clone())).transpose()?;
-        Ok(Self { path: path.into(), file, also: None, rewrite: None, syncer, written: 0, size, clean: size })
+        let syncer = sync.then(|| Syncer::start(file.clone(), size)).transpose()?;
+        Ok(Self { path: path.into(), file, also: None, rewrite: None, syncer, mirror: None, written: size, size, clean: size })
     }
 
     /// A complete file under the log's name, or the one from before.
     fn fresh(path: &Path, entries: impl FnOnce(Sink) -> Result<()>) -> Result<(Arc<File>, u64)> {
-        let new = path.with_extension("new");
-        let file = OpenOptions::new().create(true).write(true).truncate(true).open(&new)?;
+        let file = another(path)?;
         let size = write_all(&file, entries)?;
         file.sync_data()?;
         take_place(path)?;
@@ -395,6 +469,9 @@ impl Journal {
             s.due().written = self.written;
             s.shared.1.notify_all();
         }
+        if let Some(m) = &mut self.mirror {
+            m.write(&b);
+        }
         Ok(())
     }
 
@@ -403,22 +480,42 @@ impl Journal {
         self.syncer.as_ref().map(|s| s.bell.as_raw_fd())
     }
 
-    /// What has to be on the disk before anything that follows from the log may leave. Nothing, if it is there.
+    /// What has to be on the disk and at the mirror before anything that follows from the log may leave. Nothing, if it
+    /// is there.
     pub fn wait_for(&self) -> Option<u64> {
-        self.syncer.as_ref().filter(|s| s.due().synced < self.written).map(|_| self.written)
+        let waits = self.syncer.as_ref().is_some_and(|s| s.due().synced < self.written) || self.at_mirror() < self.written;
+        waits.then_some(self.written)
     }
 
-    /// How much is on the disk, after the bell rang.
+    /// How much is on the disk and at the mirror, after a bell rang.
     pub fn on_disk(&self) -> Result<u64> {
-        let Some(s) = &self.syncer else { return Ok(self.written) };
+        let Some(s) = &self.syncer else { return Ok(self.at_mirror()) };
         let _ = (&*s.bell).read(&mut [0; 8]);
         let due = s.due();
-        if due.failed { Err(Error::other("the disk did not take the log")) } else { Ok(due.synced) }
+        if due.failed { Err(Error::other("the disk did not take the log")) } else { Ok(due.synced.min(self.at_mirror())) }
+    }
+
+    pub fn at_mirror(&self) -> u64 {
+        self.mirror.as_ref().map_or(self.written, |m| m.safe().max(0) as u64)
+    }
+
+    pub fn written(&self) -> u64 {
+        self.written
+    }
+
+    /// Lets the mirror say what it has, and sends it the whole log if it was away.
+    pub fn tend_mirror(&mut self) {
+        if let Some(m) = &mut self.mirror {
+            m.turn(self.written as i64);
+            if m.is_lost() {
+                m.send(&self.file, self.size, self.written as i64);
+            }
+        }
     }
 
     /// Waits for the disk.
     pub fn settle(&self) -> Result<()> {
-        if self.wait_for().is_none() {
+        if self.syncer.as_ref().is_none_or(|s| s.due().synced == self.written) {
             return Ok(());
         }
         self.also.as_ref().map_or(Ok(()), |also| also.sync_data())?;
@@ -437,7 +534,7 @@ impl Journal {
         if self.rewrite.is_some() || self.also.is_some() {
             return Ok(None);
         }
-        let new = OpenOptions::new().create(true).write(true).truncate(true).open(self.path.with_extension("new"))?;
+        let new = another(&self.path)?;
         let mut old = File::open(&self.path)?;
         old.seek(SeekFrom::Start(self.size))?;
         let child = Fork::start(&[new.as_raw_fd(), old.as_raw_fd()], || {
@@ -461,6 +558,9 @@ impl Journal {
         std::io::copy(&mut &old, &mut &new)?;
         (self.size, self.clean) = (new.metadata()?.len(), clean);
         let new = Arc::new(new);
+        if let Some(m) = &mut self.mirror {
+            m.send_beside(&new, self.size, self.written as i64);
+        }
         self.also = Some(new.clone());
         match &self.syncer {
             Some(s) => {
@@ -481,15 +581,20 @@ impl Journal {
         }
         let (file, size) = Self::fresh(&self.path, entries)?;
         (self.file, self.size, self.clean) = (file, size, size);
+        // It says something else than the one before, so nothing that follows from it may leave before it is there.
+        self.written += size;
         if let Some(s) = &self.syncer {
             let mut due = s.due();
-            (due.file, due.synced) = (self.file.clone(), self.written);
+            (due.file, due.written, due.synced) = (self.file.clone(), self.written, self.written);
+        }
+        if let Some(m) = &mut self.mirror {
+            m.send(&self.file, size, self.written as i64);
         }
         Ok(())
     }
 }
 
-fn write_all(file: &File, entries: impl FnOnce(Sink) -> Result<()>) -> Result<u64> {
+pub fn write_all(file: &File, entries: impl FnOnce(Sink) -> Result<()>) -> Result<u64> {
     let (mut size, mut out) = (0, BufWriter::with_capacity(1 << 20, file));
     entries(&mut |e| {
         let b = frames(&[e]);
@@ -500,10 +605,20 @@ fn write_all(file: &File, entries: impl FnOnce(Sink) -> Result<()>) -> Result<u6
     Ok(size)
 }
 
+/// The file that will take the log's name. One that a gate before this left half done may still be written to, by
+/// the copy of that gate that began it.
+fn another(path: &Path) -> Result<File> {
+    let new = path.with_extension("new");
+    match std::fs::remove_file(&new) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => OpenOptions::new().create_new(true).read(true).write(true).open(&new),
+    }
+}
+
 /// Gives the new file the log's name. One of the two always has it.
 fn take_place(path: &Path) -> Result<()> {
     std::fs::rename(path.with_extension("new"), path)?;
-    path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(Ok(()), |dir| File::open(dir)?.sync_all())
+    crate::sys::sync_dir(path)
 }
 
 fn frames(entries: &[Entry]) -> Vec<u8> {
@@ -518,19 +633,28 @@ fn frames(entries: &[Entry]) -> Vec<u8> {
     b
 }
 
-/// Reads the log one entry at a time.
-pub fn load(path: &Path, each: impl FnMut(Entry)) -> Result<()> {
-    let file = BufReader::with_capacity(1 << 20, File::open(path)?);
-    parse(file, each)?.map_or(Ok(()), |at| Err(Error::other(format!("{} is damaged at byte {at}", path.display()))))
+/// Writes one more entry to a log that no gate has yet, after the last one that is whole.
+pub fn append(path: &Path, entry: Entry) -> Result<()> {
+    let end = load(path, |_| ())?;
+    let file = OpenOptions::new().append(true).open(path)?;
+    file.set_len(end)?;
+    (&file).write_all(&frames(&[entry]))
 }
 
-/// Says where the damage begins, if there is any.
-fn parse(mut from: impl Read, mut each: impl FnMut(Entry)) -> Result<Option<u64>> {
+/// Reads the log one entry at a time. Says where the last one that is whole ends.
+pub fn load(path: &Path, each: impl FnMut(Entry)) -> Result<u64> {
+    let file = BufReader::with_capacity(1 << 20, File::open(path)?);
+    let (end, damaged) = parse(file, each)?;
+    if damaged { Err(Error::other(format!("{} is damaged at byte {end}", path.display()))) } else { Ok(end) }
+}
+
+/// Says where the last whole entry ends, and whether what follows is damage.
+fn parse(mut from: impl Read, mut each: impl FnMut(Entry)) -> Result<(u64, bool)> {
     let (mut at, mut body) = (0, Vec::new());
     loop {
         let mut head = [0; 12];
         if !fill(&mut from, &mut head)? {
-            return Ok(None);
+            return Ok((at, false));
         }
         let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().expect("four bytes"));
         let (len, sum) = (word(0), word(8));
@@ -539,12 +663,12 @@ fn parse(mut from: impl Read, mut each: impl FnMut(Entry)) -> Result<Option<u64>
         if sane {
             from.by_ref().take(u64::from(len)).read_to_end(&mut body)?;
             if body.len() < len as usize {
-                return Ok(None);
+                return Ok((at, false));
             }
         }
         match (sane && crc(&body) == sum).then(|| Entry::decode(&body)).flatten() {
             Some(e) => each(e),
-            None => return Ok((!(is_torn(at, &[&head[..], &body].concat()) && is_empty(&mut from)?)).then_some(at)),
+            None => return Ok((at, !(is_torn(at, &[&head[..], &body].concat()) && is_empty(&mut from)?))),
         }
         at += 12 + u64::from(len);
     }
@@ -608,6 +732,17 @@ mod tests {
             Entry::Gap { at: 14 },
             Entry::Cut { id: 2, lsn: 13 },
             Entry::Kernel([7, u32::MAX]),
+            Entry::Far { id: 2, cookie: 77, ends },
+            Entry::Got { id: 2, to: 3 },
+            Entry::Rest { id: 2, bytes: b"+PO".to_vec() },
+            Entry::FarOver { id: 2 },
+            Entry::Turn { id: 2 },
+            Entry::Count { id: 2, answers: 3, heard: true },
+            Entry::Mirror { at: None },
+            Entry::Mirror { at: Some((Addr { ip: [10, 0, 0, 9].into(), port: 7000 }, u64::MAX, true)) },
+            Entry::Acked { id: 2, to: 9 },
+            Entry::Call { ends },
+            Entry::Unread { id: 2, at: 3, bytes: b"NG".to_vec() },
         ]
     }
 
@@ -620,8 +755,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         let parse = |b: &[u8]| {
             let mut entries = Vec::new();
-            let damage = super::parse(b, |e| entries.push(e)).unwrap();
-            damage.map_or(Ok(entries), Err)
+            let (at, damaged) = super::parse(b, |e| entries.push(e)).unwrap();
+            if damaged { Err(at) } else { Ok(entries) }
         };
         assert_eq!(parse(&b), Ok(some()));
         assert_eq!(parse(&[&b[..], &[0; 40]].concat()), Ok(some()));
@@ -642,7 +777,8 @@ mod tests {
         let whole = frames(&entries);
         let read = |b: &[u8]| {
             let mut read = Vec::new();
-            super::parse(b, |e| read.push(e)).unwrap().map_or(Ok(read), Err)
+            let (at, damaged) = super::parse(b, |e| read.push(e)).unwrap();
+            if damaged { Err(at) } else { Ok(read) }
         };
         for lost_from in (before.next_multiple_of(BLOCK as usize)..whole.len()).step_by(BLOCK as usize) {
             let mut b = whole.clone();
@@ -662,6 +798,18 @@ mod tests {
 
     fn out(at: u64, long: usize) -> Entry {
         Entry::Out { id: 2, at, bytes: vec![at as u8; long] }
+    }
+
+    #[test]
+    fn whatever_is_added_to_a_log_that_was_cut_off_is_read_as_well() {
+        let path = std::env::temp_dir().join(format!("gate-cut-off-{}", std::process::id()));
+        let whole = frames(&[out(1, 10), out(2, 100)]);
+        for left in frames(&[out(1, 10)]).len()..whole.len() {
+            std::fs::write(&path, &whole[..left]).unwrap();
+            append(&path, out(3, 30)).unwrap();
+            assert_eq!(read(&path), [out(1, 10), out(3, 30)], "{left} bytes were left");
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

@@ -1,33 +1,24 @@
 name: Separate servers
 
 # Each "server" here is a runner of its own, and four of them become one Virtax cluster: one has the control node and
-# the storage pool, three are workers. Clients are connected to a Redis that TwinCut keeps, and its worker is taken
-# away three times: cut off from the network, reset, powered off. At last the worker with the gate is powered off too.
-# It needs no secret and no account.
+# the storage pool, three are workers. Clients are connected to a Redis that TwinCut keeps, and never connect again.
+# The server of the machine is reset, and then cut off from the network. Then the server of the gate is reset, and at
+# last one that has both is powered off for good. It needs no secret and no account.
+#
+# What counts is the job that says "Make one cluster of them". GitHub calls the run cancelled, because that is how the
+# jobs of servers that were lost have to be ended: nobody is left there to do it.
 on:
   workflow_dispatch:
-    inputs:
-      lose:
-        description: What is taken away
-        type: choice
-        default: three workers under the machine, then the gate's
-        options:
-          - three workers under the machine, then the gate's
-          - three workers under the machine
-          - the gate's worker
 
 permissions:
   contents: read
-  actions: read # The servers find each other through the artifacts of this run.
+  actions: write # The servers find each other through the artifacts of this run, and the last one ends it.
 
 jobs:
   server:
     name: server ${{ matrix.server }}
     runs-on: ubuntu-26.04
-    # Nobody is left on a server that was lost to end its job. GitHub does it some minutes after this, and calls the job
-    # cancelled. What counts is what the last job says.
-    timeout-minutes: ${{ startsWith(inputs.lose, 'three') && 16 || 12 }}
-    continue-on-error: true
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -68,16 +59,20 @@ jobs:
       - if: contains(fromJSON('["one", "two", "three"]'), steps.role.outputs.name)
         name: Be a worker until ctl is done, or takes the power away
         run: ./live/servers.sh stay
+      - if: steps.role.outputs.name == 'three'
+        name: End the jobs of the servers that were lost
+        run: ./live/servers.sh bury
 
       - if: steps.role.outputs.name == 'ctl'
+        id: cluster
         name: Make one cluster of them
         run: ./live/servers.sh up
-      - if: steps.role.outputs.name == 'ctl' && startsWith(inputs.lose, 'three')
-        name: Lose the workers that the machine is on
-        run: pnpm tsx live/workers.ts 3 servers
-      - if: steps.role.outputs.name == 'ctl' && contains(inputs.lose, 'gate')
-        name: Lose the worker that the gate is on
-        run: pnpm tsx live/gate-worker.ts servers
+      - if: steps.cluster.outcome == 'success'
+        name: Lose the server that the machine is on
+        run: pnpm tsx live/workers.ts 2 servers
+      - if: "!cancelled() && steps.cluster.outcome == 'success'"
+        name: Lose the server that the gate is on
+        run: pnpm tsx live/gates.ts 2 servers
       - if: failure() && steps.role.outputs.name == 'ctl'
         name: What Virtax said on each server
         run: ./live/servers.sh logs
@@ -88,19 +83,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: evidence
-          path: evidence/live/servers*.json
+          path: evidence/live/servers*
           if-no-files-found: ignore
-
-  verdict:
-    needs: server
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: evidence
-      - name: Each test came to its end, and nobody was told anything wrong
-        env:
-          TESTS: ${{ contains(inputs.lose, 'then') && 2 || 1 }}
-        run: jq -es --argjson tests "$TESTS" 'length == $tests and all(.verdict.ok)' servers*.json

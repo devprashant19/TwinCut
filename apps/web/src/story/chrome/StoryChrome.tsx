@@ -4,6 +4,7 @@ import React, { useImperativeHandle, useRef, useState, type Ref } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { TwinCutMark } from "../../components/fx/TwinCutMark";
+import { at } from "../scroll";
 
 export interface StoryNavTarget {
   id: string;
@@ -12,12 +13,12 @@ export interface StoryNavTarget {
 }
 
 export const STORY_NAV_TARGETS: StoryNavTarget[] = [
-  { id: "overview", label: "Overview", at: 0.0 },
-  { id: "failover", label: "Failover", at: 0.47 },
-  { id: "experiment", label: "Experiment", at: 0.57 },
-  { id: "live", label: "Live Replay", at: 0.67 },
-  { id: "faults", label: "Fault Lab", at: 0.76 },
-  { id: "demo", label: "Live Demo", at: 0.85 },
+  { id: "overview", label: "Overview", at: 0 },
+  { id: "failover", label: "Failover", at: at(55) },
+  { id: "experiment", label: "Experiment", at: at(65) },
+  { id: "live", label: "Recorded Run", at: at(75) },
+  { id: "faults", label: "Fault Lab", at: at(84) },
+  { id: "demo", label: "Simulation", at: at(93) },
 ];
 
 export interface StoryChromeHandle {
@@ -75,8 +76,8 @@ export function StoryChrome({ ref, onJump }: { ref?: Ref<StoryChromeHandle>; onJ
           </span>
         </nav>
 
-        <Link href="/experiment" className="s-btn s-btn-primary">
-          Open the console
+        <Link href="/failover" className="s-btn s-btn-primary">
+          See the runs
           <ArrowRight size={15} />
         </Link>
       </header>

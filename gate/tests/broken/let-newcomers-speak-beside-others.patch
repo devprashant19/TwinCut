@@ -1,0 +1,13 @@
+With queued turns, nobody speaks beside the first request of a connection.
+
+--- a/src/core/queue.rs
++++ b/src/core/queue.rs
+@@ -137,7 +137,7 @@
+             self.given.insert(id, Given { first, last, since, until, asked, more, heard, alone, proves, late, passed });
+         }
+         let g = self.given.get_mut(&id).expect("just seen");
+-        g.alone |= new || c.in_parts;
++        g.alone |= (new && false) || c.in_parts;
+         g.until = g.until.max((now + patience).min(g.since + LONG_REQUEST * patience));
+         g.late &= g.until <= now;
+         self.fetches = Some(id);

@@ -9,32 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  verify-local:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.20.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "pnpm"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Bootstrap dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Local doctor check
-        run: pnpm exec tsx scripts/doctor.ts --mode local
-      - name: Lint, typecheck, unit/integration tests, guest tests, and build
-        run: pnpm run test:local && pnpm run build
-      - name: The figures in the README are those of the saved runs
-        run: pnpm tsx live/report.ts --check
-      - name: Release secret & gate checks
-        run: pnpm run test:e2e
-
   gate:
+    name: Gate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -49,3 +25,72 @@ jobs:
           sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
           cargo build --release --locked --manifest-path gate/Cargo.toml
           python3 gate/tests/net/run.py
+
+  # Each rule of the gate is broken once, and a test has to notice.
+  broken-gates:
+    name: Broken gates, ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+          python3 gate/tests/broken/try.py --part ${{ matrix.part }}
+
+  keeper:
+    name: Keeper and CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm --filter '@twincut/cli...' build
+      - run: pnpm --filter '@twincut/cli...' typecheck
+      - run: pnpm exec tsc -p live/tsconfig.json
+      - run: pnpm test packages live
+      - name: The figures in the README and the results are those of the saved runs
+        run: pnpm tsx live/report.ts --check
+      - name: The saved verdicts are what the saved histories show, and spoiled histories are refused
+        run: pnpm proof
+
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter '@twincut/web...' build
+      - run: pnpm --filter '@twincut/web...' typecheck
+      - run: pnpm test apps/web
+
+  experiment:
+    name: Restore experiment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm experiment:doctor --mode local
+      - run: pnpm experiment:test:local
+      - run: pnpm experiment:test:e2e

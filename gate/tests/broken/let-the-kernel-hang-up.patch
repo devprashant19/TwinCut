@@ -1,0 +1,13 @@
+When all of the gate dies, its kernel tells the clients nothing.
+net: all_die
+
+--- a/src/hold.rs
++++ b/src/hold.rs
+@@ -273,7 +273,6 @@
+                 if shut {
+                     // If this process dies as well, nobody hears that, and the next one builds the connection again.
+                     // So its socket must not stay in the kernel to go on with goodbyes.
+-                    sys::reset_on_close(raw);
+                 }
+                 held.push(Held { fd, cookie, at });
+                 ([HERE, cookie, 0, 0], Some(raw))

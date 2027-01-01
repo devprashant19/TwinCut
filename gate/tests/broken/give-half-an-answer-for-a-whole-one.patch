@@ -1,0 +1,15 @@
+When the far side breaks off, the machine is told of a break and not of an end.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -810,8 +810,8 @@
+             if breaks && answers {
+                 self.to_end.insert(id);
+             } else if breaks {
+-                let lsn = self.append(id, Kind::Break);
+-                self.conn(id).reset = Some(lsn);
++                let lsn = self.append(id, Kind::InEnd);
++                self.conn(id).in_end = Some(lsn);
+             }
+         }
+     }

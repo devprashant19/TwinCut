@@ -1,0 +1,22 @@
+An answer is written down before it leaves.
+net: full_disk
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -961,7 +961,6 @@
+     /// First the log, then the deeds.
+     fn carry_out(&mut self) -> std::io::Result<()> {
+         loop {
+-            self.write_down()?;
+             if self.core.state == State::Live && self.times.live < self.times.answered {
+                 self.times.live = self.now();
+                 // What the copy said beyond the log is on its way now.
+@@ -976,7 +975,7 @@
+                 }
+                 // And the second machine what the first one has answered.
+                 self.serve_second();
+-                return Ok(());
++                return self.write_down();
+             }
+             // What waits already goes first, also when the disk has just caught up.
+             let wait_for = self.journal.as_ref().and_then(Journal::wait_for).or(self.held.back().map(|(until, _)| *until)).unwrap_or(0);

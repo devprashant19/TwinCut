@@ -1,0 +1,23 @@
+A second machine that says another thing than the first one is given up.
+net: beside_odd
+
+--- a/src/core/second.rs
++++ b/src/core/second.rs
+@@ -220,7 +220,7 @@
+         let (Some(s), Some(c)) = (self.second.as_mut(), self.conns.get(&id)) else { return Ok(()) };
+         let Some(t) = s.tracks.get_mut(&id) else { return Ok(()) };
+         let n = (c.output.end().saturating_sub(t.written) as usize).min(t.early.len());
+-        compare(&self.excuses, c, t.written, &t.early, n).map_err(|why| format!("connection {id}, {why}"))?;
++        compare(&self.excuses, c, t.written, &t.early, 0).map_err(|why| format!("connection {id}, {why}"))?;
+         t.written += n as u64;
+         s.compared += n as u64;
+         t.early.drain(..n);
+@@ -290,7 +290,7 @@
+                         break;
+                     }
+                     let n = (to - t.written).min(t.early.len() as u64) as usize;
+-                    compare(&self.excuses, c, t.written, &t.early, n).map_err(|why| format!("connection {}, {why}", r.id))?;
++                    compare(&self.excuses, c, t.written, &t.early, 0).map_err(|why| format!("connection {}, {why}", r.id))?;
+                     t.written += n as u64;
+                     s.compared += n as u64;
+                     t.early.drain(..n);

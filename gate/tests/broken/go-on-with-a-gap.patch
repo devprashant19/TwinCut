@@ -1,0 +1,14 @@
+Whoever was told that something arrived that nobody has any more is cut off.
+net: told_too_much
+
+--- a/src/io/seek.rs
++++ b/src/io/seek.rs
+@@ -112,7 +112,7 @@
+         let last = heard.last().expect("there are two");
+         let acked = id.and_then(|id| self.known.acked.get(&id).copied()).unwrap_or(0);
+         // One more is the end.
+-        let sane = (0..=i128::from(said) + 1).contains(&has) && acked <= read;
++        let sane = (0..=i128::from(said) + 1).contains(&has) && acked <= read + (1 << 40);
+         if !sane {
+             // It was told more than the log has, or that something arrived which is lost.
+             let _ = self.seeking.as_ref().map(|s| s.prober.send(ends.us, ends.them, last.next_in, last.next_out, sys::RST | sys::ACK, 0));

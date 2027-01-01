@@ -13,9 +13,9 @@ import "./globals.css";
 import "../story/story.css";
 
 export const metadata: Metadata = {
-  title: "TwinCut — Crash-Consistent Live Failover & Mixed-Restore Verification",
+  title: "TwinCut: a lost Virtax machine comes back behind open connections",
   description:
-    "Brings a lost Virtax machine back from an older checkpoint up to the last byte, behind open TCP connections — with zero lost writes, zero duplicates, and full P0..A2 restore verification.",
+    "Brings a lost Virtax machine back from an older point, up to the last byte, behind the connections its clients keep open. For software whose answers can be repeated, and as long as the gate in front of it lives.",
   icons: {
     icon: "/favicon.svg",
   },

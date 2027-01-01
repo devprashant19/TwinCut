@@ -1,0 +1,13 @@
+The break of a client waits until its last request is answered or its turn is over.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -807,7 +807,7 @@
+                     self.end_turn(id);
+                 }
+             }
+-            if breaks && answers {
++            if false {
+                 self.to_end.insert(id);
+             } else if breaks {
+                 let lsn = self.append(id, Kind::Break);

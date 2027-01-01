@@ -1,0 +1,13 @@
+A copy has to say again what somebody heard, however old its point is.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1239,7 +1239,7 @@
+             let Some(place) = next.get(&id).copied().filter(|p| p.near != Near::Gone) else { continue };
+             let c = &self.conns[&id];
+             // What was heard has to be said again, however far the copy is.
+-            let end = place.written.max(c.free());
++            let end = place.written;
+             let kind = |o: &Owed| (o.lsn, self.log[(o.lsn - self.first) as usize].kind);
+             let is_lost = |(_, kind): &(Lsn, Kind)| match kind {
+                 Kind::Out { to, .. } => *to > end,

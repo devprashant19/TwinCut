@@ -1,0 +1,14 @@
+What a copy said beyond the log is forgotten when it is refused or lost.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -1663,9 +1663,6 @@
+             if c.near != Near::Gone || !c.over() {
+                 c.near = Near::None;
+             }
+-            c.early.clear();
+-            c.early_end = false;
+-            c.early_reset = false;
+             c.asks = None;
+             // One that waits for a point may be in that point.
+             let may_be = !c.owed.is_empty() && self.from.as_ref().is_none_or(|(_, end)| c.opened < *end);

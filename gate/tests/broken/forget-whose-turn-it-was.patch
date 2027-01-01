@@ -1,0 +1,12 @@
+A gate that goes on from the log knows who had the turn.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -803,7 +803,6 @@
+     /// Takes one entry of the log on disk back.
+     pub fn recall(&mut self, e: Entry) {
+         self.state = State::Lost;
+-        self.recall_turn(&e);
+         let lsn = self.end();
+         let mut record = |id, kind, at: u64| {
+             self.log.push_back(Record { id, kind, at });

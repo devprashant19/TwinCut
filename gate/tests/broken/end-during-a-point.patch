@@ -1,0 +1,13 @@
+The ends of connections are held back while a point is taken.
+
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -783,7 +783,7 @@
+     /// taken, since the kernel in that point could not say whether it heard it. And it waits until the
+     /// machine has let its connection in: nothing else could be delivered before that.
+     fn log_ends(&mut self) {
+-        if self.state != State::Live || self.window_open() {
++        if self.state != State::Live {
+             return;
+         }
+         for id in std::mem::take(&mut self.to_end) {

@@ -1,6 +1,8 @@
 //! The control socket: one command per connection, one line of JSON back.
 
+use crate::sys::Addr;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
@@ -11,14 +13,40 @@ pub enum Command {
     MarkBegin(String),
     MarkEnd(String),
     Forget(String),
+    /// Somebody needs this point for so many seconds. Until then nobody can have it forgotten.
+    Pin(String, u64),
     /// A keeper is at work, or stays at it. While one is, no other can call the machine lost.
     Hold(String),
     Release(String),
     Lost(Option<String>),
     Rewind(Vec<u8>),
+    /// The same for what came in at a place in the log.
+    RewindAt(u64),
     Restored {
         point: String,
         paced: bool,
+        /// Where the copy is, if not where the machine was at first.
+        at: Option<Ipv4Addr>,
+        keeper: Option<String>,
+    },
+    /// A copy will be at this address. Until the gate has asked it, its system hears nothing from the gate's own.
+    Expect {
+        at: Ipv4Addr,
+        keeper: Option<String>,
+    },
+    /// A copy from this point runs at another address, and does everything again beside the machine.
+    Follow {
+        point: String,
+        at: Ipv4Addr,
+        keeper: Option<String>,
+    },
+    /// The machine is lost, and the second one takes its place.
+    TakeOver(Option<String>),
+    /// The second machine is given up.
+    Leave(Option<String>),
+    /// The machine that is to have the log as well from now on, or none.
+    Mirror {
+        at: Option<Addr>,
         keeper: Option<String>,
     },
     Quit,
@@ -31,26 +59,47 @@ pub fn parse(line: &str) -> Result<Command, String> {
         ["mark-begin", p] => Command::MarkBegin(p.into()),
         ["mark-end", p] => Command::MarkEnd(p.into()),
         ["forget", p] => Command::Forget(p.into()),
+        ["pin", p, seconds] => Command::Pin(p.into(), seconds.parse().map_err(|e| format!("{seconds}: {e}"))?),
         ["hold", keeper] => Command::Hold(keeper.into()),
         ["release", keeper] => Command::Release(keeper.into()),
         ["lost"] => Command::Lost(None),
         ["lost", keeper] => Command::Lost(Some(keeper.into())),
+        ["rewind", "at", place] => Command::RewindAt(place.parse().map_err(|e| format!("{place}: {e}"))?),
         ["rewind", hex] => Command::Rewind(bytes(hex).ok_or(format!("{hex} is not hexadecimal"))?),
         ["restored", p, ref rest @ ..] => {
             let (paced, rest) = rest.split_first().filter(|(w, _)| **w == "paced").map_or((false, rest), |(_, rest)| (true, rest));
-            let keeper = match rest {
-                [] => None,
-                ["by", keeper] => Some((*keeper).into()),
-                _ => return Err(format!("not a command: {}", line.trim())),
-            };
-            Command::Restored { point: p.into(), paced, keeper }
+            let (at, keeper) = rest_of(rest).ok_or(format!("not a command: {}", line.trim()))?;
+            Command::Restored { point: p.into(), paced, at, keeper }
         }
+        ["mirror", at, ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => {
+            Command::Mirror { at: if at == "none" { None } else { Some(at.parse()?) }, keeper }
+        }
+        ["expect", ref rest @ ..] if let Some((Some(at), keeper)) = rest_of(&[&["at"], rest].concat()) => Command::Expect { at, keeper },
+        ["follow", p, ref rest @ ..] => match rest_of(rest) {
+            Some((Some(at), keeper)) => Command::Follow { point: p.into(), at, keeper },
+            _ => return Err(format!("not a command: {}", line.trim())),
+        },
+        ["take-over", ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => Command::TakeOver(keeper),
+        ["leave", ref rest @ ..] if let Some((None, keeper)) = rest_of(rest) => Command::Leave(keeper),
         ["quit"] => Command::Quit,
         _ => return Err(format!("not a command: {}", line.trim())),
     })
 }
 
-fn bytes(hex: &str) -> Option<Vec<u8>> {
+/// Where, and by whom: `[at ADDRESS] [by KEEPER]`.
+fn rest_of(words: &[&str]) -> Option<(Option<Ipv4Addr>, Option<String>)> {
+    let (at, words) = match words {
+        ["at", at, rest @ ..] => (Some(at.parse().ok()?), rest),
+        rest => (None, rest),
+    };
+    match words {
+        [] => Some((at, None)),
+        ["by", keeper] => Some((at, Some((*keeper).into()))),
+        _ => None,
+    }
+}
+
+pub fn bytes(hex: &str) -> Option<Vec<u8>> {
     let pairs = hex.as_bytes().chunks(2);
     pairs.map(|p| std::str::from_utf8(p).ok().filter(|p| p.len() == 2).and_then(|p| u8::from_str_radix(p, 16).ok())).collect()
 }

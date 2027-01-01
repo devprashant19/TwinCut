@@ -7,12 +7,13 @@
  *   tsx live/postgres.ts [ROUNDS] [strict|free]
  */
 import type { NetState } from "virtax";
-import { Cloud, DEATHS, MIB, save, sleep, Watched } from "./cloud.js";
+import { Cloud, DEATHS, History, MIB, save, sleep, Watched } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 4);
 const turns = process.argv[3] === "free" ? "free" : "strict";
 const image = "docker.io/library/postgres:17-alpine";
 const cloud = await Cloud.open("postgres");
+const deaths: object[] = [];
 let code = 1;
 try {
   const people = await cloud.machine("pg-clients", image, ["sleep", "infinity"], { memory: 512 * MIB });
@@ -50,7 +51,6 @@ try {
 
   const load = bench(rounds * 9);
   await sleep(2000);
-  const deaths = [];
   for (let i = 0; i < rounds; i++) {
     const how = DEATHS[i % DEATHS.length]!;
     await sleep(1000 + Math.random() * 4000);
@@ -58,7 +58,7 @@ try {
     console.log(`--- ${i + 1} of ${rounds}: ${how}`);
     await cloud.lose("postgres", how);
     const { recovery, at: back } = await kept.next("recovered", at);
-    deaths.push({ how, back_ms: back - at, point_age_ms: recovery.age, ...recovery.gate });
+    deaths.push({ how, why: recovery.why, back_ms: back - at, point_age_ms: recovery.age, ...recovery.gate });
     await kept.next("point", at);
   }
   const { out } = await load;
@@ -75,12 +75,21 @@ try {
   };
   console.log(verdict);
   console.table(deaths);
-  save(`postgres-${turns}`, { software: "postgres 17, pgbench -N -M prepared -c 8", turns, transactions_per_second: { direct, gated }, rounds: deaths, verdict });
-  await kept.stop();
   const told = verdict.open_transaction_told.join();
-  code = verdict.pgbench_counted > 0 && verdict.pgbench_counted === verdict.history_holds && verdict.failed === 0 && verdict.clients_aborted === 0 && verdict.accounts_match_history && told === "41,42" ? 0 : 1;
+  const right = verdict.pgbench_counted > 0 && verdict.pgbench_counted === verdict.history_holds && verdict.failed === 0 && verdict.clients_aborted === 0 && verdict.accounts_match_history && told === "41,42";
+  const pairs = async (sql: string) => (await psql(sql)).split("\n").map((row) => row.split("|").map(Number));
+  const history = History.of("pgbench 1", {
+    pgbench: out,
+    history: await pairs("select aid, delta from pgbench_history"),
+    accounts: await pairs("select aid, abalance from pgbench_accounts where abalance <> 0"),
+    open_transaction: verdict.open_transaction_told,
+  });
+  save(`postgres-${turns}`, { software: "postgres 17, pgbench -N -M prepared -c 8", turns, transactions_per_second: { direct, gated }, rounds: deaths, verdict, history }, right ? undefined : "the database does not hold what its clients were told");
+  await kept.stop();
+  code = right ? 0 : 1;
 } catch (error) {
   console.error(error);
+  save(`postgres-${turns}`, { turns, asked_for: rounds, rounds: deaths }, error);
 } finally {
   await cloud.close();
 }

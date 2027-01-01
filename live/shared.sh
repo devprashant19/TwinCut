@@ -72,9 +72,9 @@ hand_over() {
   VIRTAX_API=${at[ctl]} VIRTAX_API_KEY=$key "$HOME/.local/bin/vx" node list
   # Virtax takes 30 seconds unless it is told otherwise.
   if [ -n "${GITHUB_ENV:-}" ]; then
-    printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\nDEAD_AFTER=%s\n' "${at[ctl]}" "$key" "${dead_after:-30}" >> "$GITHUB_ENV"
+    printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\nVIRTAX_VERSION=%s\nDEAD_AFTER=%s\n' "${at[ctl]}" "$key" "$version" "${dead_after:-30}" >> "$GITHUB_ENV"
     echo "$HOME/.local/bin" >> "$GITHUB_PATH"
   else
-    printf '\nexport DEAD_AFTER=%s VIRTAX_API=%s VIRTAX_API_KEY=$(cat %s)\n' "${dead_after:-30}" "${at[ctl]}" "$PWD/.virtax-state/api-key"
+    printf '\nexport DEAD_AFTER=%s VIRTAX_VERSION=%s VIRTAX_API=%s VIRTAX_API_KEY=$(cat %s)\n' "${dead_after:-30}" "$version" "${at[ctl]}" "$PWD/.virtax-state/api-key"
   fi
 }

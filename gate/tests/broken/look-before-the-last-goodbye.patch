@@ -1,0 +1,14 @@
+The gate looks at a machine that says goodbye only once it has said all of them.
+net: crash goodbyes
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -108,7 +108,7 @@
+ 
+ /// A process that is killed loses its connections one by one, and the port it listens on maybe last.
+ /// So nobody hears of an end before there was no other for this long, or before the longer time went by.
+-const QUIET: Duration = Duration::from_millis(10);
++const QUIET: Duration = Duration::ZERO;
+ const LONG: Duration = Duration::from_millis(100);
+ 
+ /// The look that a point waits for begins once all ends that were seen before it are written down.

@@ -6,7 +6,7 @@
  *   tsx live/plain.ts [ROUNDS]
  */
 import type { NetState, OciPoint } from "virtax";
-import { Cloud, DEATHS, MIB, save, sleep } from "./cloud.js";
+import { Cloud, DEATHS, MIB, PROOF, save, sleep } from "./cloud.js";
 
 const rounds = Number(process.argv[2] ?? 4);
 const cloud = await Cloud.open("plain");
@@ -15,7 +15,7 @@ try {
   let machine = await cloud.machine("plain", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"]);
   const net = machine.devices.find((d): d is NetState => d.kind === "net")!;
   const people = await cloud.machine("plain-clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 1024 * MIB });
-  await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+  await cloud.put(people, PROOF);
   let point: OciPoint | undefined;
   let busy = false;
   let taken = 0;
@@ -59,9 +59,10 @@ try {
   if (over) throw new Error("the clients were done before the last loss");
   await load;
   clearInterval(points);
-  const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
-  console.log(checked.out, checked.err);
-  save("plain", { software: "redis 7.4, nothing on disk", rounds, verdict: JSON.parse(checked.out) as object });
+  save("plain", { software: "redis 7.4, nothing on disk", rounds, ...(await cloud.judge(people)) });
+} catch (error) {
+  save("plain", { rounds }, error);
+  throw error;
 } finally {
   await cloud.close();
 }

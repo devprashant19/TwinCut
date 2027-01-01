@@ -1,0 +1,13 @@
+Nothing is read from clients while the machine may be gone.
+net: dead_uploads
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -507,7 +507,6 @@
+         if at_work && self.suspect.is_none() && (self.pulse.is_silent() || self.second_outlives()) {
+             self.doubt(SILENT.into());
+         }
+-        self.core.pause(self.suspect.is_some() || self.pulse.is_late());
+         self.probe(now)?;
+         self.finish_closing();
+         self.finish_breaking();

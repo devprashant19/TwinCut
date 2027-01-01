@@ -1,0 +1,15 @@
+What comes in while the log is written anew is in the new one too.
+net: new_log
+
+--- a/src/journal.rs
++++ b/src/journal.rs
+@@ -386,9 +386,6 @@
+             self.file = self.also.take().expect("just seen");
+         }
+         (&*self.file).write_all(&b)?;
+-        if let Some(also) = &self.also {
+-            (&**also).write_all(&b)?;
+-        }
+         self.size += b.len() as u64;
+         self.written += b.len() as u64;
+         if let Some(s) = &self.syncer {
