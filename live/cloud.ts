@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { connect, failed, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
+import { connect, failed, type Client, type Disk, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
 import { History, learn, note } from "./evidence.js";
 
@@ -117,12 +117,27 @@ export class Cloud {
       const [machines, points, disks] = await Promise.all([machine.list(), point.list(), disk.list()]);
       // The machine is there still, and has its disks.
       const used = new Set(machines.flatMap((m) => m.devices.flatMap((d) => (d.kind === "block" ? [d.disk] : []))));
-      const left = [machines, points, disks.filter((d) => !used.has(d.id))].flatMap((some, i) =>
+      const free = disks.filter((d) => !used.has(d.id));
+      const held = tries === 10 ? await this.heldByTheDead(free.filter((d) => Object.entries(d.labels ?? {}).some(([label, of]) => label.startsWith("twincut") && of === name))) : new Set();
+      const left = [machines, points, free.filter((d) => !held.has(d.id))].flatMap((some, i) =>
         some.filter((one) => Object.entries(one.labels ?? {}).some(([label, of]) => label.startsWith("twincut") && of === name)).map((one) => `${["machine", "point", "disk"][i]} ${one.name ?? one.id}`),
       );
       if (left.length === 0 || tries === 10) return left;
       await sleep(1000);
     }
+  }
+
+  /** Those that a dead worker had: Virtax removes none of them before that one is back and lets go. */
+  private async heldByTheDead(disks: readonly Disk[]): Promise<Set<unknown>> {
+    const dead = new Set((await this.client.node.list({ kind: "worker" })).filter((w) => w.health === "dead").map((w) => w.name));
+    const held = new Set<unknown>();
+    for (const disk of disks) {
+      await this.client.disk.remove(disk).catch((error: unknown) => {
+        if (failed(error, "disk-not-let-go") && dead.has(error.failure.worker)) held.add(disk.id);
+        console.log(`disk ${disk.name ?? disk.id} is not removed: ${String(error)}`);
+      });
+    }
+    return held;
   }
 
   /** The newest one of this name: the one whose place it took may still be there for a while. */
