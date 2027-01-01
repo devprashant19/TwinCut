@@ -45,7 +45,8 @@ class FakeGate {
   private expected = new Set<string>();
   /** What a point waits for before the gate counts it. */
   counts: Promise<void> = Promise.resolve();
-  /** What happens to the answer once a command has done its work. */
+  /** What happens before a command gets here, and to the answer once it has done its work. */
+  beforehand: (command: string) => void = () => undefined;
   afterwards: (command: string) => void = () => undefined;
   asked: { number: number; what: string } | null = null;
   did: { number: number; why: string | null } | null = null;
@@ -70,6 +71,7 @@ class FakeGate {
     const tool = await this.past(machine, command);
     if (tool) return tool;
     if (words[0] === "watch") return { output: `${this.status()}\n` };
+    this.beforehand(words.join(" "));
     if (words[0] !== "status" && words[0] !== "hold" && words[0] !== "release") this.heard.push(words.join(" ").replace(/ by \w{8}$/, "").replace(/^(restored .*) at \S+$/, "$1"));
     const error = await this.obey(words);
     this.afterwards(words.join(" "));
@@ -199,7 +201,7 @@ class FakeGate {
         return undefined;
       case "restored": {
         if (more.at(-2) !== "by" || (this.keeper ??= more.at(-1)!) !== more.at(-1)) return `keeper ${this.keeper} is at work`;
-        if (this.state !== "lost") return "the machine was not reported lost";
+        if (this.state !== "lost" && this.state !== "refused") return "the machine was not reported lost";
         const at = more[more.indexOf("at") + 1]!;
         if (!this.expected.has(at)) return "the gate was not told of it";
         if (!(await this.taken(at))) return "nothing runs at the address";
@@ -861,7 +863,7 @@ describe("keeper", () => {
     const keeper = await protect();
     vi.spyOn(client.machine, "list").mockRejectedValueOnce(new VirtaxError({ class: "unavailable", code: "no-leader" }));
     await during(keeper, async () => {
-      await until(() => named("waiting").length === 1);
+      await until(() => named("cluster-back").length === 1);
       gate.state = "suspect";
       await until(() => named("recovered").length === 1);
     });
@@ -943,6 +945,274 @@ describe("keeper", () => {
     expect(await client.point.list()).toHaveLength(1);
     await unprotect(client, "redis", { evenIfLost: true });
     expect(await client.point.list()).toEqual([]);
+  });
+
+  describe("when the cluster does not answer", () => {
+    /** Nobody can ask the cluster for anything from now on. Gives back how that ends. */
+    const outage = () => {
+      const { machine, point, disk, node } = client;
+      const asked: [object, string[]][] = [
+        [machine, ["list", "get", "exec", "capture", "create", "start", "stop", "remove", "update"]],
+        [machine.fs, ["read", "readText", "write", "rename", "mkdir", "exists", "remove"]],
+        [point, ["list", "get", "remove"]],
+        [disk, ["list", "get", "copy", "remove"]],
+        [node, ["list"]],
+      ];
+      const spies = asked.flatMap(([part, names]) => names.map((name) => vi.spyOn(part as never, name as never).mockImplementation((() => Promise.reject(new VirtaxError({ class: "unavailable", code: "api-unreachable" }))) as never)));
+      return () => spies.forEach((spy) => spy.mockRestore());
+    };
+    /** It is away for a while, from when the gate was about to be told this, or from when it has done it and says so. */
+    const awayAt = (when: "beforehand" | "afterwards", command: string) => {
+      let gone = false;
+      gate[when] = (said) => {
+        if (gone || !said.startsWith(command)) return;
+        gone = true;
+        setTimeout(outage(), 400);
+        throw new Error("the way to the gate broke");
+      };
+    };
+    const heard = (what: string) => gate.heard.filter((h) => h.startsWith(what));
+    const nothingLost = () => expect([named("refused"), named("given-up"), named("cluster-away").length, named("cluster-back").length]).toEqual([[], [], 1, 1]);
+
+    it("goes on, says so once, and brings back what was lost meanwhile", async () => {
+      await during(await protect(), async () => {
+        const back = outage();
+        await until(() => named("cluster-away").length === 1);
+        gate.state = "suspect";
+        await new Promise((r) => setTimeout(r, 1200));
+        back();
+        await until(() => named("recovered").length === 1);
+      });
+      nothingLost();
+      expect(named("waiting")).toEqual([]);
+      expect((await kept())?.phase).toBe("running");
+    });
+
+    it("goes on when one command gets no answer", async () => {
+      const keeper = await protect();
+      let silent = 0;
+      answer = (exec) => (exec.command[2] === "hold" && silent++ % 3 === 0 ? Promise.resolve({ code: 128 }) : gate.exec(exec));
+      await during(keeper, async () => {
+        await until(() => silent > 2);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+      });
+      expect([...named("refused"), ...named("given-up")]).toEqual([]);
+    }, 10_000);
+
+    const WHEN = ["beforehand", "afterwards"] as const;
+
+    it.each(["hold", "lost", "expect", "restored"].flatMap((command) => WHEN.map((when) => [command, when] as const)))("brings the machine back once when nobody knows whether the gate heard %s (%s)", async (command, when) => {
+      await during(await protect(), async () => {
+        await until(() => gate.keeper !== null);
+        gate.state = "suspect";
+        awayAt(when, command);
+        await until(() => named("recovered").length === 1);
+        await new Promise((r) => setTimeout(r, 300));
+      });
+      nothingLost();
+      expect([named("recovered").length, heard("restored").length, gate.state, (await kept())?.phase]).toEqual([1, 1, "live", "running"]);
+    });
+
+    it("does not throw a copy away that catches up meanwhile", async () => {
+      await during(await protect(), async () => {
+        await until(() => gate.keeper !== null);
+        gate.slow = 600;
+        gate.afterwards = (command) => {
+          if (!command.startsWith("restored")) return;
+          gate.afterwards = () => undefined;
+          setTimeout(() => setTimeout(outage(), 800), 100);
+        };
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+      });
+      nothingLost();
+      expect([heard("lost").length, heard("restored").length]).toEqual([1, 1]);
+    });
+
+    it("makes another copy when nobody knows whether the gate has refused this one or the one before", async () => {
+      const keeper = await protect();
+      await keeper.takePoint();
+      const [old, young] = gate.points as [string, string];
+      gate.refuses = new Set([young]);
+      // As the gate itself does: the last refusal is what it says until it is told of the next copy.
+      gate.atLoss = (losses) => void (losses > 1 && (gate.state = "refused"));
+      const restored = gate["obey"].bind(gate);
+      gate["obey"] = (words) => (words[0] === "restored" && (gate.state = "lost"), restored(words));
+      await during(keeper, async () => {
+        gate.state = "suspect";
+        await until(() => heard("restored").length === 1);
+        awayAt("beforehand", "restored");
+        await until(() => named("recovered").length === 1);
+      });
+      expect(named("refused")).toMatchObject([{ point: young }]);
+      expect(heard("restored")).toEqual([`restored ${young}`, `restored ${old}`]);
+    });
+
+    it("holds it against no point when it is away while a copy is made", async () => {
+      await during(await protect(), async () => {
+        vi.spyOn(client.machine, "create").mockImplementationOnce((() => {
+          setTimeout(outage(), 400);
+          return Promise.reject(new VirtaxError({ class: "unavailable", code: "outcome-unknown" }));
+        }) as never);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+      });
+      nothingLost();
+    });
+
+    it.each(WHEN)("lets the second machine take over once (%s)", async (when) => {
+      await during(await Keeper.protect(client, "redis", program, { ...options, standby: true }), async () => {
+        await until(() => gate.second !== null);
+        awayAt(when, "take-over");
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+      });
+      nothingLost();
+      expect(named("recovered")).toMatchObject([{ recovery: { second: true } }]);
+      expect([heard("take-over").length, heard("lost")]).toEqual([1, []]);
+      expect(ipOf(await redis())).toBe(gate.machine);
+    });
+
+    it.each(["change-over", "did"].flatMap((command) => WHEN.map((when) => [command, when] as const)))("undoes a change once when nobody knows whether the gate heard %s (%s)", async (command, when) => {
+      const keeper = await protect();
+      await keeper.takePoint();
+      const [old] = gate.points;
+      await during(keeper, async () => {
+        awayAt(when, command);
+        await (await resume()).heal(old!);
+        await until(() => gate.asked === null);
+        await until(async () => ipOf(await redis()) === gate.machine);
+      });
+      expect([named("healed").length, heard("follow").length, heard("change-over").length]).toEqual([1, 1, 1]);
+    });
+
+    it("does not go back twice, and says that nobody knows", async () => {
+      const keeper = await protect();
+      awayAt("afterwards", "rewind");
+      await expect(keeper.rewind("FLUSHALL")).rejects.toThrow(/nobody knows whether it goes back/);
+      expect(heard("rewind")).toHaveLength(1);
+    });
+
+    it("goes back although it cannot be asked for a while how that goes", async () => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => gate.keeper !== null);
+        const other = await resume();
+        gate.afterwards = (command) => {
+          if (command.startsWith("rewind")) setTimeout(() => setTimeout(outage(), 400), 5);
+        };
+        expect(await other.rewind("FLUSHALL")).toBe(true);
+      });
+      expect(heard("rewind")).toHaveLength(1);
+    });
+
+    it("ends when the gate is gone for good, and nobody else has its log", async () => {
+      const keeper = await protect();
+      const running = keeper.run();
+      const door = (await theGate())!;
+      await client.machine.stop(door, { force: true, wait: true });
+      await client.machine.remove(door);
+      answer = () => Promise.reject(new Error("there is no such machine"));
+      await expect(running).rejects.toThrow(/the gate's machine is gone/);
+    });
+  });
+
+  describe("once no point brought the machine back", () => {
+    const giveUp = async () => {
+      const keeper = await protect();
+      gate.refuses = new Set([...gate.points, `${gate.points[0]} paced`]);
+      gate.state = "suspect";
+      expect(await keeper.run()).toBe("given-up");
+      gate.refuses.clear();
+      [events, gate.heard] = [[], []];
+      // It still says why it refused the last one.
+      gate.state = "refused";
+    };
+    const tried = () => gate.heard.filter((h) => h.startsWith("lost") || h.startsWith("restored"));
+    afterEach(() => void vi.unstubAllEnvs());
+
+    it("does not try again by itself, and says why", async () => {
+      await giveUp();
+      expect(await (await resume()).run()).toBe("given-up");
+      expect(named("given-up")).toMatchObject([{ why: "output byte 7 differs" }]);
+      await expect((await resume()).point()).rejects.toThrow(/cannot be brought back/);
+      expect(tried()).toEqual([]);
+    });
+
+    it("tries again when it is told to", async () => {
+      await giveUp();
+      const keeper = await resume();
+      await keeper.tryAgain();
+      await during(keeper, () => until(() => named("recovered").length === 1));
+      // That was the end of it.
+      gate.state = "lost";
+      await during(await resume(), () => until(() => named("recovered").length === 2));
+    });
+
+    it("goes back further when it is told to", async () => {
+      await giveUp();
+      expect(await (await resume()).rewind("FLUSHALL")).toBe(true);
+      expect(named("recovered")).toHaveLength(1);
+    });
+
+    it("stays there in the cluster, where it would only be started again, until somebody says what to do", async () => {
+      await giveUp();
+      vi.stubEnv("TWINCUT_KEEPER", "abcd1234");
+      const inside = await resume();
+      await during(inside, async () => {
+        await until(() => named("given-up").length === 1);
+        await new Promise((r) => setTimeout(r, 1500));
+        expect([named("given-up").length, tried(), gate.keeper]).toEqual([1, [], "abcd1234"]);
+        vi.unstubAllEnvs();
+        expect(await (await resume()).rewind("FLUSHALL")).toBe(true);
+        await until(() => named("point").length === 1);
+        gate.refuses = new Set([...gate.points, `${gate.points.at(-1)} paced`]);
+        gate.state = "suspect";
+        vi.stubEnv("TWINCUT_KEEPER", "abcd1234");
+        await until(() => named("given-up").length === 2);
+      });
+    }, 15_000);
+  });
+
+  describe("when somebody pauses the machine", () => {
+    it.each(["paused", "hibernated"] as const)("leaves it alone while it is %s, says so once, and takes no points", async (phase) => {
+      const keeper = await Keeper.protect(client, "redis", program, { ...options, every: 100 });
+      await (phase === "paused" ? client.machine.pause((await kept())!, { wait: true }) : client.machine.hibernate((await kept())!, { wait: true }));
+      gate.state = "suspect";
+      events = [];
+      await during(keeper, async () => {
+        await until(() => named("resting").length === 1);
+        await new Promise((r) => setTimeout(r, 1500));
+      });
+      expect(events).toMatchObject([{ what: "resting", phase }]);
+    });
+
+    it("gives the gate a moment to hear it when it goes on", async () => {
+      const keeper = await protect();
+      await client.machine.pause((await kept())!, { wait: true });
+      gate.state = "suspect";
+      await during(keeper, async () => {
+        await until(() => named("resting").length === 1);
+        await client.machine.resume((await kept())!, { wait: true });
+        await new Promise((r) => setTimeout(r, 1200));
+        gate.state = "live";
+        await new Promise((r) => setTimeout(r, 300));
+        expect(named("lost")).toEqual([]);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 1);
+      });
+    });
+  });
+
+  it("says that another keeper is at work, and that it takes over only after that one", async () => {
+    await protect();
+    await during(await resume(), async () => {
+      await until(() => gate.keeper !== null);
+      const first = gate.keeper;
+      await during(await resume(), () => until(() => named("standing-by").length === 1));
+      expect(named("standing-by")).toMatchObject([{ keeper: first }]);
+    });
   });
 
   describe("looking at the past", () => {

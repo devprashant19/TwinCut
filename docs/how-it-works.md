@@ -123,7 +123,7 @@ While the machine is suspect, or has not answered for 200 ms, nothing more is re
 
 The secret is part of the memory, so a copy has it too. A copy counts as brought up to date only after the gate has seen it there, and a point counts only after a look that began once the point was ready. Otherwise a machine that came up empty at the wrong moment could pass for the copy, or be captured as if it were the machine.
 
-The keeper hears of the rest from Virtax: machines that stop or are removed.
+The keeper hears of the rest from Virtax: machines that stop or are removed. Virtax does not say who stopped one. A machine whose kernel died and one that its owner stopped look alike, so both are brought back, and so is one that somebody removed. To stop a machine for good, `unkeep` it first. A machine that is paused or hibernated is different, since only somebody who asks for it does that: the keeper leaves it alone, says so once, and takes no points of it. Its clients wait, and go on with it when it goes on.
 
 ## A second machine
 
@@ -202,7 +202,7 @@ A copy that dies before it has caught up counts as a death. One that never start
 
 The gate cannot tell a request that kills from one that was open during two losses from outside, a few seconds apart. The client of that one loses its connection, and its request was not carried out. In the simulated world, which has far more losses than any cluster, that happens to about one in fifty of the requests that are taken out.
 
-If nothing helps, the keeper tries the points it has and gives up. `twincut start-over` is the way out then.
+If nothing helps, the keeper tries the points it has and [gives up](#the-keeper).
 
 ## Going back to a request
 
@@ -277,7 +277,9 @@ The keeper ([`keeper.ts`](../packages/keeper/src/keeper.ts)) takes the points an
 
 How long a pause is depends on how much the copy has to catch up with. So a point is not only due every `--every` seconds. The gate counts for how long the machine has really worked since the newest point, and the keeper takes the next one once a copy would need longer than `--pause` seconds for the same. How fast a copy is for this software it learns from each recovery.
 
-Several keepers may run for one machine. The one at work tells the gate so every second. Another one can take over once the gate has heard nothing for three seconds, and until then the gate refuses it every step of a recovery.
+Several keepers may run for one machine. The one at work tells the gate so every second. Another one can take over once the gate has heard nothing for three seconds, and until then the gate refuses it every step of a recovery. One that only stands by says so, since nothing that it was told counts before it is at work.
+
+**When the cluster's API is away**, such as for an upgrade, the gate goes on passing everything through. A machine that is lost in that time comes back only after it. The keeper says once that the cluster does not answer, asks again after a wait that grows to five seconds, and says once that it is back. Of a command that got no answer it does not know whether the gate has heard it. What only asks is asked again, and so is what does no harm twice, such as `lost` or `expect`. For `take-over` and `change-over` it reads from the gate's status whether that has begun, and tells the gate once more only if not. When the status does not show that the gate has gone on with a copy, the keeper makes another one, since a copy may be asked only once. So a copy that was catching up all the while is not thrown away, and no point is held to be bad because nobody could be asked. `rewind` goes back further each time. It is never said twice, and whoever asked for it hears that nobody knows. The keeper ends when the gate itself is gone for good and nobody else has its log: when its machine was removed, or its worker is dead, or its program has not run for 30 seconds.
 
 **In the cluster itself.** With `--in-cluster` the keepers are machines too ([`staff.ts`](../packages/keeper/src/staff.ts)), and nothing has to go on running elsewhere. There are two, on different workers, and as far from the machine and its gate as the cluster has room for. Virtax starts a keeper again when its program ends. When its whole machine is lost, the other one is at work three seconds later, and sees to it that there are two again. After the loss of a worker both may be on the same one. When there is another worker, one of them moves there while it runs.
 
@@ -290,6 +292,8 @@ The order in a recovery matters. The gate is told `lost` before anything new can
 A copy runs on disks of its own, which are removed when nothing holds them any more. The disk that the machine was first made with is never touched. It is not used again after the first loss, and yours to remove.
 
 It tries the newest point, then the older ones, then the newest one again at the pace of the original, for software in which the order of events depends on time. If all are refused, it gives up. Clients still wait at that point, and nothing wrong has reached them.
+
+That lasts. The reason is written down on the gate's machine, `twincut status` shows it, and no keeper tries the same points again, however often it is started. The keepers in the cluster stay there and wait for what somebody decides. `keep --try-again` tries all points once more, `rewind` goes back to before a request, and `start-over` restores the newest point the ordinary way.
 
 ## How this is tested
 

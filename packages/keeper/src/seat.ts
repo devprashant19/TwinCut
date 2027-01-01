@@ -1,5 +1,5 @@
 import { failed, type Arrival, type BlockDevice, type Client, type DiskId, type Machine, type NodeName, type OciMachine, type OciPoint, type OciResume } from "virtax";
-import { FACE, FOR, isMasked, netOf, onceFree, SECOND_FOR, type Create, type Kept } from "./gate.js";
+import { FACE, FOR, isMasked, netOf, NoAnswer, onceFree, SECOND_FOR, type Create, type Kept } from "./gate.js";
 
 /** What a machine is made from: a copy of each disk of the point. */
 export interface Copies {
@@ -212,14 +212,22 @@ export async function sweepDisks(client: Client, labels: Record<string, string>,
 
 /** Whether a call failed for something that passes, such as a cluster without room. That says nothing against a point. */
 export function passes(error: unknown): boolean {
-  if (error instanceof NoneFits) return true;
-  if (failed(error)) {
-    const { class: kind, code } = error.failure;
-    return (kind === "exhausted" || kind === "unavailable" || code === "address-taken") && code !== "closed" && code !== "cancelled";
-  }
-  // A gate that does not answer may be gone. But when the cluster does not answer either, nobody can tell.
-  const cause = error instanceof Error ? error.cause : undefined;
-  return failed(cause) && (cause.failure.code === "api-unreachable" || cause.failure.code === "no-leader");
+  if (error instanceof NoneFits || isUnknown(error)) return true;
+  if (!failed(error)) return false;
+  const { class: kind, code } = error.failure;
+  return (kind === "exhausted" || kind === "unavailable" || code === "address-taken") && code !== "closed" && code !== "cancelled";
+}
+
+/** Whether the cluster's API itself does not answer. */
+export function isAway(error: unknown): boolean {
+  if (failed(error)) return error.failure.code === "api-unreachable" || error.failure.code === "no-leader" || error.failure.code === "connection-lost";
+  return error instanceof Error && isAway(error.cause);
+}
+
+/** Whether nobody knows if what was asked for was done. It may be asked for again only if it does no harm twice. */
+export function isUnknown(error: unknown): boolean {
+  if (error instanceof NoAnswer) return !failed(error.cause) || passes(error.cause) || error.cause.failure.class === "conflict";
+  return isAway(error);
 }
 
 /**

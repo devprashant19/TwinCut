@@ -3,7 +3,7 @@ import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
 import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, inside, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
-import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
+import { isAway, isUnknown, passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
 import { mask, Second, type SecondEvent } from "./second.js";
 import { dismiss, inCluster, type Staff, type StaffEvent } from "./staff.js";
@@ -57,6 +57,13 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "lost"; readonly why: string }
   | { readonly what: "cut"; readonly why: string }
   | { readonly what: "waiting"; readonly why: string }
+  /** The cluster's API does not answer, and then it does again, `took` milliseconds later. What was lost meanwhile is seen only then. */
+  | { readonly what: "cluster-away"; readonly why: string }
+  | { readonly what: "cluster-back"; readonly took: number }
+  /** Another keeper is at work, and this one only if that one goes. */
+  | { readonly what: "standing-by"; readonly keeper: string }
+  /** Somebody paused the machine. Clients wait until it goes on. */
+  | { readonly what: "resting"; readonly phase: "paused" | "hibernated" }
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
   | { readonly what: "recovered"; readonly recovery: Recovery }
   | SecondEvent
@@ -110,8 +117,14 @@ const NEARLY_MS = 150;
 /** How long clients may wait for that. */
 const WAY_MS = 1_000;
 
-/** A keeper that is gone without a word, or a machine that was halted, is given this long until the gate has noticed. */
+/** A keeper that is gone without a word, or a machine that was halted or paused, is given this long until the gate has noticed. */
 const NOTICED_MS = 5_000;
+
+/** A machine stands still for a moment while a point is taken of it. Only after this long somebody has paused it. */
+const PAUSED_MS = 1_000;
+
+/** How often to look whether somebody said what to do with a machine that no point brought back. */
+const GIVEN_UP_MS = 1_000;
 
 /** A gate that takes no commands for this long is not there any more. */
 const GATE_ANSWERS_MS = 10_000;
@@ -146,7 +159,8 @@ export class Keeper {
   private taken = 0;
   /** The point that the machine last came back from, and until when it is kept beside the newest ones. */
   private proven = { point: "", until: 0 };
-  private readonly id = inCluster() ?? randomUUID().slice(0, 8);
+  private readonly inside = inCluster();
+  private readonly id = this.inside ?? randomUUID().slice(0, 8);
   private running = false;
   /** Whoever asks for the machine to be brought back while that is under way waits for the same thing. */
   private recovering: Promise<boolean> | undefined;
@@ -167,6 +181,16 @@ export class Keeper {
   private watching = new AbortController();
   /** How long to wait before the next try, while the cluster cannot do what is asked. */
   private patience = 0;
+  /** Since when its API does not answer. */
+  private away: number | undefined;
+  /** How the last thing ended that was asked for. The gate may not have heard it. */
+  private ended: { readonly number: number; readonly why: string } | undefined;
+  /** What was told already, so that it is told once. */
+  private gaveUp: string | undefined;
+  private leader: string | undefined;
+  /** Since when the machine is paused, and until when the gate may not know yet that it goes on. */
+  private resting: number | undefined;
+  private waking = 0;
 
   private constructor(
     private readonly client: Client,
@@ -247,8 +271,8 @@ export class Keeper {
     try {
       await this.atWork(async () => {
         await this.hold();
-        await this.gate.command("restored", point, "at", this.kept.ip, "by", this.id);
-        const { state, why } = await this.gate.settled(async () => undefined);
+        await this.restored(point);
+        const { state, why } = await this.insist(() => this.gate.settled(async () => undefined));
         if (state !== "live" && state !== "suspect") throw new Error(why ?? state);
       });
     } catch (error) {
@@ -270,9 +294,15 @@ export class Keeper {
     this.raise();
   }
 
+  /** Has all points tried once more that did not bring the machine back. */
+  tryAgain(): Promise<void> {
+    return this.gate.tryAgain();
+  }
+
   /**
    * Keeps the machine until it is told to stop, or until no point brings the machine back. Any number of
    * keepers may run for one machine: one is at work, and another takes over seconds after that one is gone.
+   * In the cluster it stays there for what somebody asks next, as it would only be started again.
    */
   async run(): Promise<"stopped" | "given-up"> {
     void this.listen();
@@ -282,11 +312,13 @@ export class Keeper {
       while (!this.stopping.signal.aborted) {
         this.alarmed = false;
         try {
-          if (!(await this.look())) return "given-up";
+          if (await this.look()) continue;
+          if (!this.inside) return "given-up";
+          await this.quiet(GIVEN_UP_MS);
         } catch (error) {
           if (error instanceof GateLost) {
             if (!(await this.goOn(error.message))) return "given-up";
-          } else if (passes(error)) await this.wait(reason(error));
+          } else if (passes(error)) await this.wait(error);
           else throw error;
         }
       }
@@ -301,9 +333,12 @@ export class Keeper {
   private async look(): Promise<boolean> {
     const status = await this.hold();
     if (status.keeper !== this.id) {
+      if (status.keeper && status.keeper !== this.leader) this.tell({ what: "standing-by", keeper: status.keeper });
+      this.leader = status.keeper ?? undefined;
       await this.pause(500);
       return true;
     }
+    this.leader = this.id;
     if (this.isNew) {
       // It was made from what was known before a second machine may have taken over.
       await this.gate.keep(this.kept);
@@ -315,6 +350,9 @@ export class Keeper {
     this.seeToStaff();
     const why = await this.trouble(status);
     if (why !== undefined) {
+      const gaveUp = status.state === "lost" || status.state === "refused" ? await this.gate.givenUp() : undefined;
+      if (gaveUp !== undefined) return this.giveUp(gaveUp);
+      this.gaveUp = undefined;
       try {
         return await this.recover(why, status);
       } catch (error) {
@@ -326,6 +364,11 @@ export class Keeper {
     }
     this.patience = 0;
     if (status.asked) await this.serve(status.asked);
+    if (status.state !== "live" || this.resting !== undefined) {
+      // It is paused, or was until just now.
+      await this.quiet(200);
+      return true;
+    }
     if (!this.undoing) this.second?.tend(status, this.seat, this.find);
     if (Date.now() >= this.due(status)) await this.takePoint();
     else if (!this.alarmed) await this.quiet(Math.min(this.undoing ? 50 : 1000, this.nextPoint - Date.now()));
@@ -335,7 +378,36 @@ export class Keeper {
   /** Says that this keeper is at work, unless another one is. The answer tells which one it is. */
   private async hold(): Promise<GateStatus> {
     await this.gate.up();
-    return this.gate.command("hold", this.id);
+    const status = await this.gate.command("hold", this.id);
+    if (this.away !== undefined) {
+      this.tell({ what: "cluster-back", took: Date.now() - this.away });
+      this.away = undefined;
+      this.patience = 0;
+    }
+    return status;
+  }
+
+  /** Does this until an answer comes. Another keeper may be at work by then, so that is looked at first. What is asked for must do no harm twice. */
+  private async insist<T>(work: () => Promise<T>): Promise<T> {
+    for (let again = false; ; again = true) {
+      try {
+        if (again) await this.stillAtWork();
+        return await work();
+      } catch (error) {
+        if (!passes(error) || this.stopping.signal.aborted) throw error;
+        await this.wait(error);
+      }
+    }
+  }
+
+  /** Tells the gate to do what it must not do twice. If no answer comes, its status says whether it was `done`. */
+  private async once(done: (status: GateStatus) => boolean, ...words: string[]): Promise<void> {
+    let told = false;
+    await this.insist(async () => {
+      if (told && done(await this.gate.status())) return;
+      told = true;
+      await this.gate.command(...words);
+    });
   }
 
   /**
@@ -377,6 +449,7 @@ export class Keeper {
         // It knows nothing of the second machine, whose connections went with the last gate as well.
         this.second?.over();
         this.undoing = undefined;
+        this.ended = undefined;
         this.watching.abort();
         this.watching = new AbortController();
         this.patience = 0;
@@ -388,7 +461,7 @@ export class Keeper {
           return false;
         }
         if (!(error instanceof GateLost) && !passes(error)) throw error;
-        await this.wait(reason(error));
+        await this.wait(error);
       }
     }
     return true;
@@ -465,12 +538,18 @@ export class Keeper {
   private async trouble(status: GateStatus): Promise<string | undefined> {
     const machine = await this.seat.taken();
     if (machine && this.kept.face && this.opened !== machine.id) void this.open(machine);
-    if (machine?.phase === "paused" || machine?.phase === "hibernated") return undefined;
+    if (machine?.phase === "paused" || machine?.phase === "hibernated") {
+      this.rest(machine.phase);
+      return undefined;
+    }
+    this.resting = undefined;
     switch (status.state) {
       case "live":
+        this.waking = 0;
         if (!machine) return "the machine was removed";
         return machine.phase === "stopped" ? "the machine stopped" : undefined;
       case "suspect":
+        if (machine?.phase === "running" && Date.now() < this.waking) return undefined;
         return status.why ?? "the machine is not itself";
       case "lost":
         return status.why ?? "it was lost before this keeper looked";
@@ -481,6 +560,15 @@ export class Keeper {
     }
   }
 
+  /** It stands still, and nothing is wrong with it. */
+  private rest(phase: "paused" | "hibernated"): void {
+    const now = Date.now();
+    this.resting ??= now;
+    if (now - this.resting < PAUSED_MS) return;
+    if (this.waking < this.resting) this.tell({ what: "resting", phase });
+    this.waking = now + NOTICED_MS;
+  }
+
   /**
    * Goes back to right before the last request that holds a text, or what came in at a place, as if nothing had happened since. All
    * connections break. What services were asked since stays done. The keeper that is at work, here or
@@ -488,10 +576,21 @@ export class Keeper {
    */
   async rewind(to: string | { readonly place: number }): Promise<boolean> {
     const words = typeof to === "string" ? [Buffer.from(to).toString("hex")] : ["at", String(to.place)];
-    await this.gate.command("rewind", ...words);
+    await this.gate.command("rewind", ...words).catch((error: unknown) => {
+      // Once more, it would go back further.
+      throw isUnknown(error) ? new Error(`nobody knows whether it goes back, so look at it before you ask again: ${reason(error)}`, { cause: error }) : error;
+    });
+    let told = false;
     this.raise();
     for (const end = Date.now() + 60_000; Date.now() < end; await this.pause(50)) {
-      const { state, keeper } = await (this.running ? this.gate.status() : this.hold());
+      const status = await this.heard(async () => {
+        // What was given up is worth a try again from there.
+        if (!told) await this.tryAgain();
+        told = true;
+        return this.running ? this.gate.status() : this.hold();
+      });
+      if (!status) continue;
+      const { state, keeper } = status;
       if (state === "live") return true;
       if (this.running && keeper === this.id && this.recovering) return this.recovering;
       if (this.running || keeper !== this.id) continue;
@@ -519,14 +618,15 @@ export class Keeper {
     const number = (await this.gate.command("ask", ...what.split(" "))).asked?.number;
     try {
       for (;;) {
-        const status = await (this.running ? this.gate.status() : this.hold());
+        const status = await this.heard(() => (this.running ? this.gate.status() : this.hold()));
+        if (!status) continue;
         if (status.did?.number === number) {
           if (status.did?.why) throw new Error(status.did.why);
           break;
         }
         if (status.asked?.number !== number) throw new Error("the gate was lost meanwhile, and nobody knows whether it was done");
         if (this.running || status.keeper !== this.id) await this.pause(100);
-        else if (!(await this.look())) throw new Error("the machine cannot be brought back");
+        else if ((await this.heard(() => this.look())) === false) throw new Error("the machine cannot be brought back");
       }
       // Nobody comes after this one to finish it.
       const machine = this.running || !this.kept.face ? undefined : await this.seat.taken();
@@ -536,21 +636,36 @@ export class Keeper {
     }
   }
 
+  /** Nothing if no answer came. Whoever asks then asks again after a while. */
+  private async heard<T>(question: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await question();
+    } catch (error) {
+      if (!isUnknown(error)) throw error;
+      await this.wait(error);
+      return undefined;
+    }
+  }
+
   // --- What others ask for ---
 
   /** Who cannot do it beside this keeper asks for it through the gate, and hears there how it ended. */
   private async serve({ number, what }: Asked): Promise<void> {
     const [word, point = ""] = what.split(" ");
-    let why = "";
-    try {
-      if (word === "point") why = (await this.takePoint()) ? "" : "no point can be taken just now";
-      else if (word !== "heal") why = `no keeper knows how to do that: ${what}`;
-      else if (!(await this.undo(number, point))) return;
-    } catch (error) {
-      if (error instanceof GateLost) throw error;
-      why = reason(error);
+    if (this.ended?.number !== number) {
+      let why = "";
+      try {
+        if (word === "point") why = (await this.takePoint()) ? "" : "no point can be taken just now";
+        else if (word !== "heal") why = `no keeper knows how to do that: ${what}`;
+        else if (!(await this.undo(number, point))) return;
+      } catch (error) {
+        if (error instanceof GateLost || isUnknown(error)) throw error;
+        why = reason(error);
+      }
+      this.ended = { number, why };
     }
-    await this.hold();
+    const { why } = this.ended;
+    if ((await this.hold()).keeper !== this.id) return;
     await this.gate.command("did", String(number), ...(why ? [Buffer.from(why).toString("hex")] : []), "by", this.id);
   }
 
@@ -570,7 +685,7 @@ export class Keeper {
       // No point holds what the machine is now.
       this.nextPoint = Date.now();
     } catch (error) {
-      await this.seat.clearSecond().catch(() => undefined);
+      if (undoing.failed) await this.seat.clearSecond().catch(() => undefined);
       throw error;
     } finally {
       if (undoing.done || undoing.failed) {
@@ -595,11 +710,11 @@ export class Keeper {
         return undefined;
       }
       return await this.atWork(async () => {
-        await this.gate.command("change-over", String(WAY_MS), "by", this.id);
+        await this.once((s) => s.machine === at || !s.second, "change-over", String(WAY_MS), "by", this.id);
         for (;;) {
-          const status = await this.gate.status();
+          const status = await this.insist(() => this.gate.status());
           if (status.machine === at && (status.state === "live" || status.state === "suspect")) {
-            await this.settle(at);
+            await this.insist(() => this.settle(at));
             return (undoing.done = status);
           }
           if (status.machine !== at && !status.second) throw new Error(status.second_why ?? "the machine was lost meanwhile");
@@ -608,7 +723,8 @@ export class Keeper {
         }
       });
     } catch (error) {
-      undoing.failed = error;
+      // If only no answer came, the one from the older point still catches up.
+      if (error === undoing.failed || !isUnknown(error)) undoing.failed = error;
       throw error;
     }
   }
@@ -834,18 +950,18 @@ export class Keeper {
     if (second?.state !== "following") return false;
     const clock = stopwatch();
     try {
-      await this.gate.command("take-over", "by", this.id);
+      await this.once((s) => s.machine === second.at, "take-over", "by", this.id);
       clock.lap("told");
-      const end = await this.gate.settled(async () => undefined);
+      const end = await this.insist(() => this.gate.settled(async () => undefined));
       if (end.state !== "live" && end.state !== "suspect") throw new Error(end.why ?? end.state);
       clock.lap("caught_up");
       const from = (await this.seat.taken().catch(() => undefined))?.on;
-      const to = (await this.settle(second.at))?.on;
+      const to = (await this.insist(() => this.settle(second.at)))?.on;
       if (this.undoing?.at === second.at) {
         // It was about to take this place anyway. What is to be undone is in the newer points.
         for (const { name } of end.points.slice(end.points.findIndex((p) => p.name === second.point) + 1)) {
-          await this.gate.command("pin", name, "0");
-          await this.gate.command("forget", name);
+          await this.insist(() => this.gate.command("pin", name, "0"));
+          await this.insist(() => this.gate.command("forget", name));
         }
         this.undoing.done = end;
       }
@@ -875,9 +991,11 @@ export class Keeper {
 
   private async moveTo(ip: string): Promise<void> {
     if (ip === this.kept.ip) return;
-    this.kept = this.at(ip);
-    this.seat = new Seat(this.client, this.kept);
-    await this.gate.keep(this.kept);
+    const next = this.at(ip);
+    // This comes first. If nobody knows whether it was written, it is not known here either, and done again.
+    await this.gate.keep(next);
+    this.kept = next;
+    this.seat = new Seat(this.client, next);
   }
 
   /**
@@ -903,7 +1021,7 @@ export class Keeper {
     const newest = points.findLast((p) => p.ready)?.name;
     if (cut) this.tell({ what: "cut", why: cut });
     clock.lap("told");
-    let attempts = await this.attempts(points);
+    let attempts = await this.insist(() => this.attempts(points));
     let last = "there is no point to go back to";
     let from: NodeName | undefined;
     for (let next = attempts.shift(); next; next = attempts.shift()) {
@@ -932,12 +1050,13 @@ export class Keeper {
           if (copy) await this.wearer.wear(copy, this.kept, true);
         }
         clock.lap("started");
-        await this.gate.command("restored", name, ...(paced ? ["paced"] : []), "at", this.kept.ip, "by", this.id);
+        await this.restored(name, ...(paced ? ["paced"] : []));
         // The gate may wait long for a copy to answer, since it cannot know that there is none.
-        const status = await this.gate.settled(async () => {
+        const look = async () => {
           const phase = (await this.seat.taken())?.phase;
           if (phase === undefined || phase === "stopped") throw new Error("the copy was lost before it caught up");
-        });
+        };
+        const status = await this.insist(() => this.gate.settled(look));
         clock.lap("caught_up");
         if (status.state === "live" || status.state === "suspect") {
           const age = lostAt - takenAt(name);
@@ -957,20 +1076,38 @@ export class Keeper {
         last = reason(error);
         if (passes(error)) {
           attempts.unshift(next);
-          await this.wait(last);
+          await this.wait(error);
           if (this.stopping.signal.aborted) throw error;
         } else this.tell({ what: "refused", point: name, paced, why: last });
       }
-      const again = await this.gate.command("lost", this.id);
+      const again = await this.insist(() => this.gate.command("lost", this.id));
       if (again.cut) {
         // The copies died of a request, and it is gone now. Every point that is left is worth a try again.
         this.tell({ what: "cut", why: again.cut });
-        attempts = await this.attempts(again.points);
+        attempts = await this.insist(() => this.attempts(again.points));
       }
     }
     // A copy that was refused is of no use to anyone.
     await this.seat.clear().then(() => this.sweep()).catch(() => undefined);
-    this.tell({ what: "given-up", why: last });
+    this.giveUp(last);
+    await this.insist(() => this.gate.giveUp(last));
+    return false;
+  }
+
+  /** Tells the gate that a copy from this point is in the machine's place. */
+  private async restored(...point: string[]): Promise<void> {
+    await this.gate.command("restored", ...point, "at", this.kept.ip, "by", this.id).catch(async (error: unknown) => {
+      if (!isUnknown(error)) throw error;
+      const { state } = await this.insist(() => this.gate.status());
+      // It may have refused this one, or an earlier one. It is never asked twice about the same copy, so it gets another one.
+      if (state === "lost" || state === "refused") throw error;
+    });
+  }
+
+  /** That is how it stays until somebody says what to do. */
+  private giveUp(why: string): false {
+    if (this.gaveUp !== why) this.tell({ what: "given-up", why });
+    this.gaveUp = why;
     return false;
   }
 
@@ -1013,10 +1150,17 @@ export class Keeper {
   }
 
   /** What the cluster cannot do now it may do soon, and clients wait. So no point is given up for that, however long it takes. */
-  private async wait(why: string): Promise<void> {
-    if (this.patience === 0) this.tell({ what: "waiting", why });
-    await this.sweep().catch(() => undefined);
-    await this.pause((this.patience = Math.min(PASSES_MS, this.patience * 2 + 250)));
+  private async wait(error: unknown): Promise<void> {
+    if (isAway(error)) {
+      if (this.away === undefined) this.tell({ what: "cluster-away", why: reason(error) });
+      this.away ??= Date.now();
+    } else {
+      if (this.patience === 0) this.tell({ what: "waiting", why: reason(error) });
+      await this.sweep().catch(() => undefined);
+    }
+    this.patience = Math.min(PASSES_MS, this.patience * 2 + 250);
+    // Without a connection to the cluster, nothing else may be left that keeps this program from ending.
+    await new Promise((r) => setTimeout(r, this.patience));
   }
 
   private placeFor(point: OciPoint, was: NodeName | undefined) {

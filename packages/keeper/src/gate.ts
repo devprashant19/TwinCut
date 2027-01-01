@@ -236,8 +236,14 @@ export function hasEnded(machine: Machine): boolean {
 /** The gate's machine is lost, and another machine may have what it knew. */
 export class GateLost extends Error {}
 
+/** No answer came from the gate. It may have done what it was told, or not. */
+export class NoAnswer extends Error {}
+
 /** How often to look whether a gate that does not answer is lost. */
 const LOST_MS = 1_000;
+
+/** There if no point brought the machine back, and why. */
+const GIVEN_UP = `${HOME}/given-up`;
 
 /** What the next gate is made from. */
 export interface Next {
@@ -452,19 +458,42 @@ export class Gate {
     return JSON.parse(await this.client.machine.fs.readText(this.machine, `${HOME}/words.json`)) as string[];
   }
 
+  /** Writes down that no point brings the machine back, so that no keeper tries them all again before somebody says so. */
+  async giveUp(why: string): Promise<void> {
+    await this.client.machine.fs.write(this.machine, GIVEN_UP, why);
+  }
+
+  /** Why the machine was given up, if it was. */
+  givenUp(): Promise<string | undefined> {
+    return this.client.machine.fs.readText(this.machine, GIVEN_UP).catch(unlessMissing);
+  }
+
+  async tryAgain(): Promise<void> {
+    await this.client.machine.fs.remove(this.machine, GIVEN_UP).catch(unlessMissing);
+  }
+
   /** Waits until the gate takes commands, and starts its machine if that had stopped. */
   async up(patience = 30_000): Promise<GateStatus> {
     const end = Date.now() + patience;
     for (;;) {
+      let silent: unknown;
       try {
         return await this.status();
       } catch (error) {
         if (error instanceof GateLost) throw error;
-        if (this.mirrored && (await this.gone().catch(() => false))) throw new GateLost(`the gate's machine is lost: ${String(error)}`);
-        if (Date.now() > end) throw new Error(`the gate takes no commands: ${String(error)}`, { cause: error });
+        if (this.mirrored && (await this.gone().catch(() => false))) throw new GateLost(`the gate's machine is lost: ${reason(error)}`);
+        silent = error;
       }
-      const machine = await this.client.machine.get(this.machine).catch(() => undefined);
-      if (machine?.phase === "stopped") await this.client.machine.start(machine).catch(() => undefined);
+      // When the cluster does not answer either, nobody can tell.
+      const machine = await this.client.machine.get(this.machine).catch((error: unknown) => {
+        throw failed(error, "missing") ? new Error("the gate's machine is gone, and its log with it", { cause: error }) : error;
+      });
+      if (machine.phase === "stopped") await this.client.machine.start(machine).catch(() => undefined);
+      if (Date.now() > end) {
+        // As long as its worker may come back, so may the gate.
+        if (isUnheard(silent) && !(await workerIsDead(this.client, machine))) throw silent;
+        throw new Error(`the gate takes no commands: ${reason(silent)}`, { cause: silent });
+      }
       await new Promise((r) => setTimeout(r, 100));
     }
   }
@@ -488,14 +517,18 @@ export class Gate {
 
   /** Runs the gate's program beside the gate, and takes what it says. */
   async ask<T extends object>(words: readonly string[], timeout: number): Promise<T> {
-    const { output, errors } = await this.unlessLost(this.client.machine.exec(this.machine, [`${HOME}/gate`, ...words], { timeout }));
-    const text = Buffer.from(output).toString();
     const asked = words.slice(0, 2).join(" ");
+    const { code, output, errors } = await this.unlessLost(this.client.machine.exec(this.machine, [`${HOME}/gate`, ...words], { timeout })).catch((error: unknown) => {
+      throw error instanceof GateLost ? error : new NoAnswer(`gate ${asked}: ${reason(error)}`, { cause: error });
+    });
+    const text = Buffer.from(output).toString();
     let answer: T | { error: string };
     try {
       answer = JSON.parse(text) as typeof answer;
     } catch {
-      throw new Error(`gate ${asked}: ${text}${Buffer.from(errors).toString()}`.trim());
+      const said = `${text}${Buffer.from(errors).toString()}`.trim();
+      if (words[0] === "ctl") throw new NoAnswer(`gate ${asked}: ${said || `no answer, and code ${code}`}`);
+      throw new Error(`gate ${asked}: ${said}`);
     }
     if ("error" in answer) throw new Error(`gate ${asked}: ${answer.error}`);
     return answer;
@@ -527,6 +560,13 @@ export class Gate {
   }
 }
 
+/** The command never got to the gate's machine, as far as anybody knows. That says nothing about the gate. */
+const isUnheard = (error: unknown) => error instanceof NoAnswer && failed(error.cause);
+
+function unlessMissing(error: unknown): undefined {
+  if (!failed(error, "missing")) throw error;
+}
+
 /** So long a machine that has just come back may take no command, in milliseconds. The network may answer before that. */
 const COMMANDS_MS = 5_000;
 
@@ -537,6 +577,7 @@ const COMMANDS_MS = 5_000;
 export async function inside(client: Client, machine: OciMachine, words: readonly string[], wait: (why: string) => number = () => 0, program = `${HOME}/gate`): Promise<string> {
   for (const began = Date.now(); ; await new Promise((r) => setTimeout(r, 50))) {
     let why: string;
+    let cause: unknown;
     let most = COMMANDS_MS;
     try {
       const { code, output, errors } = await client.machine.exec(machine, [program, ...words], { user: "root", timeout: 10 });
@@ -545,9 +586,9 @@ export async function inside(client: Client, machine: OciMachine, words: readonl
       if (why.startsWith("twincut-gate: ")) most = wait(why);
     } catch (error) {
       if (failed(error, "missing")) throw error;
-      why = reason(error);
+      [why, cause] = [reason(error), error];
     }
-    if (Date.now() - began > most) throw new Error(why);
+    if (Date.now() - began > most) throw new Error(why, { cause });
   }
 }
 

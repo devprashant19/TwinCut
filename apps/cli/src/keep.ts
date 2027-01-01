@@ -43,6 +43,7 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --json                        one JSON object for each event
   twincut keep NAME                 go on keeping a machine that has a gate
                                     (with --port, also when the gate is gone for good: it gets a new one)
+      --try-again                   also when it was given up: try all its points once more
   twincut status NAME               what the gate sees now
   twincut events NAME               what the keepers in the cluster have said
   twincut scene NAME WHEN           show the machine as it was, in a machine of its own that reaches nobody: it lives
@@ -106,6 +107,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       "in-cluster": { type: "boolean", default: false },
       api: { type: "string" },
       "even-if-lost": { type: "boolean", default: false },
+      "try-again": { type: "boolean", default: false },
     },
   });
   const [name, ...command] = positionals;
@@ -191,7 +193,7 @@ export async function keep(what: string, args: string[]): Promise<number> {
       default: {
         const staff = values["in-cluster"] ? { staff: staffFor(client, name, args, values.gate, values.api) } : {};
         // Those that are there go by other words, or by another key.
-        if (values["in-cluster"] && !INSIDE) await dismiss(client, name);
+        const alone = async () => void (values["in-cluster"] && !INSIDE && (await dismiss(client, name)));
         // From outside it is kept only until those in the cluster are there.
         const tell = (e: KeeperEvent) => {
           say(e);
@@ -206,7 +208,16 @@ export async function keep(what: string, args: string[]): Promise<number> {
           keeper?.stop();
           return keeper !== undefined;
         });
-        keeper = (await isKept(client, name)) ? await Keeper.resume(client, name, all) : await Keeper.protect(client, name, gate(), all);
+        if (await isKept(client, name)) {
+          keeper = await Keeper.resume(client, name, all);
+          // Those in the cluster have the same words, and may be started again at any time. That is nobody who says so.
+          if (values["try-again"] && !INSIDE) await keeper.tryAgain();
+          // They stay with one that is given up, for what somebody does about it.
+          if ((await keeper.gate.givenUp()) === undefined) await alone();
+        } else {
+          await alone();
+          keeper = await Keeper.protect(client, name, gate(), all);
+        }
         if (enough) keeper.stop();
         return await unlessBare(keeper, name, (await keeper.run()) === "stopped" ? 0 : 1);
       }
@@ -337,7 +348,8 @@ async function status(client: Client, name: string): Promise<number> {
   if (!gate) throw new Error(`${name} has no gate`);
   const s = await gate.status();
   const keepers = (await staffOf(client, name)).map(({ as, machine }) => ({ machine: machine.id, on: machine.on, at_work: as === s.keeper }));
-  console.log(JSON.stringify({ address: gate.address, ...s, ...(keepers.length > 0 ? { keepers } : {}) }, null, 2));
+  const given_up = s.state === "lost" || s.state === "refused" ? await gate.givenUp() : undefined;
+  console.log(JSON.stringify({ address: gate.address, ...s, ...(given_up ? { given_up } : {}), ...(keepers.length > 0 ? { keepers } : {}) }, null, 2));
   return s.state === "live" ? 0 : 1;
 }
 
@@ -373,11 +385,19 @@ export function inWords(e: KeeperEvent): string {
     case "no-point":
       return `no point this time: ${e.why}`;
     case "lost":
-      return `LOST: ${e.why}`;
+      return `LOST: ${e.why}${e.why === "the machine stopped" ? ". Was that you? It comes back all the same: pause it, or unkeep it first" : ""}`;
     case "cut":
       return `TAKEN OUT: ${e.why}`;
     case "waiting":
       return `waiting for the cluster, and trying again: ${e.why}`;
+    case "cluster-away":
+      return `the cluster does not answer, and is asked again and again. Until it does, nothing that is lost comes back: ${e.why}`;
+    case "cluster-back":
+      return `the cluster answers again, after ${(e.took / 1000).toFixed(1)} s`;
+    case "standing-by":
+      return `keeper ${e.keeper} is at work. This one goes on once that one is gone, and until then nothing that it was told counts`;
+    case "resting":
+      return `the machine is ${e.phase}: its clients wait until it goes on, and no points are taken`;
     case "refused":
       return `REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
     case "second":
@@ -407,6 +427,6 @@ export function inWords(e: KeeperEvent): string {
     case "short-staffed":
       return `another keeper is needed, and cannot be made yet: ${e.why}`;
     case "given-up":
-      return `GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. twincut start-over makes an ordinary restore.`;
+      return `GIVEN UP: ${e.why}\nNothing wrong was passed on, and clients still wait. It stays so until you choose: twincut keep NAME --try-again tries all points once more, twincut rewind goes back further, and twincut start-over makes an ordinary restore.`;
   }
 }
