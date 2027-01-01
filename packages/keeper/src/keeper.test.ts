@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { connect, VirtaxError, type Arrival, type Client, type CreateMachine, type Machine, type NetworkId, type OciMachine, type Waiting } from "virtax";
+import { connect, VirtaxError, type Arrival, type Client, type CreateMachine, type DiskId, type Machine, type NetworkId, type OciMachine, type Waiting } from "virtax";
 import { control, type Control, type FakeEntry, type FakeExec, type FakeRan } from "virtax/testing";
 import { closeScenes, FACE, FOR, GATE_FOR, isKept, Keeper, MIRROR_FOR, Past, SCENE_FOR, SECOND_FOR, SEED_FOR, KEEPER_FOR, Staff, startOver, unprotect, WAS, type Audit, type KeeperEvent, type KeeperOptions, type Lived, type Looked, type Moment } from "./testing.js";
 
@@ -1408,6 +1408,53 @@ describe("keeper", () => {
         await until(() => written > before + 3);
       };
 
+      it("has every write when the gate has stepped in, and when it is taken away again", async () => {
+        await later();
+        await stepIn();
+        await later();
+        await unprotect(client, "redis");
+        await later();
+        await enough();
+        const [machine] = await client.machine.list();
+        expect([await where(), writes.get(machine!.id)]).toEqual([["redis at home"], written]);
+      });
+
+      it("keeps the gate, and the machine goes on, when that cannot be taken away", async () => {
+        await stepIn();
+        const before = [await kept(), await theGate()].map((m) => m!.id);
+        vi.spyOn(client.image, "point").mockRejectedValueOnce(new Error("no such luck"));
+        await expect(unprotect(client, "redis")).rejects.toThrow("redis keeps its gate, and goes on as it was: no such luck");
+        await later();
+        expect([[await kept(), await theGate()].map((m) => m!.id), await where(), gate.state]).toEqual([before, ["redis elsewhere", "redis-gate at home"], "live"]);
+        await unprotect(client, "redis");
+        await enough();
+        expect([await where(), writes.get((await redis())!.id)]).toEqual([["redis at home"], written]);
+      });
+
+      it("does not take the gate away while that one does not say that all is well, or another keeper is at work", async () => {
+        await stepIn();
+        gate.state = "replaying";
+        await expect(unprotect(client, "redis")).rejects.toThrow("so the gate stays: it is replaying");
+        gate.state = "live";
+        gate.keeper = "another";
+        await expect(unprotect(client, "redis")).rejects.toThrow("keeper another is at work");
+        const at = ipOf(await kept());
+        expect([await where(), told.filter((t) => t.startsWith(`${at} halt`))]).toEqual([["redis elsewhere", "redis-gate at home"], []]);
+      }, 10_000);
+
+      it("gives the address to the machine that the gate names, and not to one whose place it took", async () => {
+        await stepIn();
+        const machine = (await kept())!;
+        const disk = machine.devices.find((d) => d.kind === "block")!;
+        const old = await client.machine.create({ name: "redis", labels: machine.labels!, from: await client.image.oci(await client.disk.copy((disk as { disk: DiskId }).disk, {}, { wait: true })), devices: [client.machine.device.net({ network: net })] }, { wait: true });
+        const gone = "arrived" in old ? old.arrived.id : "";
+        const list = client.machine.list.bind(client.machine);
+        vi.spyOn(client.machine, "list").mockImplementation((async (...args: Parameters<typeof list>) => (await list(...args)).sort((a, b) => Number(b.id === gone) - Number(a.id === gone))) as never);
+        await unprotect(client, "redis");
+        await enough();
+        expect([await where(), writes.get((await redis())!.id)]).toEqual([["redis at home"], written]);
+      });
+
       it("lets a copy speak only once nothing is left of the machine", async () => {
         const first = (await redis())!.id;
         const [usual, remove] = [answer, client.machine.remove.bind(client.machine)];
@@ -1505,7 +1552,7 @@ describe("keeper", () => {
       });
     });
 
-    it.each(["go-on"])("says %s again when a machine that has just come back takes no command yet", async (what) => {
+    it.each(["mask --off", "go-on"])("says %s again when a machine that has just come back takes no command yet", async (what) => {
       const was = ipOf(await redis());
       let tries = 0;
       goesWrong = ({ command }) => {
@@ -1516,6 +1563,16 @@ describe("keeper", () => {
       if (what === "go-on") await expect(stepIn()).rejects.toThrow("it goes on as before: the copy cannot keep its address");
       else await stepIn().then(() => unprotect(client, "redis"));
       expect([tries, (await client.machine.list()).map((m) => [m.name, ipOf(m), m.labels])]).toEqual([3, [["redis", was, { team: "a" }]]]);
+    });
+
+    it("says what is left to do, and not to start over, while the machine is there", async () => {
+      const was = ipOf(await redis());
+      await stepIn();
+      goesWrong = ({ command }) => (command.slice(1).join(" ") === "mask --off" ? { errors: "twincut-gate: no", code: 1 } : undefined);
+      await expect(unprotect(client, "redis")).rejects.toThrow("redis has its address back, and still takes it for another one: twincut-gate: no. Take the gate away once more");
+      goesWrong = () => undefined;
+      await unprotect(client, "redis");
+      expect([told.at(-1), (await client.machine.list()).map((m) => ipOf(m)), told.filter((t) => t.startsWith(`${was} halt`)).length]).toEqual([`${was} mask --off`, [was], 2]);
     });
 
     it("says whether there is a point", async () => {

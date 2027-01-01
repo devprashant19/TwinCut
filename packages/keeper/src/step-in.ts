@@ -149,6 +149,21 @@ async function inTime<T>(since: number, work: (signal: AbortSignal) => Promise<T
   return Promise.race([work(late), over]);
 }
 
+/**
+ * Halts a machine, and takes a point of it as it stands there, with all that it takes to make a copy. It stays halted then
+ * until it is gone, or is told to go on.
+ */
+export async function takeHalted(client: Client, machine: OciMachine, seat: Seat, as: { readonly name: string; readonly labels: Record<string, string> }): Promise<{ readonly point: OciPoint; readonly copies: Copies }> {
+  const began = performance.now();
+  await inside(client, machine, ["halt", "--for", String(HALT_S)]);
+  return inTime(began, async (signal) => {
+    const point = await client.machine.capture(machine, as);
+    await client.waitForReady(point, { signal });
+    const [copies] = await Promise.all([seat.copies(point), inside(client, machine, ["halt", "--for", String(LEAVES_S)])]);
+    return { point, copies };
+  });
+}
+
 /** How far this has gone, and the way back from there. */
 class Way {
   private began = 0;

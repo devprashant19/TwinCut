@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, GateLost, HOME, inside, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
 import { passes, Seat, sweepDisks, type Choose, type Copies } from "./seat.js";
 import { closeScenes } from "./scene.js";
 import { mask, Second, type SecondEvent } from "./second.js";
 import { dismiss, inCluster, type Staff, type StaffEvent } from "./staff.js";
-import { setRight, stepIn, unkept, type SteppedIn } from "./step-in.js";
+import { setRight, stepIn, takeHalted, unkept, type SteppedIn } from "./step-in.js";
 
 export interface KeeperOptions {
   /** Milliseconds between two points. */
@@ -109,6 +109,9 @@ const NEARLY_MS = 150;
 
 /** How long clients may wait for that. */
 const WAY_MS = 1_000;
+
+/** A keeper that is gone without a word, or a machine that was halted, is given this long until the gate has noticed. */
+const NOTICED_MS = 5_000;
 
 /** A gate that takes no commands for this long is not there any more. */
 const GATE_ANSWERS_MS = 10_000;
@@ -768,6 +771,42 @@ export class Keeper {
     });
   }
 
+  /**
+   * Takes the gate away, and gives the machine the address that it has. It does so only while all is well, and if it fails
+   * before the gate is gone, that one goes on as it was. `alone` is done before this keeper is at work, and sends the others away.
+   */
+  async giveBack(alone: () => Promise<void>): Promise<void> {
+    await this.lives();
+    await alone();
+    for (const end = Date.now() + NOTICED_MS; Date.now() < end && (await this.hold()).keeper !== this.id; ) await this.pause(100);
+    await this.stillAtWork();
+    await this.atWork(async () => {
+      const at = await this.lives();
+      if (at !== this.kept.ip) await this.settle(at);
+      const machine = await this.seat.taken();
+      if (!machine) throw new Error(`the gate's machine is at ${at}, and none of ${this.kept.name} is there`);
+      await goHome(this.client, this.kept, machine, () => this.stillAtWork());
+    }).catch(async (error: unknown) => {
+      // If the gate is still there, it hears the machine again in a moment.
+      await this.lives().catch(() => undefined);
+      await this.release();
+      throw error;
+    });
+  }
+
+  /** Where the machine is that the gate counts on, if that one is well. */
+  private async lives(): Promise<string> {
+    let status = await this.gate.status();
+    if (status.state === "suspect") {
+      // Whoever wanted to take the gate away before may have died over it, and left the machine halted.
+      const machine = await new Seat(this.client, this.at(status.machine)).taken();
+      if (machine) await inside(this.client, machine, ["go-on"]).catch(() => undefined);
+      for (const end = Date.now() + NOTICED_MS; Date.now() < end && status.state === "suspect"; await this.pause(50)) status = await this.gate.status();
+    }
+    if (status.state !== "live") throw new Error(`all that clients were told may not be in a machine just now, so the gate stays: it is ${status.state}${status.why ? `, as ${status.why}` : ""}. Keep it until it is live, or start over`);
+    return status.machine;
+  }
+
   /** Whether there is a point that the machine can be brought back from. */
   async hasPoint(): Promise<boolean> {
     return (await this.gate.status()).points.some((p) => p.ready);
@@ -994,11 +1033,16 @@ export class Keeper {
   }
 }
 
-/** The machine that runs in this place, if there is one. A worker that is gone cannot say that its machines are gone too. */
+/** The machine that runs in this place, if there is one. */
 async function runs(client: Client, name: string): Promise<OciMachine | undefined> {
+  return (await running(client, name))[0];
+}
+
+/** All of them: one whose place another one took may still be there. A worker that is gone cannot say that its machines are gone too. */
+async function running(client: Client, name: string): Promise<OciMachine[]> {
   const gone = new Set((await client.node.list({ kind: "worker" })).filter((w) => w.health === "dead").map((w) => w.name));
   const machines = await client.machine.list({ labels: { [FOR]: name } });
-  return machines.find((m): m is OciMachine => m.kind === "oci" && m.phase !== "stopped" && !gone.has(m.on));
+  return machines.filter((m): m is OciMachine => m.kind === "oci" && m.phase !== "stopped" && !gone.has(m.on));
 }
 
 /** Whether the machine has a gate that can go on, or a mirror that the next one can be made from. */
@@ -1009,8 +1053,8 @@ export async function isKept(client: Client, name: string): Promise<boolean> {
 
 /**
  * Takes the gate away again. The machine stays as it is, and clients reach it at its own address, also if the gate had
- * that one meanwhile. While no machine is there, its points are all that is left of it, so they go only if `evenIfLost`
- * says so.
+ * that one meanwhile. Then it has to be well, unless `evenIfLost` says otherwise: what clients were told is nowhere else.
+ * While no machine is there, its points are all that is left of it, so they go only if `evenIfLost` says so.
  */
 export async function unprotect(client: Client, name: string, { evenIfLost = false } = {}): Promise<void> {
   await setRight(client, name);
@@ -1019,10 +1063,10 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   const machine = await runs(client, name);
   if (!evenIfLost && points.length > 0 && !machine)
     throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
+  const kept = fromLabels((await newest(client, name))?.labels);
+  if (machine && kept && isInPlace(kept)) await giveBack(client, kept, evenIfLost);
   // They would bring back what goes here.
   await dismiss(client, name);
-  const kept = fromLabels((await newest(client, name))?.labels);
-  if (machine && kept && isInPlace(kept)) await giveBack(client, kept, machine);
   await forgetGate(client, name);
   await sweepDisks(client, { [SPARE_FOR]: name });
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
@@ -1033,19 +1077,57 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
 }
 
 /** The machine gets the address back that the gate has. */
-async function giveBack(client: Client, kept: Kept, machine: OciMachine): Promise<void> {
+async function giveBack(client: Client, kept: Kept, evenIfLost: boolean): Promise<void> {
+  const { name } = kept;
+  const alone = () => dismiss(client, name);
+  if (await isKept(client, name)) {
+    try {
+      await (await Keeper.resume(client, name)).giveBack(alone);
+      return;
+    } catch (error) {
+      if (!evenIfLost) throw error;
+    }
+  }
+  await alone();
+  // No gate passes anything on, so the machine has all there is. An earlier try may have got so far.
+  const machines = await running(client, name);
+  const machine = machines.find((m) => netOf(m).ip === kept.ip) ?? machines[0];
+  if (!machine) throw new Error(`${name} does not run any more: start over`);
+  const { ip } = netOf(machine);
+  await (ip === kept.gate ? takeOff(client, name, machine) : goHome(client, { ...kept, ip }, machine));
+}
+
+/**
+ * Puts a copy of the machine at the gate's address, in the place of both. Nobody is told anything after the point that it is
+ * made from: the machine is halted before that, and speaks again only as the copy. `sure` is done right before the gate goes.
+ */
+async function goHome(client: Client, kept: Kept, machine: OciMachine, sure = async (): Promise<void> => undefined): Promise<void> {
   const { face: _, known = [], ...rest } = kept;
-  const home: Kept = { ...rest, ip: kept.gate!, names: known };
-  const point = await client.machine.capture(machine, { name: pointName(kept.name, 0), labels: { ...toLabels(kept), [FOR]: kept.name, [AT]: kept.ip } });
-  await client.waitForReady(point);
+  const seat = new Seat(client, { ...rest, ip: kept.gate!, names: known });
+  const name = pointName(kept.name, 0);
+  const labels = { ...toLabels(kept), [FOR]: kept.name, [AT]: kept.ip, [BARE]: "yes" };
+  const taken = await takeHalted(client, machine, seat, { name, labels })
+    .then(async (taken) => (await sure(), taken))
+    .catch(async (error: unknown) => {
+      await inside(client, machine, ["go-on"]).catch(() => undefined);
+      for (const point of await client.point.list({ labels: { [FOR]: kept.name } })) if (point.name === name) await client.point.remove(point).catch(() => undefined);
+      await seat.sweep().catch(() => undefined);
+      throw new Error(`${kept.name} keeps its gate, and goes on as it was: ${reason(error)}`, { cause: error });
+    });
   await forgetGate(client, kept.name);
-  const seat = new Seat(client, home);
   await seat.clear();
-  await seat.start(await seat.copies(point), (full) => place(client, { needs: point.needs, memory: point.shape.memory, rather: machine.on, full }));
+  const { needs, shape } = taken.point;
+  await seat.start(taken.copies, (full) => place(client, { needs, memory: shape.memory, rather: machine.on, full }));
   const there = await seat.taken();
   if (!there) throw new Error(`${kept.name} did not get its address back: start over`);
-  const { code, errors } = await client.machine.exec(there, [`${HOME}/gate`, "mask", "--off"], { user: "root", timeout: 10 });
-  if (code !== 0) throw new Error(`${kept.name} still takes its address for another one: ${Buffer.from(errors).toString().trim()}`);
+  await takeOff(client, kept.name, there);
+}
+
+/** It is at its own address again, and its kernel has to know that. */
+async function takeOff(client: Client, name: string, machine: OciMachine): Promise<void> {
+  await inside(client, machine, ["mask", "--off"]).catch((error: unknown) => {
+    throw new Error(`${name} has its address back, and still takes it for another one: ${reason(error)}. Take the gate away once more`, { cause: error });
+  });
 }
 
 /**
