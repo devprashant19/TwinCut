@@ -3,12 +3,12 @@ net: late
 
 --- a/src/met.rs
 +++ b/src/met.rs
-@@ -201,7 +201,7 @@
-         met.iter().filter_map(|m| Some((*m, Addr { ip: by, port: m.by }, Addr { ip: config.machine, port: port(&m.us)? }))).collect();
-     let patience = Duration::from_millis(config.probe_timeout);
-     let (machine, silent) = ask_all(&prober, ways.iter().map(|(_, us, them)| (*us, *them)), patience)?;
+@@ -255,7 +255,7 @@
+     let (whole, passing): (Vec<_>, Vec<_>) = ways.iter().partition(|(m, ..)| m.mss > 0);
+     let all = |some: &[&(Met, Addr, Addr)]| some.iter().map(|(_, us, them)| (*us, *them, None)).collect::<Vec<_>>();
+     let (mut machine, silent) = ask_all(&prober, all(&whole), patience)?;
 -    if silent > 0 {
-+    if silent > ways.len() {
++    if silent > whole.len() {
          // Nothing was told to anyone yet, so all of this can be done once more.
-         return Err(Error::other(format!("the machine does not say how far {silent} of {} connections are", ways.len())));
+         return Err(Error::other(format!("the machine does not say how far {silent} of {} connections are", whole.len())));
      }

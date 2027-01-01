@@ -25,7 +25,7 @@ def lines(start, n): return b"".join(b"%015d\n" % i for i in range(start, start 
 class Traffic:
     "All kinds of clients at once. None of them ever connects again, and each knows every byte that it has to get."
     def __init__(self, l, seconds, seed=1, pays=True):
-        self.l, self.stop, self.bad, self.up, self.down, self.short, self.orders, self.r = l, time.time() + seconds, [], 0, 0, [], [], random.Random(seed)
+        self.l, self.stop, self.bad, self.up, self.down, self.short, self.orders, self.r = l, time.time() + seconds, [], 0, 0, [], [], random.Random(seed); self.broke = self.may_break = 0
         l.clients(n=4, seconds=seconds); self.ts = [threading.Thread(target=self.sure, args=(f, i), daemon=True) for f in (self.uploads, self.slow, self.come_and_go, self.pays)[:None if pays else -1] for i in range(2)]; [t.start() for t in self.ts]
     def sure(self, f, i):
         try: f(i)
@@ -49,15 +49,17 @@ class Traffic:
         while time.time() < self.stop:
             try: s = socket.create_connection(("10.77.0.2", 6379), timeout=60)
             except OSError: time.sleep(.01); continue  # The network goes with the gate's machine here. This one was never connected.
-            talk("INCR", "short", s=s); self.short.append(int(hear(s)[1:]))
-            if len(self.short) % 2: talk("QUIT", s=s); assert hear(s) == b"+OK\r\n"; assert s.recv(9) == b""
+            try:
+                talk("INCR", "short", s=s); self.short.append(int(hear(s)[1:]))
+                if len(self.short) % 2: talk("QUIT", s=s); assert hear(s) == b"+OK\r\n"; assert s.recv(9) == b""
+            except ConnectionResetError: self.broke += 1
             s.close(); time.sleep(.01)
     def pays(self, i):
         s = None
         while time.time() < self.stop: o = f"o{i}-{len(self.orders)}"; s = talk("PAY", o, s=s); s.settimeout(60); a = hear(s); assert a == b"+paid %s\r\n" % o.encode(), (o, a); self.orders.append(o); time.sleep(.02)
     def end(self):
-        [t.join(20) for t in self.ts]; v = good(self.l.verdict(), self.l); assert not self.bad and not any(t.is_alive() for t in self.ts), (self.bad, [t for t in self.ts if t.is_alive()], self.l.ctl("status"))
-        assert sorted(self.short) == list(range(1, len(self.short) + 1)), (len(self.short), max(self.short), [n for n in self.short if self.short.count(n) > 1]); c = self.l.charges; assert sorted(c) == sorted(self.orders), (len(c), len(set(c)), len(self.orders))
+        [t.join(20) for t in self.ts]; v = good(self.l.verdict(), self.l); assert self.broke <= self.may_break, (self.broke, self.may_break); assert not self.bad and not any(t.is_alive() for t in self.ts), (self.bad, [t for t in self.ts if t.is_alive()], self.l.ctl("status"))
+        assert len(set(self.short)) == len(self.short) and max(self.short) <= len(self.short) + self.broke, (len(self.short), max(self.short), [n for n in self.short if self.short.count(n) > 1]); c = self.l.charges; assert sorted(c) == sorted(self.orders), (len(c), len(set(c)), len(self.orders))
         return f"{v['acknowledged_writes']} writes, {self.up >> 20} MB up, {self.down >> 20} MB down, {len(self.short)} short connections, {len(c)} charges, the longest wait {v['longest_wait_s']} s"
 
 def worker_dies(l):

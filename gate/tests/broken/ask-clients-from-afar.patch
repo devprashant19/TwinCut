@@ -1,0 +1,14 @@
+A client is asked with numbers that fit its connection. A firewall on the way drops all others.
+net: firewalled
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -261,7 +261,7 @@
+     }
+     // These may be over by now, and a copy that has answered for the others has answered for them too.
+     machine.extend(ask_all(&prober, all(&passing), if whole.is_empty() { patience } else { PASSING })?.0);
+-    let hints = ways.iter().map(|(m, us, them)| (m.us, m.them, machine.get(&(*them, *us)).map(|near| (near.next_out, near.next_in))));
++    let hints = ways.iter().map(|(m, us, them)| (m.us, m.them, machine.get(&(*them, *us)).map(|near| (near.next_out, near.next_in)).filter(|_| false)));
+     let (clients, _) = ask_all(&prober, hints, CLIENTS)?;
+     let (mut held, mut entries) = (Vec::new(), Vec::new());
+     let (mut broken, mut over) = (Vec::new(), Vec::new());

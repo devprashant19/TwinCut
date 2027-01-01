@@ -1,0 +1,13 @@
+What the machine had called itself before there was a gate is not there for a copy. Its programs hear so.
+net: own_call
+
+--- a/src/mask.rs
++++ b/src/mask.rs
+@@ -54,7 +54,6 @@
+         if (self.gate == self.face || !self.met.is_empty()) && in_force()?.is_none() {
+             // This is its first mask, so it is as it was before there was a gate. Whom it had called itself took it for
+             // another one, and nobody will answer on those connections. It is halted still, so only its programs hear of it.
+-            met::hang_up(&self.met, &[own_addresses()?, vec![self.face]].concat())?;
+         }
+         // Nobody asks here for the other address, and nobody is asked in its name.
+         for (what, value) in [("arp_ignore", "1"), ("arp_announce", "2")] {

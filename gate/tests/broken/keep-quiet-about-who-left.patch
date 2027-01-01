@@ -1,14 +1,14 @@
 The machine hears that a client left while the gate stepped in.
-net: left
+net: left left_and_lost half_in
 
 --- a/src/met.rs
 +++ b/src/met.rs
-@@ -203,7 +203,7 @@
-         let taken = clients.get(&(m.them, m.us)).ok_or(Error::other("it does not answer")).and_then(|far| one(m, near, far, *us, *them));
-         let Ok((fd, far, close)) = taken else {
-             // Its program hears that this one is gone.
--            prober.send(*us, *them, near.next_in, near.next_out, RST | ACK, 0)?;
-+            prober.send(*us, *them, near.next_in, near.next_out, ACK, 0)?;
-             lost += 1;
-             continue;
-         };
+@@ -290,7 +290,7 @@
+     if held.len() < ways.len() {
+         eprintln!("twincut-gate: {} of {} connections break", ways.len() - held.len(), ways.len());
+     }
+-    write(config, log, point, &entries, &broken)?;
++    write(config, log, point, &entries, &[])?;
+     if config.mirror.is_none() {
+         tun::open(&config.listen.iter().map(|(at, _)| *at).collect::<Vec<_>>(), &[])?;
+     }

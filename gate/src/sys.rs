@@ -343,6 +343,19 @@ pub fn socket_of(pid: i32, fd: RawFd) -> Result<OwnedFd> {
     }
 }
 
+/// Breaks a connection off, whoever has it. Its program hears that it is broken.
+pub fn hang_up(fd: RawFd) -> Result<()> {
+    // SAFETY: all zeroes is a valid sockaddr_in, and says to connect to nobody.
+    let nobody: libc::sockaddr_in = unsafe { zeroed() };
+    // SAFETY: `nobody` outlives the call.
+    match check(unsafe { libc::connect(fd, (&nobody as *const libc::sockaddr_in).cast(), ADDR_LEN) }) {
+        // Some kernels do not do that while a thread waits in it. It hears of an end then.
+        // SAFETY: a plain call.
+        Err(e) if e.raw_os_error() == Some(libc::EBUSY) => check(unsafe { libc::shutdown(fd, libc::SHUT_RDWR) }).map(drop),
+        r => r.map(drop),
+    }
+}
+
 /// The sequence numbers of the next byte that will be written to the socket, and of the next one that will be read.
 pub fn place(fd: RawFd) -> Result<(u32, u32)> {
     let tcp = libc::IPPROTO_TCP;
@@ -425,10 +438,8 @@ fn rebuild_on(fd: OwnedFd, e: &Ends, sent: u64, received: u64, window: u16, echo
     set(raw, tcp, TCP_QUEUE_SEQ, &e.first_in.wrapping_add(received as u32))?;
     // SAFETY: `raw` outlives the call. In repair mode this sends nothing.
     check(unsafe { libc::connect(raw, (&e.them.raw() as *const libc::sockaddr_in).cast(), ADDR_LEN) })?;
-    let mut options: Vec<[u32; 2]> = vec![[2, e.mss]];
-    if e.options & 4 != 0 {
-        options.push([3, u32::from(e.scale_out) | u32::from(e.scale_in) << 16]);
-    }
+    // Also if they agreed on no scales, which are 0 then: the kernel would state its window by one of its own otherwise.
+    let mut options: Vec<[u32; 2]> = vec![[2, e.mss], [3, u32::from(e.scale_out) | u32::from(e.scale_in) << 16]];
     if e.options & 2 != 0 {
         options.push([4, 0]);
     }

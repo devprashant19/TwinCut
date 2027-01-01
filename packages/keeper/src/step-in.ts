@@ -15,8 +15,8 @@ const HALTED_MS = (HALT_S * 1000) / 2;
 interface Halted {
   /** The connections that clients have open, each as the gate's program writes it. */
   readonly met: readonly string[];
-  /** How many were just beginning or ending. They break. */
-  readonly passing: number;
+  /** Those that were just beginning or ending, in the same way. They break, and the gate tells both sides. */
+  readonly passing: readonly string[];
   /** Whom the machine itself was connected to. */
   readonly called: readonly string[];
 }
@@ -61,7 +61,8 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
     const { met, passing, called } = await way.halt(options.ports);
     lap("halted");
     const point = pointName(name, 0);
-    const taken = await way.take(point, kept, met);
+    const all = [...met, ...passing];
+    const taken = await way.take(point, kept, all);
     lap("taken");
     const seat = new Seat(client, kept);
     const copies = await seat.copies(taken);
@@ -87,7 +88,7 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
       await gone;
       lap("cleared");
       const gate = await Gate.again(client, next, (labels, create) => makeCopy(client, labels, beside(machine.on, on, next.needs, next.memory), create));
-      await gate.meet(point, met);
+      await gate.meet(point, all);
       await gate.begin(options.mirror ? "none" : undefined);
       lap("gate");
       return gate;
@@ -100,7 +101,7 @@ export async function stepIn(client: Client, machine: OciMachine, was: Kept, opt
     lap("asked");
     // A gate without a mirror is never made again.
     if (!options.mirror) for (const seed of await client.point.list({ labels: { [SEED_FOR]: name } })) await client.point.remove(seed).catch(() => undefined);
-    return { gate, kept, point, met: met.length, passing, called, took, pause: Math.round(performance.now() - began) };
+    return { gate, kept, point, met: met.length, passing: passing.length, called, took, pause: Math.round(performance.now() - began) };
   } catch (error) {
     const why = reason(error);
     await way.back().catch((worse: unknown) => {

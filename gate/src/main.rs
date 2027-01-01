@@ -57,9 +57,9 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       inside that copy: it goes on as the machine at the first address, while the network knows it by its own;
       it reaches nobody but the gate, or anybody with --open, once it is the machine. The file has the connections
       that it had before there was a gate
-  twincut-gate halt --ports PORT[,PORT] --for SECONDS | go-on
+  twincut-gate halt [--ports PORT[,PORT]] --for SECONDS | go-on
       inside a machine that is in use: lets nothing in or out for so long, and says who is connected at these ports, so that
-      a point can be taken for a gate that steps in front of it
+      a point can be taken for a gate that steps in front of it. Once more, without ports: from now on for so long
   twincut-gate slice --log FILE --to FILE [--before HEX | --at PLACE | --since MS] [--from POINT]
       writes down what a copy needs to live up to right before a request, or up to the end, and from which point: the
       newest one that is old enough, unless it is told.
@@ -299,32 +299,22 @@ fn put_on(args: &[String]) -> Result<(), String> {
     m.put_on().map_err(|e| format!("twincut-gate: {e}"))
 }
 
-/// Halts the machine that this runs in, unless nobody goes on with it in time.
+/// Halts the machine that this runs in. It goes on by itself after that time, if nobody is there any more who would say so.
 fn halt(args: &[String]) -> Result<(), String> {
-    let [flag, ports, until, seconds] = args else { return Err(USAGE.into()) };
-    if flag != "--ports" || until != "--for" {
-        return Err(USAGE.into());
-    }
+    let (ports, seconds) = match args {
+        [flag, ports, until, seconds] if flag == "--ports" && until == "--for" => (Some(ports), seconds),
+        [until, seconds] if until == "--for" => (None, seconds),
+        _ => return Err(USAGE.into()),
+    };
+    let failed = |e: std::io::Error| format!("twincut-gate: {e}");
+    let long = std::time::Duration::from_secs(seconds.parse().map_err(|e| format!("--for {seconds}: {e}"))?);
+    let Some(ports) = ports else { return mask::stop(long).map_err(failed) };
     let ports = ports.split(',').map(|p| p.parse().map_err(|e| format!("{p}: {e}"))).collect::<Result<Vec<u16>, String>>()?;
-    let seconds = seconds.parse().map_err(|e| format!("--for {seconds}: {e}"))?;
-    let said = sys::stay(|| {
-        let failed = |e: std::io::Error| format!("twincut-gate: {e}");
-        // Whoever asked for this may be gone before they are done, and the machine has to go on by itself then. In a copy
-        // there is nothing left to take back by that time.
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(seconds));
-            let _ = mask::go_on();
-            std::process::exit(0);
-        });
-        match met::halt(&ports) {
-            Ok(halted) => Ok(((), halted.to_json())),
-            Err(e) => {
-                let _ = mask::go_on();
-                Err(failed(e))
-            }
-        }
+    let halted = met::halt(&ports, long).map_err(|e| {
+        let _ = mask::go_on();
+        failed(e)
     })?;
-    println!("{said}");
+    println!("{}", halted.to_json());
     Ok(())
 }
 

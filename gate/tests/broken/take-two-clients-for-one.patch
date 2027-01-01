@@ -3,12 +3,12 @@ net: steps_in
 
 --- a/src/met.rs
 +++ b/src/met.rs
-@@ -103,7 +103,7 @@
-         let Some(fd) = sockets.get(&c.inode) else { continue };
-         let (scales, mss, options) = sys::agreed(fd.as_raw_fd())?;
+@@ -117,7 +117,7 @@
+     let (mut met, mut passing) = (Vec::new(), Vec::new());
+     for c in &ours {
          // The client's own port if nobody else has the same. So whoever looks at packets knows them by it.
 -        let by = (0..u16::MAX).map(|i| c.them.port.wrapping_sub(i)).find(|p| *p > 1023 && !taken.contains(p));
 +        let by = (0..u16::MAX).map(|i| c.them.port.wrapping_sub(i)).find(|p| *p > 1023);
-         let Some(by) = by else { break };
+         let by = by.ok_or(Error::other(format!("{} connections are more than a gate has ports for", ours.len())))?;
          taken.insert(by);
-         met.push(Met { by, us: c.us, them: c.them, scales, mss, options });
+         // One that no program has yet, or has any more, is still at the door.

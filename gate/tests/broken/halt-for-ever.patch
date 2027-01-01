@@ -1,13 +1,19 @@
 A machine that was halted goes on by itself if nobody comes for it.
 net: let_go
 
---- a/src/main.rs
-+++ b/src/main.rs
-@@ -308,7 +308,6 @@
-         // there is nothing left to take back by that time.
-         std::thread::spawn(move || {
-             std::thread::sleep(std::time::Duration::from_secs(seconds));
--            let _ = mask::go_on();
-             std::process::exit(0);
-         });
-         match met::halt(&ports) {
+--- a/src/mask.rs
++++ b/src/mask.rs
+@@ -141,11 +141,11 @@
+ /// Puts these rules in place of those that halted the machine before, if any did. After so long they let everything through by
+ /// themselves: whoever asked for them may be gone before they are done. No process waits for that, so none ends what it did
+ /// not begin, here or in a copy.
+-fn hold_back(long: Duration, rules: Vec<Rule>) -> Result<()> {
++fn hold_back(_: Duration, rules: Vec<Rule>) -> Result<()> {
+     let one = vec![1; 4];
+     let still = [step("immediate", &[number(1, KEY), nest(2, &[attr(1, &one)])]), step("lookup", &[text(1, STILL), number(2, KEY)])];
+     let rules: Vec<Rule> = rules.into_iter().map(|(chain, steps)| (chain, [&still[..], &steps].concat())).collect();
+-    let set = Set { name: STILL, long: (4, 0), pairs: vec![(one, Vec::new())], lasts: Some(long) };
++    let set = Set { name: STILL, long: (4, 0), pairs: vec![(one, Vec::new())], lasts: None };
+     let (all, pairs) = table(HALT, &[set]);
+     change(&[all, pairs, chains(HALT, &rules)].concat(), &[HALT])
+ }

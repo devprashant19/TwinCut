@@ -14,13 +14,15 @@
 //! own address over a network, so in there the gate goes by [another one](STAND_IN). And each connection that was there
 //! before the gate has its client's address in it, so what is said on it goes to the gate all the same.
 
-use crate::met::Met;
+use crate::met::{self, Met};
 use crate::netlink::{APPEND, NEW, Netlink, PUT, attr, message, nest, text};
 use std::ffi::{CStr, CString};
 use std::io::{Error, Result};
 use std::net::Ipv4Addr;
+use std::time::Duration;
 
-const TABLE: &str = "twincut";
+/// The rules are in one of these. The next ones are put together in the other, and take their place at one moment.
+const TABLES: [&str; 2] = ["twincut", "twincut-next"];
 /// The rules that halt a machine. They are in the point that is taken then, and in every copy from it.
 const HALT: &str = "twincut-halt";
 /// What the machine takes for the gate's address, if that is its own one. It was set aside for such things (RFC 7600), and
@@ -49,6 +51,11 @@ fn seen(gate: Ipv4Addr, face: Ipv4Addr) -> Ipv4Addr {
 impl Mask {
     pub fn put_on(&self) -> Result<()> {
         let (name, index) = card(self.own)?;
+        if (self.gate == self.face || !self.met.is_empty()) && in_force()?.is_none() {
+            // This is its first mask, so it is as it was before there was a gate. Whom it had called itself took it for
+            // another one, and nobody will answer on those connections. It is halted still, so only its programs hear of it.
+            met::hang_up(&self.met, &[own_addresses()?, vec![self.face]].concat())?;
+        }
         // Nobody asks here for the other address, and nobody is asked in its name.
         for (what, value) in [("arp_ignore", "1"), ("arp_announce", "2")] {
             std::fs::write(format!("/proc/sys/net/ipv4/conf/{name}/{what}"), value)?;
@@ -108,25 +115,39 @@ impl Mask {
             rules.push((OUT, [outside(), vec![load(DESTINATION), equals(false, &gate.octets()), drop_it()]].concat()));
         }
         rules.push((OUT, [outside(), swap(SOURCE, self.face, self.own)].concat()));
-        // Once it can speak, nothing holds it back any more that did when the point was taken.
-        lay_down(TABLE, Some(HALT), &maps(&self.met), &rules)
+        put_in_force(maps(&self.met), &rules)
     }
 }
 
 /// Lets nobody in at these ports who is not in yet.
-pub fn let_nobody_in(ports: &[u16]) -> Result<()> {
+pub fn let_nobody_in(ports: &[u16], long: Duration) -> Result<()> {
     let calls = ports.iter().map(|port| {
         let call = vec![flags(crate::sys::SYN | crate::sys::ACK), equals(true, &[crate::sys::SYN])];
         let here = vec![port_at(TO_PORT, KEY), same(KEY, &port.to_be_bytes()), drop_it()];
         (IN, [other_than(INDEX_IN, LOOPBACK), tcp(), call, here].concat())
     });
-    lay_down(HALT, None, &[], &calls.collect::<Vec<_>>())
+    hold_back(long, calls.collect())
 }
 
 /// Lets nothing in or out of this machine.
-pub fn stop() -> Result<()> {
+pub fn stop(long: Duration) -> Result<()> {
     let drop_all = |index: u32| [other_than(index, LOOPBACK), vec![drop_it()]].concat();
-    lay_down(HALT, None, &[], &[(IN, drop_all(INDEX_IN)), (OUT, drop_all(INDEX_OUT))])
+    hold_back(long, vec![(IN, drop_all(INDEX_IN)), (OUT, drop_all(INDEX_OUT))])
+}
+
+/// The only thing in the set of this name is there for as long as the rules beside it count.
+const STILL: &str = "still";
+
+/// Puts these rules in place of those that halted the machine before, if any did. After so long they let everything through by
+/// themselves: whoever asked for them may be gone before they are done. No process waits for that, so none ends what it did
+/// not begin, here or in a copy.
+fn hold_back(long: Duration, rules: Vec<Rule>) -> Result<()> {
+    let one = vec![1; 4];
+    let still = [step("immediate", &[number(1, KEY), nest(2, &[attr(1, &one)])]), step("lookup", &[text(1, STILL), number(2, KEY)])];
+    let rules: Vec<Rule> = rules.into_iter().map(|(chain, steps)| (chain, [&still[..], &steps].concat())).collect();
+    let set = Set { name: STILL, long: (4, 0), pairs: vec![(one, Vec::new())], lasts: Some(long) };
+    let (all, pairs) = table(HALT, &[set]);
+    change(&[all, pairs, chains(HALT, &rules)].concat(), &[HALT])
 }
 
 /// Takes that back. Everybody sends again what the others did not get.
@@ -136,7 +157,11 @@ pub fn go_on() -> Result<()> {
 
 /// Takes back all that was ever put on: the machine has its own address again.
 pub fn take_off() -> Result<()> {
-    change(&[], &[HALT, TABLE])
+    if in_force()?.is_some() {
+        // Everybody knew it by another one, and would not know who speaks. It is halted still, so they do not hear this.
+        met::hang_up(&[], &own_addresses()?)?;
+    }
+    change(&[], &[HALT, TABLES[0], TABLES[1]])
 }
 
 /// Cuts a copy off from the network. Whoever wants to look at it can still connect to it, but it calls nobody.
@@ -195,7 +220,7 @@ impl Seal {
         let calls = [outside(), vec![flags(SYN | ACK), equals(true, &[SYN]), drop_it()]];
         let as_the_machine = [outside(), vec![load(SOURCE), equals(true, &self.face.octets()), drop_it()]];
         rules.extend([(OUT, others.concat()), (OUT, calls.concat()), (OUT, as_the_machine.concat())]);
-        lay_down(TABLE, Some(HALT), &maps(&self.met), &rules)
+        put_in_force(maps(&self.met), &rules)
     }
 }
 
@@ -206,7 +231,7 @@ const THEIRS: &str = "theirs";
 /// The other way round.
 const OURS: &str = "ours";
 
-fn maps(met: &[Met]) -> Vec<Map> {
+fn maps(met: &[Met]) -> Vec<Set> {
     if met.is_empty() {
         return Vec::new();
     }
@@ -215,7 +240,8 @@ fn maps(met: &[Met]) -> Vec<Map> {
     let client = |m: &Met| [m.them.ip.octets().to_vec(), port(m.them.port)].concat();
     let theirs = met.iter().map(|m| (m.by.to_be_bytes().to_vec(), client(m))).collect();
     let ours = met.iter().map(|m| (client(m), m.by.to_be_bytes().to_vec())).collect();
-    vec![Map { name: THEIRS, long: (2, 8), pairs: theirs }, Map { name: OURS, long: (8, 2), pairs: ours }]
+    let map = |name, long, pairs| Set { name, long, pairs, lasts: None };
+    vec![map(THEIRS, (2, 8), theirs), map(OURS, (8, 2), ours)]
 }
 
 /// What comes from the gate for one of these connections comes from its client.
@@ -247,62 +273,115 @@ const OUT: Chain = ("out", 4, 300);
 const SOURCE: u32 = 12;
 const DESTINATION: u32 = 16;
 
-/// Says for each key what belongs to it.
-struct Map {
+type Rule = (Chain, Vec<Vec<u8>>);
+
+/// Says for each key what belongs to it, or only which keys there are.
+struct Set {
     name: &'static str,
     /// In bytes: a key, and what belongs to it.
     long: (u32, u32),
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
+    /// After so long nothing is in it any more.
+    lasts: Option<Duration>,
 }
 
-/// So many pairs fit into one message.
-const PAIRS: usize = 500;
+/// One request to the packet rules: what it is, how, and its attributes.
+type Change = (u16, u16, Vec<Vec<u8>>);
 
-/// Puts these rules in place of those that were there: a point of a masked copy brings them along. `and` goes away at the
-/// same moment.
-fn lay_down(table: &str, and: Option<&str>, maps: &[Map], rules: &[(Chain, Vec<Vec<u8>>)]) -> Result<()> {
+/// So many pairs fit into one message, and so many messages with them into what is sent at once. The kernel takes no more
+/// than its socket may hold.
+const PAIRS: usize = 500;
+const AT_ONCE: usize = 4;
+
+/// The table that has the rules of a mask, if there is one.
+fn in_force() -> Result<Option<&'static str>> {
+    for name in TABLES {
+        // One without chains was left half done.
+        if has_chains(name)? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Puts these rules in place of those that were there: a point of a masked copy brings them along. What halted the machine
+/// goes at the same moment: once it can speak, nothing holds it back any more that did when the point was taken.
+fn put_in_force(sets: Vec<Set>, rules: &[Rule]) -> Result<()> {
+    let before = in_force()?;
+    let name = if before == Some(TABLES[0]) { TABLES[1] } else { TABLES[0] };
+    let (all, pairs) = table(name, &sets);
+    change(&all, &[name])?;
+    // No packet goes by this table yet.
+    pairs.chunks(AT_ONCE).try_for_each(|some| change(some, &[]))?;
+    change(&chains(name, rules), &[Some(HALT), before].into_iter().flatten().collect::<Vec<_>>())
+}
+
+/// What it takes to make a table with these sets, and to fill them.
+fn table(name: &str, sets: &[Set]) -> (Vec<Change>, Vec<Change>) {
     const NEW_TABLE: u16 = 0;
-    const NEW_CHAIN: u16 = 3;
-    const NEW_RULE: u16 = 6;
     const NEW_SET: u16 = 9;
     const NEW_PAIRS: u16 = 12;
     const IS_A_MAP: u32 = 8;
-    let its = || text(1, table);
-    let mut changes = vec![(NEW_TABLE, NEW, vec![its()])];
-    for (i, Map { name, long: (key, value), pairs }) in maps.iter().enumerate() {
+    const TIMES_OUT: u32 = 16;
+    let its = || text(1, name);
+    let (mut all, mut filled) = (vec![(NEW_TABLE, NEW, vec![its()])], Vec::new());
+    for (i, Set { name, long: (key, value), pairs, lasts }) in sets.iter().enumerate() {
+        let mut flags = 0;
         // Any kinds will do, as long as they are not the one for verdicts.
-        let kinds = [number(4, 1), number(5, *key), number(6, 1), number(7, *value)];
-        changes.push((NEW_SET, NEW, vec![its(), text(2, name), number(3, IS_A_MAP), kinds.concat(), number(10, i as u32 + 1)]));
+        let mut kinds = vec![number(4, 1), number(5, *key)];
+        if *value > 0 {
+            flags |= IS_A_MAP;
+            kinds.extend([number(6, 1), number(7, *value)]);
+        }
+        if let Some(long) = lasts {
+            flags |= TIMES_OUT;
+            kinds.push(attr(11, &(long.as_millis() as u64).to_be_bytes()));
+        }
+        all.push((NEW_SET, NEW, vec![its(), text(2, name), number(3, flags), kinds.concat(), number(10, i as u32 + 1)]));
+        let data = |kind: u16, value: &[u8]| if value.is_empty() { Vec::new() } else { nest(kind, &[attr(1, value)]) };
         for some in pairs.chunks(PAIRS) {
-            let pair = |(key, value): &(Vec<u8>, Vec<u8>)| nest(1, &[nest(1, &[attr(1, key)]), nest(2, &[attr(1, value)])]);
-            changes.push((NEW_PAIRS, NEW, vec![its(), text(2, name), nest(3, &some.iter().map(pair).collect::<Vec<_>>())]));
+            let pair = |(key, value): &(Vec<u8>, Vec<u8>)| nest(1, &[data(1, key), data(2, value)]);
+            filled.push((NEW_PAIRS, NEW, vec![its(), text(2, name), nest(3, &some.iter().map(pair).collect::<Vec<_>>())]));
         }
     }
-    for (name, hook, priority) in [IN, OUT] {
+    (all, filled)
+}
+
+/// From here on packets go by these rules.
+fn chains(table: &str, rules: &[Rule]) -> Vec<Change> {
+    const NEW_CHAIN: u16 = 3;
+    const NEW_RULE: u16 = 6;
+    let hooked = [IN, OUT].into_iter().map(|(name, hook, priority)| {
         let hook = nest(4, &[attr(1, &hook.to_be_bytes()), attr(2, &priority.to_be_bytes())]);
-        changes.push((NEW_CHAIN, NEW, vec![its(), text(3, name), hook, text(7, "filter")]));
+        (NEW_CHAIN, NEW, vec![text(1, table), text(3, name), hook, text(7, "filter")])
+    });
+    let rules = rules.iter().map(|((chain, ..), steps)| (NEW_RULE, APPEND, vec![text(1, table), text(2, chain), nest(4, steps)]));
+    hooked.chain(rules).collect()
+}
+
+const RULES: u16 = (libc::NFNL_SUBSYS_NFTABLES as u16) << 8;
+
+fn has_chains(table: &str) -> Result<bool> {
+    const GET_CHAIN: u16 = 4;
+    let filter = Netlink::open(libc::NETLINK_NETFILTER)?;
+    filter.send(&message(RULES | GET_CHAIN, 0, 1, &[head(libc::AF_INET as u8, 0), text(1, table), text(3, IN.0)].concat()))?;
+    match filter.hear() {
+        Ok(_) => Ok(true),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(false),
+        Err(e) => Err(e),
     }
-    for ((chain, ..), steps) in rules {
-        changes.push((NEW_RULE, APPEND, vec![its(), text(2, chain), nest(4, steps)]));
-    }
-    change(&changes, &[Some(table), and].into_iter().flatten().collect::<Vec<_>>())
 }
 
 /// Removes these tables, and then makes these changes: all of it or nothing.
-fn change(changes: &[(u16, u16, Vec<Vec<u8>>)], without: &[&str]) -> Result<()> {
+fn change(changes: &[Change], without: &[&str]) -> Result<()> {
     const NEW_TABLE: u16 = 0;
     const DROP_TABLE: u16 = 2;
     let mut batch = Vec::new();
     let mut number = 0;
     let mut put = |kind: u16, flags: u16, body: &[Vec<u8>]| {
         number += 1;
-        let subsystem = (libc::NFNL_SUBSYS_NFTABLES as u16) << 8;
-        batch.extend(message(
-            subsystem | kind,
-            flags | libc::NLM_F_ACK as u16,
-            number,
-            &[head(libc::AF_INET as u8, 0), body.concat()].concat(),
-        ));
+        let body = [head(libc::AF_INET as u8, 0), body.concat()].concat();
+        batch.extend(message(RULES | kind, flags | libc::NLM_F_ACK as u16, number, &body));
     };
     for table in without {
         // So that it can be removed whether it is there or not.
@@ -448,24 +527,32 @@ fn index_of(name: &CStr) -> Result<u32> {
 
 /// The card with this address.
 fn card(own: Ipv4Addr) -> Result<(String, u32)> {
+    let all = cards()?;
+    let (name, _) = all.iter().find(|(_, a)| *a == own).ok_or(Error::other(format!("no network card has the address {own}")))?;
+    Ok((name.to_string_lossy().into_owned(), index_of(name)?))
+}
+
+/// The addresses at which this machine finds only itself.
+pub fn own_addresses() -> Result<Vec<Ipv4Addr>> {
+    Ok(cards()?.into_iter().map(|(_, a)| a).collect())
+}
+
+/// Every address of every card.
+fn cards() -> Result<Vec<(CString, Ipv4Addr)>> {
     // SAFETY: the list is walked while it is there, and an address is read as what its family says it is.
-    let name: Option<CString> = unsafe {
+    unsafe {
         let mut list = std::ptr::null_mut();
         crate::sys::check(libc::getifaddrs(&mut list))?;
         let mut at: *const libc::ifaddrs = list;
-        let mut found = None;
+        let mut found = Vec::new();
         while let Some(i) = at.as_ref() {
             if i.ifa_addr.as_ref().is_some_and(|a| i32::from(a.sa_family) == libc::AF_INET) {
                 let a: libc::sockaddr_in = std::ptr::read_unaligned(i.ifa_addr.cast());
-                if a.sin_addr.s_addr.to_ne_bytes() == own.octets() {
-                    found = Some(CStr::from_ptr(i.ifa_name).to_owned());
-                }
+                found.push((CStr::from_ptr(i.ifa_name).to_owned(), a.sin_addr.s_addr.to_ne_bytes().into()));
             }
             at = i.ifa_next;
         }
         libc::freeifaddrs(list);
-        found
-    };
-    let name = name.ok_or(Error::other(format!("no network card has the address {own}")))?;
-    Ok((name.to_string_lossy().into_owned(), index_of(&name)?))
+        Ok(found)
+    }
 }

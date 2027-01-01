@@ -1195,6 +1195,7 @@ describe("keeper", () => {
   describe("stepping in front of a machine in use", () => {
     const inPlace = { ...program, inPlace: true };
     const met = ["40001 10.0.0.2:6379 10.0.0.9:40001 7 7 1448 7", "40002 10.0.0.2:6379 10.0.0.9:40002 7 7 1448 7"];
+    const passing = ["40003 10.0.0.2:6379 10.0.0.9:40003 0 0 0 0"];
     /** What the program was told in machines other than the gate's, in order: each with the address of its machine. */
     let told: string[];
     let goesWrong: (exec: FakeExec) => FakeRan | undefined;
@@ -1230,7 +1231,7 @@ describe("keeper", () => {
         const [, what, ...words] = exec.command;
         const at = ipOf((await client.machine.list()).find((m) => m.id === exec.machine));
         if (what === "halt" || what === "go-on" || what === "mask" || what === "shut") told.push([at, what, ...words].join(" "));
-        if (what === "halt") return { output: JSON.stringify({ met, passing: 1, called: ["10.0.0.7:5432"] }) };
+        if (what === "halt") return { output: JSON.stringify({ met, passing, called: ["10.0.0.7:5432"] }) };
         if (what === "go-on" || what === "mask" || what === "shut") return {};
         if (!files.has("/twincut/run")) return { errors: "no gate runs here", code: 1 };
         if (began !== exec.machine && files.get("/twincut/run")?.bytes?.toString().includes("--met")) {
@@ -1255,8 +1256,8 @@ describe("keeper", () => {
       expect(machine?.labels).toEqual({ team: "a", [FOR]: "redis", [FACE]: was });
       expect(told).toEqual([`${now} shut --listen ${was}:6379 --machine ${now}`, `${was} halt --ports 6379 --for 60`, `${now} mask --as ${was} --own ${now} --gate ${was} --met /twincut/met --open`]);
       const [first] = gate.points;
-      expect(text(door, "/twincut/met")).toBe([first, ...met, ""].join("\n"));
-      expect(text(machine, "/twincut/met")).toBe([...met, ""].join("\n"));
+      expect(text(door, "/twincut/met")).toBe([first, ...met, ...passing, ""].join("\n"));
+      expect(text(machine, "/twincut/met")).toBe([...met, ...passing, ""].join("\n"));
       expect(text(door, "/twincut/run")).toMatch(/^\[ -e \/twincut\/log \] && again=--resume\n\[ "\$again" \] \|\| again="--met \/twincut\/met"\nexec \/twincut\/gate run --machine \S+ --listen \S+/);
       expect(named("stepped-in")).toMatchObject([{ address: was, point: first, met: 2, passing: 1, called: ["10.0.0.7:5432"] }]);
       expect(gate.points).toHaveLength(2);

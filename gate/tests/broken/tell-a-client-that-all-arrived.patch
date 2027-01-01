@@ -1,0 +1,14 @@
+A client is told of no more than the machine has got while it is asked. It forgets what it takes for delivered.
+net: pause left
+
+--- a/src/met.rs
++++ b/src/met.rs
+@@ -424,7 +424,7 @@
+ /// once, and throws it away. But it believes what else is said there, so it hears of no more than the machine has got.
+ fn ask(prober: &Prober, said: &Said, client: Option<(u32, u32)>) -> Result<()> {
+     if let Some((_, next_in)) = client {
+-        return prober.send(said.to, said.from, said.next_in.wrapping_sub(1), next_in, ACK, 1);
++        return prober.send(said.to, said.from, said.next_in.wrapping_sub(1), next_in.max(said.next_out), ACK, 1);
+     }
+     let ends = Ends {
+         us: said.to,
