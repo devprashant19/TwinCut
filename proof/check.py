@@ -129,9 +129,17 @@ def harm(v):
     if v.get("accounts_match_history") is False: done["accounts_match_history"] = False
     return done
 
+def well(v):
+    """Whether everybody got through to the end, and could count then. Visitors and buyers come anew, pgbench and the clients stay."""
+    return v.get("ok", True) and not v.get("clients_aborted") and not v.get("failed")
+
 def is_meant(file, claim):
     """An ordinary restore, and a gate without one of its safeguards, are there to show what goes wrong then."""
     return file == "plain.json" or claim.get("on") is False
+
+def may_stop(file, name):
+    """Here two requests raced before the loss, and it may take a copy in which the other one won. That copy is refused, and clients wait."""
+    return file == "controls.json" and name.startswith("compare-nothing")
 
 def claims(x, name=""):
     """Everything in an evidence file that says what clients were told."""
@@ -166,12 +174,12 @@ def in_words(v):
     if "charges" in v: return f"{v['confirmed']} orders confirmed, {v['charges']} charged, {v['charged_twice']} charged twice, {v['confirmed_and_not_stored']} gone, {v['broken_connections']} connections broken"
     if "visits" in v: return f"{v['visits']} visits over connections of their own, {v['visits_per_second']} a second, {v['number_given_twice']} numbers given twice, {v['number_of_somebody_else'] + v['counted_and_not_told']} wrong, {v['door_closed']} found the door closed"
     if "history_holds" in v: return f"{v['pgbench_counted']} transactions counted, {v['history_holds']} in the table, {v['clients_aborted']} clients cut off"
-    said = f"{v['acknowledged_writes']} writes told, {v['lost'] + (v['forgotten'] or 0)} gone, {v['doubled']} doubled, {v['breaks']} connections broken"
+    said = f"{v['acknowledged_writes']} writes told, {'nobody could ask how many are' if v['forgotten'] is None else v['lost'] + v['forgotten']} gone, {v['doubled']} doubled, {v['breaks']} connections broken"
     return said + (f", {v['broken']} clients without an answer or cut off for good" if v["broken"] else "") + (f", wrong: {v['wrong']}" if v["wrong"] else "")
 
 def evidence(folder):
     same = differ = without = meant = 0
-    harmed = []
+    harmed, stopped = [], []
     files = sorted(os.listdir(folder))
     named = set()
     for file in files:
@@ -181,8 +189,8 @@ def evidence(folder):
         print(f"{file}: {on_what(doc.get('about'))}")
         if doc.get("failed"): print(f"  this run failed: {doc['failed']}")
         if not found: print("  no client in it wrote down what it was told")
-        for name, claim in found:
-            name = f"  {name}: " if name else "  "
+        for plain, claim in found:
+            name = f"  {plain}: " if plain else "  "
             if "history" not in claim:
                 without += 1
                 print(f"{name}no history was kept, so nobody can check this verdict here"); continue
@@ -196,13 +204,16 @@ def evidence(folder):
             if shows and harm(shows):
                 if is_meant(file, claim): meant += 1
                 else: harmed.append(f"{file},{name.rstrip()} {harm(shows)}")
+            elif shows and not well(shows) and not is_meant(file, claim) and not may_stop(file, plain): stopped.append(f"{file},{name.rstrip()} {in_words(shows)}")
             print(name + ("NOT THE SAME: " + "; ".join(faults) if faults else f"the same again from {claim['history']['file']}: {in_words(shows)}"))
     orphans = [f for f in files if f.endswith(".history.json.gz") and f not in named]
     for f in orphans: print(f"{f}: no verdict names this history")
     print(f"\n{same} verdicts are what their histories show, {differ} are not. {without} have no history and cannot be checked.")
     print(f"In {meant} of them clients were told something wrong, as those runs were to show. In {len(harmed)} others they were.")
     for one in harmed: print(f"  {one}")
-    return not differ and not orphans and not harmed
+    if stopped: print(f"In {len(stopped)} clients were left without an answer, and no run was to show that.")
+    for one in stopped: print(f"  {one}")
+    return not differ and not orphans and not harmed and not stopped
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

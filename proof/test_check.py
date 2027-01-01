@@ -168,6 +168,13 @@ class Evidence(unittest.TestCase):
         self.put("plain", bad, h); ok, said = self.look()
         self.assertTrue(ok, said); self.assertIn("In 1 of them", said); self.assertIn("In 0 others", said)
 
+    def test_clients_left_without_an_answer_are_a_fault_unless_the_run_was_to_show_it(self):
+        rows = [dict(client=0, n=1, asked=0, told=1, ask=["INCR", "total"], answer=1), dict(client=0, n=2, asked=2, ask=["INCR", "total"], unknown=True), dict(client=0, end="stuck", clients=1)]
+        bad, h = check.judge(rows)[0], history.pack(rows)
+        self.assertEqual((bad["ok"], bad["forgotten"], check.harm(bad)), (False, None, {}))
+        self.put("rounds", bad, h); ok, said = self.look()
+        self.assertFalse(ok); self.assertIn("nobody could ask how many are gone", said); self.assertIn("In 1 clients were left without an answer", said)
+
     def test_a_run_may_say_why_it_has_no_history(self):
         self.save("full", verdict=dict(ok=True, acknowledged_writes=5), history=dict(none="it has 9.0 MB even when it is packed, and up to 8 are kept"))
         self.save("rounds-failed-1", failed="no point brought it back", history=dict(none="the clients did not end")); ok, said = self.look()
