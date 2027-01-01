@@ -128,6 +128,11 @@ impl Gate {
             }
             return Ok(());
         };
+        if heard.iter().any(|s| sys::distance(s.next_out, ends.first_in, read) > read.into()) {
+            // It spoke while there was no gate, and its kernel may sleep for many seconds before it says that again.
+            let told = self.seeking.as_ref().map_or(Ok(()), |s| s.prober.acknowledge(ends, has, read));
+            let _ = told.and_then(|()| sys::wake(ends, read));
+        }
         let port = self.config.listen.iter().find(|(at, _)| at.port == ends.us.port).map_or(0, |(_, port)| *port);
         let id = id.unwrap_or_else(|| self.core.far_opened(port));
         self.known.ends.insert(id, (cookie, *ends));

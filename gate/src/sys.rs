@@ -524,20 +524,50 @@ impl Prober {
     }
 }
 
-/// Writes the checksum of a TCP packet into it.
-pub fn sum_up(us: Ipv4Addr, them: Ipv4Addr, p: &mut [u8]) {
-    p[16..18].fill(0);
-    let mut sum = u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32;
-    for pair in us.octets().chunks(2).chain(them.octets().chunks(2)).chain(p.chunks(2)) {
-        sum += u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]));
-    }
+/// How often a kernel may have doubled its patience: from a fifth of a second to two minutes.
+const DOUBLED: usize = 10;
+
+/// Has the other side send again at once what it sent after the first `received` bytes. Nobody was here to take it, and
+/// it waits twice as long after each try. Word that it did not get here takes one doubling back (RFC 6069), and if that
+/// time is over by now, the next try comes at once. It must have been told that everything before that arrived.
+pub fn wake(e: &Ends, received: u64) -> Result<()> {
+    let mut p = [0u8; 36];
+    // No way to the host. Then the head of the packet that did not get here, and eight bytes of what was in it.
+    p[..2].copy_from_slice(&[3, 1]);
+    p[8..20].copy_from_slice(&[5 | 4 << 4, 0, 0, 40, 0, 0, 0, 0, 64, libc::IPPROTO_TCP as u8, 0, 0]);
+    p[20..24].copy_from_slice(&e.them.ip.octets());
+    p[24..28].copy_from_slice(&e.us.ip.octets());
+    p[28..30].copy_from_slice(&e.them.port.to_be_bytes());
+    p[30..32].copy_from_slice(&e.us.port.to_be_bytes());
+    p[32..36].copy_from_slice(&e.first_in.wrapping_add(received as u32).to_be_bytes());
+    let head = checksum(0, &p[8..28]);
+    p[18..20].copy_from_slice(&head);
+    let all = checksum(0, &p);
+    p[2..4].copy_from_slice(&all);
+    let fd = socket(libc::SOCK_RAW, libc::IPPROTO_ICMP)?;
+    set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, &MARK)?;
+    (0..DOUBLED).try_for_each(|_| send_whole(fd.as_raw_fd(), e.them.ip, &p))
+}
+
+/// The checksum of IP, ICMP and TCP, for `p` and what was added up before it.
+fn checksum(before: u32, p: &[u8]) -> [u8; 2] {
+    let mut sum = before + p.chunks(2).map(|pair| u32::from(u16::from_be_bytes([pair[0], pair.get(1).copied().unwrap_or(0)]))).sum::<u32>();
     while sum > 0xffff {
         sum = (sum & 0xffff) + (sum >> 16);
     }
-    p[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+    (!(sum as u16)).to_be_bytes()
 }
 
-/// Sends a packet that has its IP header already.
+/// Writes the checksum of a TCP packet into it.
+pub fn sum_up(us: Ipv4Addr, them: Ipv4Addr, p: &mut [u8]) {
+    p[16..18].fill(0);
+    let ends =
+        us.octets().chunks(2).chain(them.octets().chunks(2)).map(|pair| u32::from(u16::from_be_bytes([pair[0], pair[1]]))).sum::<u32>();
+    let sum = checksum(ends + u32::from(libc::IPPROTO_TCP as u16) + p.len() as u32, p);
+    p[16..18].copy_from_slice(&sum);
+}
+
+/// Sends a packet as it is.
 pub fn send_whole(fd: RawFd, to: Ipv4Addr, packet: &[u8]) -> Result<()> {
     let to = Addr { ip: to, port: 0 }.raw();
     // SAFETY: buffer and address are live.
