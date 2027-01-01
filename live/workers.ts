@@ -44,8 +44,8 @@ try {
   if (standby) await kept.next("second", 0);
   await sleep(3000);
   for (let i = 0; i < rounds; i++) {
-    // A server that was reset does not always come back, so here that is not the first thing to happen.
-    const how = (i % 2 === 0) === apart ? "cut" : "kill";
+    // A server that was reset does not always come back.
+    const how = apart || i % 2 ? "cut" : "kill";
     await sleep(1000 + Math.random() * 3000);
     const old = await kept.machine();
     const from = old.on!;
@@ -59,8 +59,7 @@ try {
     if (standby && !back.recovery.second) throw new Error("the second machine did not take over");
     const round = { how: LOST[how], why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, refused_first: kept.refused(at), ...figures, took };
     lost.push(round);
-    // A server that was reset may be there again in time to get its machine back.
-    if (to === gate || (to === from && !(apart && how === "kill"))) throw new Error(`the machine came back on ${to}`);
+    if (to === gate || to === from) throw new Error(`the machine came back on ${to}`);
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
     // It counts as alive for a while whatever happens. It is back once it has let go of the old machine.

@@ -37,7 +37,7 @@ try {
   await sleep(3000);
   for (let i = 0; i < rounds; i++) {
     const last = i === rounds - 1;
-    const how = apart && last ? "off" : (i % 2 === 0) === apart ? "cut" : "kill";
+    const how = apart && last ? "off" : apart || i % 2 ? "cut" : "kill";
     await sleep(5000 + Math.random() * 3000);
     const from = (await machine.get(kept.gate.machine)).on;
     const both = (await cloud.current("redis")).on === from;
