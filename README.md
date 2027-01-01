@@ -8,15 +8,14 @@ This is one client that counts in a Redis with nothing on disk, on one connectio
 
 <!-- tried -->
 ```
-09.025  client    113
-09.076  client    114
-09.099  operator  echo c > /proc/sysrq-trigger
-09.128  client    115
-09.681  keeper    LOST: the machine does not answer
-11.166  client    116
-11.182  keeper    BACK from redis-mybbvznh-2, 3.9 s old, 1480 ms after the loss was noticed: 858 bytes fed again, 341 compared
-11.259  client    117
-11.310  client    118
+32.601  client    114
+32.652  client    115
+32.667  operator  echo c > /proc/sysrq-trigger
+33.214  keeper    LOST: the machine does not answer
+33.832  client    116
+33.850  keeper    BACK from redis-myd5b6pw-2, 3.4 s old, 615 ms after the loss was noticed: 741 bytes fed again, 296 compared
+33.903  client    117
+33.955  client    118
 ```
 <!-- /tried -->
 
@@ -29,12 +28,17 @@ Eight clients that never connect again write to Redis while we take something aw
 <!-- summary -->
 | What was lost | Times | Half were back within | Writes told | Gone | Doubled | Connections broken | Longest wait |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [The machine: kernel panic, reset, hypervisor killed, removed](docs/results.md#killed-in-four-ways) | 12 | 2.4 s | 150,868 | 0 | 0 | 0 | 3.0 s |
-| [The same, 300 times in a row](docs/results.md#killed-in-four-ways) | 300 | 1.6 s | 608,873 | 0 | 0 | 0 | 4.1 s |
-| [The machine, with a second one in step (`--standby`)](docs/results.md#with-a-second-machine) | 4 | 0.7 s | 64,087 | 0 | 0 | 0 | 0.6 s |
-| [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 13.6 s | 269,089 | 0 | 0 | 0 | 14.6 s |
-| [The server of the machine, on servers that are really apart](docs/results.md#on-separate-servers) | 3 | 33.5 s | 1,049 | 0 | 0 | 0 | 39.5 s |
-| *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 237,773 | 8,185 | 8,185 | 72 | 3.1 s |
+| [The machine: kernel panic, reset, hypervisor killed, removed](docs/results.md#killed-in-four-ways) | 12 | 1.7 s | 82,421 | 0 | 0 | 0 | 2.4 s |
+| [The same, 300 times in a row](docs/results.md#killed-in-four-ways) | 300 | 1.0 s | 686,064 | 0 | 0 | 0 | 1.9 s |
+| [The machine, with a second one in step (`--standby`)](docs/results.md#with-a-second-machine) | 12 | 0.2 s | 83,913 | 0 | 0 | 0 | 0.1 s |
+| [The machine, with many requests in it at once (`--turns queued`)](docs/results.md#many-requests-at-once) | 12 | 1.1 s | 21,315 | 0 | 0 | 0 | 1.4 s |
+| [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 1.7 s | 59,863 | 0 | 0 | 0 | 1.9 s |
+| [The same, with a second machine on another worker](docs/results.md#the-whole-worker-gone) | 6 | 0.2 s | 51,668 | 0 | 0 | 0 | 0.3 s |
+| [The worker of the gate, with the log on another one (`--mirror`)](docs/results.md#the-gates-worker-gone) | 6 | 29.6 s | 140,410 | 0 | 0 | 0 | 31.1 s |
+| [The server of the machine, on servers that are really apart](docs/results.md#on-separate-servers) | 3 | 4.7 s | 2,152 | 0 | 0 | 0 | 12.8 s |
+| [The server of the gate, on servers that are really apart (`--mirror`)](docs/results.md#on-separate-servers) | 4 | 29.4 s | 25,261 | 0 | 0 | 0 | 31.3 s |
+| [Either of two workers that all of TwinCut is on (`--in-cluster`)](docs/results.md#nobody-outside) | 6 | 28.3 s | 85,615 | 0 | 0 | 0 | 32.1 s |
+| *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 65,863 | 11,848 | 11,848 | 72 | 3.1 s |
 <!-- /summary -->
 
 A worker is a container on one computer here, with an address, a disk and a Virtax of its own. Only on the separate servers each one is a computer.
@@ -134,12 +138,12 @@ What took most of the work:
 - **It costs throughput.** Every byte goes through the gate. With strict turns, the default, one client's request is in the machine at a time. `--turns queued` lets in many, for software with one thread and `epoll`, such as Redis, Valkey or Node.js, on a machine with one processor. `--turns free` lets them race, and then a copy may be refused:
 
 <!-- price -->
-| Requests per second, Redis | straight to Redis | through the gate | `--turns free` |
-| --- | ---: | ---: | ---: |
-| 1 connection | 13,254 | 5,147 | 4,313 |
-| 8 connections | 27,586 | 6,219 | 10,707 |
-| 50 connections | 33,113 | 5,637 | 15,432 |
-| 8 connections, 16 requests at a time | 408,163 | 80,321 | 143,885 |
+| Requests per second, Redis | straight to Redis | through the gate | `--turns queued` | `--turns free` |
+| --- | ---: | ---: | ---: | ---: |
+| 1 connection | 6,549 | 2,634 | 2,637 | 2,663 |
+| 8 connections | 18,484 | 4,894 | 7,689 | 7,683 |
+| 50 connections | 18,570 | 4,718 | 8,068 | 8,173 |
+| 8 connections, 16 requests at a time | 277,778 | 69,686 | 105,263 | 104,167 |
 <!-- /price -->
 
   [All figures](docs/results.md#what-it-costs), also for a server on which it is worse.
@@ -153,6 +157,7 @@ What took most of the work:
 - **Outgoing connections have to go through the gate** (`--service`). The machine makes others again after a loss. UDP and IPv6 are not covered.
 - **What it writes down is not encrypted.** The log has all that clients sent and were told, on the disk of the gate's machine and with `--mirror` on that of another one, and goes from one to the other as it is. Who can read those disks or that network can read it. Nobody else is given it: the gate and its mirror [prove to each other](docs/how-it-works.md#who-may-talk-to-what) that they have the same key.
 - **One machine with one network, made from a container image.** After the first loss it runs on a disk of the keeper's. The disk it was first made with stays, and you can remove it.
+- **Points of a machine that writes to its disk fill the storage pool**, some 128 MiB each, and only the removal of the machine and its disk gives that back ([why](docs/how-it-works.md#the-keeper)). With one every 30 seconds, a pool of 64 GiB has room for some two and a half hours before points become rarer. Use `--every` and a pool that fit.
 - **A point has to be there.** A machine lost before its first point is ready is lost. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
 - **Without `--mirror`, connections break when the gate's machine is lost.** The answers that were given are still true with `--sync`, as long as its disk is there. When the gate's worker is gone for good, so is its log. The machine runs on, and `keep` with the same `--port` puts a new gate in front of it, at the old address. When both are gone for good, `start-over` goes back to the newest point.
 

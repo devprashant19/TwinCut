@@ -1,0 +1,231 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:32:46.403Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1024-azure",
+    "kernel_in_the_machine": null,
+    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processors": 4,
+    "memory_mib": 15983
+  },
+  "software": "redis 7.4, nothing on disk",
+  "workers": 3,
+  "dead_after_s": 30,
+  "asked_for": 6,
+  "rounds": [
+    {
+      "how": "killed",
+      "worker": "one",
+      "lost": [
+        "the machine",
+        "the gate's mirror",
+        "the other keeper"
+      ],
+      "back_ms": 4472,
+      "another_keeper": false
+    },
+    {
+      "how": "killed",
+      "worker": "two",
+      "lost": [
+        "the machine",
+        "its gate",
+        "the keeper at work"
+      ],
+      "back_ms": 31273,
+      "another_keeper": true
+    },
+    {
+      "how": "cut off from the network",
+      "worker": "one",
+      "lost": [
+        "the machine",
+        "its gate",
+        "the keeper at work"
+      ],
+      "back_ms": 24631,
+      "another_keeper": true
+    },
+    {
+      "how": "cut off from the network",
+      "worker": "two",
+      "lost": [
+        "the machine",
+        "its gate",
+        "the keeper at work"
+      ],
+      "back_ms": 28266,
+      "another_keeper": true
+    },
+    {
+      "how": "killed",
+      "worker": "one",
+      "lost": [
+        "the machine",
+        "its gate",
+        "the keeper at work"
+      ],
+      "back_ms": 26774,
+      "another_keeper": true
+    },
+    {
+      "how": "killed",
+      "worker": "two",
+      "lost": [
+        "the machine",
+        "its gate",
+        "the keeper at work"
+      ],
+      "back_ms": 32321,
+      "another_keeper": true
+    }
+  ],
+  "left": [],
+  "verdict": {
+    "ok": true,
+    "answers": 94180,
+    "acknowledged_writes": 85615,
+    "counted": 38917,
+    "lost": 0,
+    "forgotten": 0,
+    "unanswered": 0,
+    "doubled": 0,
+    "connections": 8,
+    "broken": 0,
+    "breaks": 0,
+    "wrong": {},
+    "longest_wait_s": 32.072,
+    "answers_per_second": 385
+  },
+  "history": {
+    "file": "inside.history.json.gz",
+    "sha256": "92aceb80b8e1a574beebf94b92ff6db60df6bb41005f278c96897a001b52e089"
+  },
+  "setbacks": [
+    {
+      "machine": "redis",
+      "at": 1798817322523,
+      "what": "no-point",
+      "why": "gate ctl mark-end: the machine does not answer"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817322663,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817373182,
+      "what": "gate-lost",
+      "why": "the gate's worker is gone"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817374212,
+      "what": "gate-back",
+      "on": "one",
+      "took": 1030
+    },
+    {
+      "machine": "redis",
+      "at": 1798817374388,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817375803,
+      "what": "staffed",
+      "on": [
+        "one",
+        "one"
+      ]
+    },
+    {
+      "machine": "redis",
+      "at": 1798817415997,
+      "what": "gate-lost",
+      "why": "the gate's worker is gone"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817417083,
+      "what": "gate-back",
+      "on": "two",
+      "took": 1086
+    },
+    {
+      "machine": "redis",
+      "at": 1798817417239,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817454491,
+      "what": "gate-lost",
+      "why": "the gate's worker is gone"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817455376,
+      "what": "gate-back",
+      "on": "one",
+      "took": 885
+    },
+    {
+      "machine": "redis",
+      "at": 1798817455502,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817496143,
+      "what": "gate-lost",
+      "why": "the gate's worker is gone"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817497324,
+      "what": "gate-back",
+      "on": "two",
+      "took": 1181
+    },
+    {
+      "machine": "redis",
+      "at": 1798817497475,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817543627,
+      "what": "gate-lost",
+      "why": "the gate's worker is gone"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817544840,
+      "what": "gate-back",
+      "on": "one",
+      "took": 1213
+    },
+    {
+      "machine": "redis",
+      "at": 1798817544987,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    }
+  ]
+}

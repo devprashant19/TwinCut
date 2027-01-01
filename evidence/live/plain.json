@@ -1,25 +1,46 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
-  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:26:15.675Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1024-azure",
+    "kernel_in_the_machine": null,
+    "processor": "AMD EPYC 9V74 80-Core Processor",
+    "processors": 4,
+    "memory_mib": 15983
+  },
   "software": "redis 7.4, nothing on disk",
   "rounds": 12,
   "verdict": {
     "ok": false,
-    "answers": 261617,
-    "acknowledged_writes": 237773,
-    "counted": 108086,
+    "answers": 72523,
+    "acknowledged_writes": 65863,
+    "counted": 29942,
     "lost": 0,
-    "forgotten": 8185,
+    "forgotten": 11848,
     "unanswered": 72,
-    "doubled": 8185,
+    "doubled": 11848,
     "connections": 8,
     "broken": 0,
     "breaks": 72,
     "wrong": {
-      "back in time": 8185,
-      "list": 72
+      "list": 72,
+      "back in time": 11848
     },
-    "longest_wait_s": 3.141,
-    "answers_per_second": 1813
-  }
+    "longest_wait_s": 3.128,
+    "answers_per_second": 1513
+  },
+  "history": {
+    "file": "plain.history.json.gz",
+    "sha256": "db84ee8e8c1a9c9ebc687297cf606bf510f11513fa7efc38a1c1fbb22b15da93"
+  },
+  "setbacks": []
 }

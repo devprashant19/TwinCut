@@ -1,85 +1,161 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
-  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:26:08.251Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1021-aws",
+    "kernel_in_the_machine": "6.18.66",
+    "processor": "Intel(R) Xeon(R) 6975P-C",
+    "processors": 4,
+    "memory_mib": 15701
+  },
   "software": "node 22, orders in memory, payments elsewhere",
   "rounds": [
     {
       "how": "kernel panic",
-      "back_ms": 2341,
-      "point_age_ms": 1180,
-      "fed_again": 5776,
-      "compared": 7463,
-      "excused": 6,
-      "probe_ms": 6,
-      "replay_ms": 126,
-      "down_ms": 1704
+      "why": "the machine does not answer",
+      "back_ms": 1232,
+      "point_age_ms": 1922,
+      "fed_again": 22879,
+      "compared": 30320,
+      "excused": 80,
+      "probe_ms": 3,
+      "replay_ms": 153,
+      "down_ms": 672,
+      "round_trip_us": null
     },
     {
       "how": "hypervisor killed",
-      "back_ms": 842,
-      "point_age_ms": 1086,
-      "fed_again": 8429,
-      "compared": 11024,
-      "excused": 10,
-      "probe_ms": 6,
-      "replay_ms": 174,
-      "down_ms": 571
+      "why": "the machine does not answer",
+      "back_ms": 1070,
+      "point_age_ms": 3748,
+      "fed_again": 54430,
+      "compared": 72450,
+      "excused": 148,
+      "probe_ms": 1,
+      "replay_ms": 255,
+      "down_ms": 527,
+      "round_trip_us": null
     },
     {
       "how": "removed",
-      "back_ms": 968,
-      "point_age_ms": 3451,
-      "fed_again": 41160,
-      "compared": 54731,
-      "excused": 189,
-      "probe_ms": 12,
-      "replay_ms": 367,
-      "down_ms": 783
+      "why": "the machine was removed",
+      "back_ms": 563,
+      "point_age_ms": 3542,
+      "fed_again": 58263,
+      "compared": 77569,
+      "excused": 184,
+      "probe_ms": 2,
+      "replay_ms": 234,
+      "down_ms": 444,
+      "round_trip_us": null
     },
     {
       "how": "reset",
-      "back_ms": 2458,
-      "point_age_ms": 4017,
-      "fed_again": 45879,
-      "compared": 61032,
-      "excused": 138,
-      "probe_ms": 6,
-      "replay_ms": 375,
-      "down_ms": 1948
+      "why": "the machine does not answer",
+      "back_ms": 1158,
+      "point_age_ms": 701,
+      "fed_again": 1949,
+      "compared": 2370,
+      "excused": 0,
+      "probe_ms": 3,
+      "replay_ms": 53,
+      "down_ms": 581,
+      "round_trip_us": null
     },
     {
       "how": "kernel panic",
-      "back_ms": 2452,
-      "point_age_ms": 1680,
-      "fed_again": 12013,
-      "compared": 15800,
-      "excused": 25,
-      "probe_ms": 8,
-      "replay_ms": 147,
-      "down_ms": 1813
+      "why": "the machine does not answer",
+      "back_ms": 1281,
+      "point_age_ms": 2744,
+      "fed_again": 36877,
+      "compared": 49043,
+      "excused": 124,
+      "probe_ms": 1,
+      "replay_ms": 199,
+      "down_ms": 738,
+      "round_trip_us": null
     },
     {
       "how": "hypervisor killed",
-      "back_ms": 1306,
-      "point_age_ms": 2979,
-      "fed_again": 30957,
-      "compared": 41080,
-      "excused": 103,
-      "probe_ms": 5,
-      "replay_ms": 224,
-      "down_ms": 775
+      "why": "the machine does not answer",
+      "back_ms": 877,
+      "point_age_ms": 1208,
+      "fed_again": 11717,
+      "compared": 15483,
+      "excused": 9,
+      "probe_ms": 2,
+      "replay_ms": 93,
+      "down_ms": 373,
+      "round_trip_us": null
     }
   ],
   "verdict": {
-    "confirmed": 1884,
-    "stored": 1884,
-    "charges": 1884,
+    "confirmed": 2784,
+    "stored": 2784,
+    "charges": 2784,
     "charged_twice": 0,
     "confirmed_and_not_charged": 0,
     "confirmed_twice": 0,
     "wrong_receipt": 0,
     "confirmed_and_not_stored": 0,
     "broken_connections": 0,
-    "longest_wait_ms": 2706
-  }
+    "longest_wait_ms": 1493
+  },
+  "history": {
+    "file": "orders.history.json.gz",
+    "sha256": "d34cbf2d35367ce57ba1ffc10876f4dac707ff7e7f6e24054aab5ee5ee1fecd6"
+  },
+  "setbacks": [
+    {
+      "machine": "shop",
+      "at": 1798817109626,
+      "what": "no-point",
+      "why": "gate ctl mark-end: no answer, and code 128"
+    },
+    {
+      "machine": "shop",
+      "at": 1798817119587,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "shop",
+      "at": 1798817124030,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "shop",
+      "at": 1798817128135,
+      "what": "lost",
+      "why": "the machine was removed"
+    },
+    {
+      "machine": "shop",
+      "at": 1798817133324,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "shop",
+      "at": 1798817136665,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "shop",
+      "at": 1798817142643,
+      "what": "lost",
+      "why": "the machine does not answer"
+    }
+  ]
 }

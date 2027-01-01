@@ -121,6 +121,8 @@ interface Cores { worker: string; rows: { where: string; connections: number; re
 const [cores, coresElsewhere] = [read<Cores>("cores"), read<Cores>("cores-elsewhere")];
 const processor = (from: { worker: string }) => from.worker.replace(/^\d+ x /, "").replace(/\((R|TM)\)/g, "").replace(/ \d+-Core Processor/, "").replace("INTEL XEON PLATINUM", "Intel Xeon Platinum");
 
+const processors = (from: { worker: string }) => Number(/^\d+/.exec(from.worker)?.[0]);
+
 const controls = maybe<{ results: Side[] }>("controls");
 
 const tour = read<{ scenes: { lines: { at: number; who: string; text: string }[] }[] }>("tour");
@@ -143,7 +145,7 @@ const histories = fs.readdirSync(at("evidence/live")).filter((f) => f.endsWith("
 const again = histories
   ? `\`python3 proof/check.py evidence/live/\` judges the ${histories} histories that are kept there once more, on any computer with Python.${all.every((r) => r.about) ? "" : " The older runs kept none."}`
   : "These runs are from before the histories were kept, so nobody can judge them again from here.";
-const versions = [...new Set(all.map(virtax))].sort().join(" and ");
+const versions = [...new Set(all.map(virtax))].sort().join(" or ");
 const listed = runs.map((r) => `[${r.split("/").at(-1)}](${r})`).join(", ");
 const from = `The figures come from the runs ${listed} on GitHub's servers, where Virtax ${versions} was installed for each. What the Redis clients wrote down was judged by [\`proof/check.py\`](../proof/check.py), which shares no code with the rest. ${again} [\`live/report.ts\`](../live/report.ts) writes the figures from the files in [\`evidence/live\`](../evidence/live), and CI fails when they differ.`;
 const worst = [...long.rounds].sort((a, b) => b.back_ms - a.back_ms)[0]!;
@@ -264,7 +266,7 @@ ${table(
   workers.rounds.map((r) => [away(r), r.from, r.to, s(r.back_ms), `${s(r.point_age_ms)} old`]),
 )}
 
-Eight clients that never connect again: ${none(workers.verdict)}. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client. Virtax calls a worker dead after ${workers.dead_after_s} s in this cluster, and after 30 s unless you say otherwise.${
+Eight clients that never connect again: ${none(workers.verdict)}. A worker that was cut off lived on with the old machine meanwhile, and nothing of what that one still said reached a client. Virtax calls a worker dead after ${workers.dead_after_s} s here${workers.dead_after_s === 30 ? ", as it does unless you say otherwise" : ""}, and the copy does not wait for that.${
   workersStandby ? `\n\nWith a second machine on the third worker: ${workersStandby.rounds.length} losses, back ${soon(workersStandby.rounds)} after the kill, ${none(workersStandby.verdict)}.` : ""
 }`;
 
@@ -364,18 +366,18 @@ const loads = (from: Speed) => from.rows.filter((r) => r.way === "direct").map((
 const rate = (from: Speed, way: string, c: number, p?: number) => { const row = of(from, way, c, p); return row ? n(row.requests_per_second) : ""; };
 const load = (c: number, p: number) => `${c} connection${c > 1 ? "s" : ""}${p > 1 ? `, ${p} requests at a time` : ""}`;
 const [one, eight] = [1, 8].map((c) => of(elsewhere, "strict", c)?.requests_per_second ?? NaN) as [number, number];
-if (!(eight < one) || processor(cores) !== processor(elsewhere)) throw new Error("the results explain a slowdown that these runs do not show");
+if (!(eight < one) || cores.worker !== elsewhere.worker || processors(speed) <= processors(elsewhere)) throw new Error("the results explain a slowdown that these runs do not show");
 const with8 = (from: Cores, where: string) => from.rows.filter((r) => r.connections === 8 && r.where.includes(where));
 const apart = (from: Cores, where: string) => n(middle(with8(from, where).map((r) => r.requests_per_second)));
 const took = (from: Cores, where: string) => middle(with8(from, where).map((r) => r.guest_us_per_request));
 const cost = `${table(
   ["Requests per second", ...ways.map((way) => NAMES[way])],
-  [speed, elsewhere].flatMap((from) => loads(from).map(([c, p]) => [`${processor(from)}, ${load(c, p)}`, ...ways.map((way) => rate(from, way, c, p))])),
+  [speed, elsewhere].flatMap((from) => loads(from).map(([c, p]) => [`${processors(from)} × ${processor(from)}, ${load(c, p)}`, ...ways.map((way) => rate(from, way, c, p))])),
 )}
 
-Each figure is the middle one of ${speed.rows[0]?.rounds.length} rounds, on virtual servers with two cores for everything. One connection waits ${of(speed, "strict", 1)?.p50_ms.toFixed(2)} ms for an answer on the first instead of ${of(speed, "direct", 1)?.p50_ms.toFixed(2)} ms.
+Each figure is the middle one of ${speed.rows[0]?.rounds.length} rounds, on virtual servers that have those processors for everything: Redis, the gate and whoever asks. One connection waits ${of(speed, "strict", 1)?.p50_ms.toFixed(2)} ms for an answer on the first instead of ${of(speed, "direct", 1)?.p50_ms.toFixed(2)} ms.
 
-On the second, eight connections together get less than one alone with strict turns. It is not the gate that is slow there. With the gate and the machine on the same processor, eight connections get ${apart(cores, "one processor")} requests a second instead of ${apart(cores, "anywhere")} ([\`live/cores.ts\`](../live/cores.ts)). These servers are virtual themselves, and on this one, two machines that wake each other across processors take ${(took(cores, "anywhere") / took(cores, "one processor")).toFixed(0)} times as much processor time for each request. On an ${processor(coresElsewhere)} it makes no difference (${apart(coresElsewhere, "one processor")} and ${apart(coresElsewhere, "anywhere")}). We have not measured on servers that are not virtual.`;
+The second server has ${processors(elsewhere)} processors, and was measured with an older gate. There, eight connections together get less than one alone with strict turns. It is not the gate that is slow. With the gate and the machine on the same processor, eight connections get ${apart(cores, "one processor")} requests a second instead of ${apart(cores, "anywhere")} ([\`live/cores.ts\`](../live/cores.ts)). These servers are virtual themselves, and on that one, two machines that wake each other across processors take ${(took(cores, "anywhere") / took(cores, "one processor")).toFixed(0)} times as much processor time for each request. On ${processors(coresElsewhere)} processors of an ${processor(coresElsewhere)} it makes no difference (${apart(coresElsewhere, "one processor")} and ${apart(coresElsewhere, "anywhere")}). We have not measured on servers that are not virtual.`;
 
 const short = ways.filter((way) => way !== "strict-sync");
 const price = table(["Requests per second, Redis", ...short.map((way) => NAMES[way])], loads(speed).map(([c, p]) => [load(c, p), ...short.map((way) => rate(speed, way, c, p))]));

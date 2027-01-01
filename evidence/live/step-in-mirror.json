@@ -1,0 +1,170 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:28:33.704Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1024-azure",
+    "kernel_in_the_machine": "6.18.66",
+    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processors": 4,
+    "memory_mib": 15983
+  },
+  "turns": "strict",
+  "mirror": true,
+  "every_ms": 4000,
+  "software": "redis 7.4, nothing on disk",
+  "asked_for": 4,
+  "longest_wait_limit_s": 6,
+  "stepped_in": {
+    "met": 9,
+    "passing": 0,
+    "called": 0,
+    "pause_ms": 1133,
+    "took": {
+      "prepared": 3777,
+      "halted": 122,
+      "taken": 328,
+      "copied": 380,
+      "cleared": 497,
+      "started": 528,
+      "masked": 674,
+      "gate": 989,
+      "asked": 1133
+    },
+    "watched": {
+      "answers": 3504,
+      "longest_wait_ms": 1080,
+      "half_within_ms": 0.28
+    }
+  },
+  "recovered": 4,
+  "rounds": [
+    {
+      "how": "kernel panic",
+      "why": "the machine does not answer",
+      "noticed_ms": 582,
+      "back_ms": 2094,
+      "point_age_ms": 2261,
+      "refused_first": 0,
+      "fed_again": 83339,
+      "compared": 204639,
+      "excused": 0,
+      "probe_ms": 3,
+      "replay_ms": 791,
+      "down_ms": 1491,
+      "round_trip_us": null
+    },
+    {
+      "how": "hypervisor killed",
+      "why": "the machine stopped",
+      "noticed_ms": 396,
+      "back_ms": 2453,
+      "point_age_ms": 4128,
+      "refused_first": 0,
+      "fed_again": 181523,
+      "compared": 499517,
+      "excused": 0,
+      "probe_ms": 4,
+      "replay_ms": 1454,
+      "down_ms": 2044,
+      "round_trip_us": null
+    },
+    {
+      "how": "removed",
+      "why": "the machine was removed",
+      "noticed_ms": 142,
+      "back_ms": 2191,
+      "point_age_ms": 4038,
+      "refused_first": 0,
+      "fed_again": 191282,
+      "compared": 516332,
+      "excused": 0,
+      "probe_ms": 6,
+      "replay_ms": 1530,
+      "down_ms": 2018,
+      "round_trip_us": null
+    },
+    {
+      "how": "reset",
+      "why": "the machine does not answer",
+      "noticed_ms": 473,
+      "back_ms": 2213,
+      "point_age_ms": 2598,
+      "refused_first": 0,
+      "fed_again": 98565,
+      "compared": 273863,
+      "excused": 0,
+      "probe_ms": 4,
+      "replay_ms": 1023,
+      "down_ms": 1722,
+      "round_trip_us": null
+    }
+  ],
+  "address_back": true,
+  "verdict": {
+    "ok": true,
+    "answers": 40647,
+    "acknowledged_writes": 36948,
+    "counted": 16795,
+    "lost": 0,
+    "forgotten": 0,
+    "unanswered": 0,
+    "doubled": 0,
+    "connections": 8,
+    "broken": 0,
+    "breaks": 0,
+    "wrong": {},
+    "longest_wait_s": 2.385,
+    "answers_per_second": 1194
+  },
+  "history": {
+    "file": "step-in-mirror.history.json.gz",
+    "sha256": "b9ec11262c96552f9efbcf4cb5dc71ee0e7d5b0766212931305771d3181732e5"
+  },
+  "setbacks": [
+    {
+      "machine": "redis",
+      "at": 1798817286130,
+      "what": "mirrored",
+      "on": "one"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817290657,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817296321,
+      "what": "no-point",
+      "why": "the point could not be kept, and never becomes ready"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817296334,
+      "what": "lost",
+      "why": "the machine stopped"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817302459,
+      "what": "lost",
+      "why": "the machine was removed"
+    },
+    {
+      "machine": "redis",
+      "at": 1798817307148,
+      "what": "lost",
+      "why": "the machine does not answer"
+    }
+  ]
+}

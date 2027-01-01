@@ -1,6 +1,22 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
-  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:25:58.533Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1024-azure",
+    "kernel_in_the_machine": "6.18.66",
+    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processors": 4,
+    "memory_mib": 15983
+  },
   "software": "redis 7.4, nothing on disk",
   "verdict": {
     "keys_before": 3000,
@@ -8,8 +24,16 @@
     "keys_after_rewind": 3000,
     "last_key": "3000",
     "written_after_flushall": "0",
-    "took_ms": 583,
-    "newest_point": "redis-mybbx71y-2",
-    "came_back_from": "redis-mybbx71y-2"
-  }
+    "took_ms": 621,
+    "newest_point": "redis-myd5ah8p-2",
+    "came_back_from": "redis-myd5ah8p-2"
+  },
+  "setbacks": [
+    {
+      "machine": "redis",
+      "at": 1798817157858,
+      "what": "lost",
+      "why": "it goes back to before \"flushall\""
+    }
+  ]
 }

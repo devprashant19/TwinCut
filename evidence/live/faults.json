@@ -1,6 +1,22 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
-  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:30:18.512Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1024-azure",
+    "kernel_in_the_machine": "6.18.66",
+    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processors": 4,
+    "memory_mib": 15983
+  },
   "software": "redis 7.4, nothing on disk",
   "results": [
     {
@@ -8,9 +24,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 31192,
-        "acknowledged_writes": 28353,
-        "counted": 12889,
+        "answers": 34100,
+        "acknowledged_writes": 30997,
+        "counted": 14091,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -19,8 +35,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 2.323,
-        "answers_per_second": 1245
+        "longest_wait_s": 1.77,
+        "answers_per_second": 1361
+      },
+      "history": {
+        "file": "faults.history.json.gz",
+        "sha256": "39dff76c341e9e5d562b837d17734ff1ef4d3d8c43b3fb8cb01e3d3fc4f967ba"
       }
     },
     {
@@ -28,9 +48,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 28760,
-        "acknowledged_writes": 26145,
-        "counted": 11885,
+        "answers": 31164,
+        "acknowledged_writes": 28328,
+        "counted": 12878,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -39,8 +59,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 4.123,
-        "answers_per_second": 1143
+        "longest_wait_s": 3.567,
+        "answers_per_second": 1244
+      },
+      "history": {
+        "file": "faults-2.history.json.gz",
+        "sha256": "e51a20af5ab0c4a5288afb2e3d8bde73a90750b0b41ca14154b03cde579ac837"
       }
     },
     {
@@ -48,9 +72,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 27342,
-        "acknowledged_writes": 24854,
-        "counted": 11299,
+        "answers": 29646,
+        "acknowledged_writes": 26949,
+        "counted": 12250,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -59,8 +83,12 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 4.859,
-        "answers_per_second": 1091
+        "longest_wait_s": 4.69,
+        "answers_per_second": 1184
+      },
+      "history": {
+        "file": "faults-3.history.json.gz",
+        "sha256": "c645672fd7d6a8d760f28aa9516ca9e01d48e1d5f520bdfd1450c45dc41c8413"
       }
     },
     {
@@ -68,9 +96,9 @@
       "clients": "never connect again",
       "verdict": {
         "ok": true,
-        "answers": 29306,
-        "acknowledged_writes": 26640,
-        "counted": 12111,
+        "answers": 32054,
+        "acknowledged_writes": 29137,
+        "counted": 13246,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 0,
@@ -79,18 +107,70 @@
         "broken": 0,
         "breaks": 0,
         "wrong": {},
-        "longest_wait_s": 3.082,
-        "answers_per_second": 1169
+        "longest_wait_s": 2.921,
+        "answers_per_second": 1280
+      },
+      "history": {
+        "file": "faults-4.history.json.gz",
+        "sha256": "3c5528c68f1a1fa414b9c99c84813e559b95216eab2340387368aa8cb703640f"
       }
     },
     {
       "fault": "the gate's process dies",
+      "clients": "never connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 35500,
+        "acknowledged_writes": 32273,
+        "counted": 14671,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 0,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "breaks": 0,
+        "wrong": {},
+        "longest_wait_s": 0.505,
+        "answers_per_second": 1417
+      },
+      "history": {
+        "file": "faults-5.history.json.gz",
+        "sha256": "f8e171411521926d1b448487954e67dfdbf3ad027b7ba107b23fb44dab0119fe"
+      }
+    },
+    {
+      "fault": "the gate's process and the machine die together",
+      "clients": "never connect again",
+      "verdict": {
+        "ok": true,
+        "answers": 35572,
+        "acknowledged_writes": 32338,
+        "counted": 14700,
+        "lost": 0,
+        "forgotten": 0,
+        "unanswered": 0,
+        "doubled": 0,
+        "connections": 8,
+        "broken": 0,
+        "breaks": 0,
+        "wrong": {},
+        "longest_wait_s": 0.574,
+        "answers_per_second": 1420
+      },
+      "history": {
+        "file": "faults-6.history.json.gz",
+        "sha256": "2ec3168a54ebdc95013e51773b55a9a816f3163a520e98f0c06313c7dd89945d"
+      }
+    },
+    {
+      "fault": "the gate's process dies, and the one that holds its connections",
       "clients": "connect again",
       "verdict": {
         "ok": true,
-        "answers": 33290,
-        "acknowledged_writes": 30255,
-        "counted": 13754,
+        "answers": 34770,
+        "acknowledged_writes": 31604,
+        "counted": 14369,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 8,
@@ -99,28 +179,12 @@
         "broken": 0,
         "breaks": 8,
         "wrong": {},
-        "longest_wait_s": 0.861,
-        "answers_per_second": 1329
-      }
-    },
-    {
-      "fault": "the gate's process and the machine die together",
-      "clients": "connect again",
-      "verdict": {
-        "ok": true,
-        "answers": 31248,
-        "acknowledged_writes": 28398,
-        "counted": 12911,
-        "lost": 0,
-        "forgotten": 0,
-        "unanswered": 16,
-        "doubled": 0,
-        "connections": 8,
-        "broken": 0,
-        "breaks": 16,
-        "wrong": {},
-        "longest_wait_s": 2.709,
-        "answers_per_second": 1247
+        "longest_wait_s": 0.743,
+        "answers_per_second": 1388
+      },
+      "history": {
+        "file": "faults-7.history.json.gz",
+        "sha256": "02a1031deebf63dafdd72e942373243ee8a118d49c5eea35bd6a2324588c5db1"
       }
     },
     {
@@ -128,9 +192,9 @@
       "clients": "connect again",
       "verdict": {
         "ok": true,
-        "answers": 14012,
-        "acknowledged_writes": 12734,
-        "counted": 5791,
+        "answers": 24343,
+        "acknowledged_writes": 22118,
+        "counted": 10055,
         "lost": 0,
         "forgotten": 0,
         "unanswered": 8,
@@ -139,9 +203,95 @@
         "broken": 0,
         "breaks": 8,
         "wrong": {},
-        "longest_wait_s": 7.045,
-        "answers_per_second": 559
+        "longest_wait_s": 2.598,
+        "answers_per_second": 972
+      },
+      "history": {
+        "file": "faults-8.history.json.gz",
+        "sha256": "555a62816ec198307fdd764c7e08b615cd1cdc4826a541df6ed11cafc3d22779"
       }
+    }
+  ],
+  "setbacks": [
+    {
+      "machine": "redis-f0",
+      "at": 1798817138068,
+      "what": "lost",
+      "why": "the machine was removed"
+    },
+    {
+      "machine": "redis-f0",
+      "at": 1798817138411,
+      "what": "refused",
+      "point": "redis-f0-myd5a1sd-3",
+      "paced": false,
+      "why": "the copy was lost before it caught up"
+    },
+    {
+      "machine": "redis-f1",
+      "at": 1798817175029,
+      "what": "lost",
+      "why": "nothing listens on port 6379 of the machine any more"
+    },
+    {
+      "machine": "redis-f1",
+      "at": 1798817175878,
+      "what": "lost",
+      "why": "nothing listens on port 6379 of the machine any more"
+    },
+    {
+      "machine": "redis-f1",
+      "at": 1798817175882,
+      "what": "cut",
+      "why": "the machine died each time it had the request from 10.64.0.3:33102 that begins \"DEBUG SEGFAULT\\r\\n\""
+    },
+    {
+      "machine": "redis-f2",
+      "at": 1798817217605,
+      "what": "standing-by",
+      "keeper": "7779038c"
+    },
+    {
+      "machine": "redis-f2",
+      "at": 1798817219645,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis-f3",
+      "at": 1798817249178,
+      "what": "standing-by",
+      "keeper": "707069bd"
+    },
+    {
+      "machine": "redis-f3",
+      "at": 1798817253270,
+      "what": "lost",
+      "why": "the machine does not answer"
+    },
+    {
+      "machine": "redis-f4",
+      "at": 1798817285399,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis-f5",
+      "at": 1798817322922,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis-f6",
+      "at": 1798817360124,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
+    },
+    {
+      "machine": "redis-f7",
+      "at": 1798817399668,
+      "what": "lost",
+      "why": "it was lost before this keeper looked"
     }
   ]
 }

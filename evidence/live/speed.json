@@ -1,216 +1,285 @@
 {
-  "run": "https://github.com/devprashant19/TwinCut/actions/runs/52934326880",
-  "commit": "349969e667051458c20aa4a1c1dfc671ddbd4e63",
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53157981753",
+  "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+  "about": {
+    "date": "2027-01-01T15:32:57.990Z",
+    "run": "53157981753.1",
+    "virtax": "0.1.30",
+    "build": "dba406df9d07b3d9",
+    "gate": {
+      "commit": "74b29bc9c6b1807644fbf28f3aeac9a5fa0c221e",
+      "changed": false,
+      "sha256": "47c52fd906a041789f5dfb079c424bb5b04168d72c6aa69654c5bc0f3136918b"
+    },
+    "kernel": "7.0.0-1024-azure",
+    "kernel_in_the_machine": "6.18.66",
+    "processor": "AMD EPYC 7763 64-Core Processor",
+    "processors": 4,
+    "memory_mib": 15983
+  },
   "machine": "one CPU each, all on one worker",
-  "worker": "2 x AMD EPYC 9V45 96-Core Processor",
+  "worker": "4 x AMD EPYC 7763 64-Core Processor",
   "rows": [
     {
       "way": "direct",
       "connections": 1,
       "pipeline": 1,
-      "requests_per_second": 13253.81,
-      "p50_ms": 0.071,
-      "p99_ms": 0.127,
+      "requests_per_second": 6548.79,
+      "p50_ms": 0.143,
+      "p99_ms": 0.215,
       "rounds": [
-        13431.83,
-        13253.81,
-        12936.61
+        6383.66,
+        6591.96,
+        6548.79
       ]
     },
     {
       "way": "direct",
       "connections": 8,
       "pipeline": 1,
-      "requests_per_second": 27586.21,
-      "p50_ms": 0.215,
-      "p99_ms": 0.503,
+      "requests_per_second": 18484.29,
+      "p50_ms": 0.327,
+      "p99_ms": 0.567,
       "rounds": [
-        27548.21,
-        29282.58,
-        27586.21
+        17528.48,
+        19588.64,
+        18484.29
       ]
     },
     {
       "way": "direct",
       "connections": 50,
       "pipeline": 1,
-      "requests_per_second": 33112.59,
-      "p50_ms": 0.911,
-      "p99_ms": 2.079,
+      "requests_per_second": 18570.1,
+      "p50_ms": 1.463,
+      "p99_ms": 2.375,
       "rounds": [
-        29761.9,
-        36697.25,
-        33112.59
+        18018.02,
+        18604.65,
+        18570.1
       ]
     },
     {
       "way": "direct",
       "connections": 8,
       "pipeline": 16,
-      "requests_per_second": 408163.28,
-      "p50_ms": 0.279,
-      "p99_ms": 0.575,
+      "requests_per_second": 277777.78,
+      "p50_ms": 0.367,
+      "p99_ms": 0.663,
       "rounds": [
-        392156.88,
-        454545.47,
-        408163.28
+        277777.78,
+        232558.12,
+        298507.47
       ]
     },
     {
       "way": "strict",
       "connections": 1,
       "pipeline": 1,
-      "requests_per_second": 5146.68,
-      "p50_ms": 0.167,
-      "p99_ms": 0.503,
+      "requests_per_second": 2634.35,
+      "p50_ms": 0.359,
+      "p99_ms": 0.687,
       "rounds": [
-        5286.81,
-        5146.68,
-        4621.07
+        2634.35,
+        2620.89,
+        2670.58
       ]
     },
     {
       "way": "strict",
       "connections": 8,
       "pipeline": 1,
-      "requests_per_second": 6218.91,
-      "p50_ms": 1.215,
-      "p99_ms": 2.671,
+      "requests_per_second": 4893.56,
+      "p50_ms": 1.535,
+      "p99_ms": 3.423,
       "rounds": [
-        6422.61,
-        5632.22,
-        6218.91
+        4825.09,
+        4893.56,
+        4920.05
       ]
     },
     {
       "way": "strict",
       "connections": 50,
       "pipeline": 1,
-      "requests_per_second": 5636.98,
-      "p50_ms": 8.183,
-      "p99_ms": 23.343,
+      "requests_per_second": 4718.09,
+      "p50_ms": 9.967,
+      "p99_ms": 18.639,
       "rounds": [
-        5880.62,
-        5178.66,
-        5636.98
+        4728.13,
+        4673.99,
+        4718.09
       ]
     },
     {
       "way": "strict",
       "connections": 8,
       "pipeline": 16,
-      "requests_per_second": 80321.29,
-      "p50_ms": 1.519,
-      "p99_ms": 2.535,
+      "requests_per_second": 69686.41,
+      "p50_ms": 1.711,
+      "p99_ms": 4.407,
       "rounds": [
-        74906.37,
-        80321.29,
-        94786.73
+        68027.21,
+        69686.41,
+        71684.59
+      ]
+    },
+    {
+      "way": "queued",
+      "connections": 1,
+      "pipeline": 1,
+      "requests_per_second": 2637.48,
+      "p50_ms": 0.351,
+      "p99_ms": 0.687,
+      "rounds": [
+        2637.48,
+        2640.61,
+        2595.72
+      ]
+    },
+    {
+      "way": "queued",
+      "connections": 8,
+      "pipeline": 1,
+      "requests_per_second": 7689.35,
+      "p50_ms": 0.959,
+      "p99_ms": 2.607,
+      "rounds": [
+        7471.05,
+        7748.93,
+        7689.35
+      ]
+    },
+    {
+      "way": "queued",
+      "connections": 50,
+      "pipeline": 1,
+      "requests_per_second": 8067.77,
+      "p50_ms": 6.111,
+      "p99_ms": 8.191,
+      "rounds": [
+        8067.77,
+        9456.26,
+        7964.95
+      ]
+    },
+    {
+      "way": "queued",
+      "connections": 8,
+      "pipeline": 16,
+      "requests_per_second": 105263.16,
+      "p50_ms": 1.151,
+      "p99_ms": 2.247,
+      "rounds": [
+        105263.16,
+        112359.55,
+        104166.66
       ]
     },
     {
       "way": "free",
       "connections": 1,
       "pipeline": 1,
-      "requests_per_second": 4313.13,
-      "p50_ms": 0.207,
-      "p99_ms": 0.607,
+      "requests_per_second": 2662.76,
+      "p50_ms": 0.351,
+      "p99_ms": 0.671,
       "rounds": [
-        5070.99,
-        4194.63,
-        4313.13
+        2583.31,
+        2666.31,
+        2662.76
       ]
     },
     {
       "way": "free",
       "connections": 8,
       "pipeline": 1,
-      "requests_per_second": 10706.64,
-      "p50_ms": 0.679,
-      "p99_ms": 1.375,
+      "requests_per_second": 7683.44,
+      "p50_ms": 0.967,
+      "p99_ms": 2.439,
       "rounds": [
-        11154.49,
-        10689.47,
-        10706.64
+        7613.25,
+        7833.92,
+        7683.44
       ]
     },
     {
       "way": "free",
       "connections": 50,
       "pipeline": 1,
-      "requests_per_second": 15432.1,
-      "p50_ms": 2.783,
-      "p99_ms": 6.575,
+      "requests_per_second": 8173.27,
+      "p50_ms": 5.943,
+      "p99_ms": 8.407,
       "rounds": [
-        16129.03,
-        15255.53,
-        15432.1
+        8087.34,
+        8173.27,
+        8424.6
       ]
     },
     {
       "way": "free",
       "connections": 8,
       "pipeline": 16,
-      "requests_per_second": 143884.89,
-      "p50_ms": 0.799,
-      "p99_ms": 1.479,
+      "requests_per_second": 104166.66,
+      "p50_ms": 1.119,
+      "p99_ms": 3.551,
       "rounds": [
-        147058.81,
-        81632.65,
-        143884.89
+        104712.04,
+        101522.84,
+        104166.66
       ]
     },
     {
       "way": "strict-sync",
       "connections": 1,
       "pipeline": 1,
-      "requests_per_second": 580.91,
-      "p50_ms": 0.775,
-      "p99_ms": 5.231,
+      "requests_per_second": 638.75,
+      "p50_ms": 1.495,
+      "p99_ms": 3.255,
       "rounds": [
-        580.91,
-        600.89,
-        577.62
+        637.49,
+        643,
+        638.75
       ]
     },
     {
       "way": "strict-sync",
       "connections": 8,
       "pipeline": 1,
-      "requests_per_second": 2126.3,
-      "p50_ms": 2.319,
-      "p99_ms": 20.511,
+      "requests_per_second": 2113.72,
+      "p50_ms": 3.591,
+      "p99_ms": 7.463,
       "rounds": [
-        2126.3,
-        2248.2,
-        1997.2
+        2097.76,
+        2113.72,
+        2161.23
       ]
     },
     {
       "way": "strict-sync",
       "connections": 50,
       "pipeline": 1,
-      "requests_per_second": 2263.72,
-      "p50_ms": 15.119,
-      "p99_ms": 188.799,
+      "requests_per_second": 2059.52,
+      "p50_ms": 23.215,
+      "p99_ms": 43.839,
       "rounds": [
-        2006.22,
-        2288.07,
-        2263.72
+        2066.12,
+        2059.52,
+        2036.87
       ]
     },
     {
       "way": "strict-sync",
       "connections": 8,
       "pipeline": 16,
-      "requests_per_second": 24844.72,
-      "p50_ms": 2.607,
-      "p99_ms": 129.599,
+      "requests_per_second": 32786.88,
+      "p50_ms": 3.703,
+      "p99_ms": 8.031,
       "rounds": [
-        24844.72,
-        24271.84,
-        29368.58
+        32310.18,
+        32786.88,
+        32786.88
       ]
     }
-  ]
+  ],
+  "setbacks": []
 }
