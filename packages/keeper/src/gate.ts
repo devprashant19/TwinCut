@@ -1,8 +1,10 @@
-import { failed, type Client, type Egress, type NetState, type NetworkId, type NodeName, type OciMachine } from "virtax";
+import { failed, type Client, type Egress, type NetState, type NetworkId, type NodeName, type OciImage, type OciMachine } from "virtax";
 
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
 export const FOR = "twincut";
 export const GATE_FOR = "twincut-gate";
+/** On a disk with the gate's system that no machine has ever run from. */
+export const SPARE_FOR = "twincut-gate-spare";
 
 const HOME = "/twincut";
 const IMAGE = "docker.io/library/alpine:3.20";
@@ -108,6 +110,17 @@ export async function onceFree<T>(make: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * A disk for a gate. In Virtax one worker makes all disks from images, the first by name, and while that one is dead
+ * nobody does. A gate may be lost together with it. So the first gate leaves a disk that was never used, and every gate
+ * gets a copy, which any worker can make.
+ */
+async function diskFor(client: Client, name: string, image: string, labels: Record<string, string>): Promise<OciImage> {
+  const spares = await client.disk.list({ labels: { [SPARE_FOR]: name, "twincut-image": image } });
+  const spare = spares.find((d) => d.ready)?.id ?? (await client.image.oci(image, { name: `${name}-gate-spare`, labels: { [SPARE_FOR]: name, "twincut-image": image } })).disk;
+  return client.image.oci(await client.disk.copy(spare, { name: `${name}-gate`, labels }, { wait: true }));
+}
+
 /** In bytes, unless it is said otherwise. */
 export const GATE_MEMORY = 512 << 20;
 
@@ -136,7 +149,7 @@ export class Gate {
 
   static async create(client: Client, kept: Kept, options: GateOptions, memory: number, on?: NodeName): Promise<Gate> {
     const labels = { [GATE_FOR]: kept.name };
-    const image = await client.image.oci(options.image ?? IMAGE, { name: `${kept.name}-gate`, labels });
+    const image = await diskFor(client, kept.name, options.image ?? IMAGE, labels);
     const machine = {
       name: `${kept.name}-gate`,
       labels,

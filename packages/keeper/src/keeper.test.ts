@@ -443,6 +443,10 @@ describe("keeper", () => {
     Object.defineProperty(lost, "phase", { get: () => "PHASE_STOPPED", set: () => undefined });
     cloud.state["members"][1].health = "HEALTH_DEAD";
     gate = emptyGate();
+    // It may have been the one that makes the disks from images.
+    vi.spyOn(client.disk, "fromImage").mockRejectedValue(new Error("nobody makes it"));
+    const image = client.image.oci.bind(client.image) as (from: unknown, ...more: unknown[]) => unknown;
+    vi.spyOn(client.image, "oci").mockImplementation(((from: unknown, ...more: unknown[]) => (typeof from === "string" && from.includes("/") ? Promise.reject(new Error("nobody makes it")) : image(from, ...more))) as never);
     await protect();
     const again = (await theGate())!;
     expect([(await kept())?.id, ip(again), again.id === door.id, again.on]).toEqual([machine.id, ip(door), false, "worker-1"]);
@@ -592,6 +596,7 @@ describe("keeper", () => {
     expect(await client.point.list()).toHaveLength(0);
     const machines = await client.machine.list();
     expect(machines.map((m) => [m.name, m.labels])).toEqual([["redis", { team: "a" }]]);
+    expect((await client.disk.list()).filter((d) => d.labels && Object.keys(d.labels).some((l) => l.startsWith("twincut")))).toEqual([]);
   });
 
   it("leaves the machine alone that just came back when it cannot clean up", async () => {

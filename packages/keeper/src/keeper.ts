@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, netOf, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
+import { FOR, fromLabels, Gate, GATE_FOR, GATE_MEMORY, netOf, SPARE_FOR, toLabels, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { place } from "./place.js";
 import { passes, removeMachine, Seat, sweepDisks } from "./seat.js";
 
@@ -517,7 +517,7 @@ export async function unprotect(client: Client, name: string, { evenIfLost = fal
   if (!evenIfLost && points.length > 0 && !(await runs(client, name)))
     throw new Error(`${name} does not run, and its ${points.length} points are all that is left of it: start over, or say that they may go too`);
   for (const gate of await client.machine.list({ labels: { [GATE_FOR]: name } })) await removeMachine(client, gate.id, "all");
-  await sweepDisks(client, { [GATE_FOR]: name });
+  for (const label of [GATE_FOR, SPARE_FOR]) await sweepDisks(client, { [label]: name });
   for (const point of await client.point.list({ labels })) await client.point.remove(point);
   await new Seat(client, { name } as Kept).sweep();
   for (const machine of await client.machine.list({ labels })) {
