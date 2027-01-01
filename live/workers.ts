@@ -43,8 +43,9 @@ ${verdictTable(v)}
 const cloud = await Cloud.open("workers");
 let code = 1;
 try {
-  const nodes = await cloud.client.node.list({ kind: "worker" });
-  const first = nodes[0]?.name;
+  const nodes = await cloud.workers();
+  // The machine is there again when a worker is lost for good, and the first worker must not be that one.
+  const first = nodes.at(-1)?.name;
   const calls = new Calls(cloud.client);
   const before = who();
   if (apart) console.log(before);

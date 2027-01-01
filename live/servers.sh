@@ -57,10 +57,10 @@ role)
     done
     [ ! -e "all/$n.json" ] || jq -r '"server \(.number): \(.processor)\(if .steady then "" else ", seen at another port by everyone it speaks to" end)"' "all/$n.json"
   done
-  # A machine goes on only where the processor has all that it has seen. So it starts on the worker that has least,
-  # and the other two have that as well.
+  # A machine goes on only where the processor has all that it has seen. So the last worker by name, where it starts,
+  # is the one that has least, and the other two have that as well.
   jq -rs '[.[] | select(.steady)] | sort_by(.number) as $all
-    | first($all[] as $one | [$all[] | select(.number != $one.number and .maker == $one.maker and $one.can - .can == [])] | select(length > 1) | [$one, .[0], .[1]]) as $workers
+    | first($all[] as $two | [$all[] | select(.number != $two.number and .maker == $two.maker and $two.can - .can == [])] | select(length > 1) | [.[0], $two, .[1]]) as $workers
     | [first($all[] | select([.] - $workers != [])), $workers[]][].number' all/*.json > chosen
   [ "$(wc -l < chosen)" = ${#servers[@]} ] || { echo "not enough servers that the others can find, or their processors differ too much: run it again" >&2; exit 1; }
   me=$(cat number); mine=spare

@@ -6,6 +6,15 @@ name: Separate servers
 # It needs no secret and no account.
 on:
   workflow_dispatch:
+    inputs:
+      lose:
+        description: What is taken away
+        type: choice
+        default: three workers under the machine, then the gate's
+        options:
+          - three workers under the machine, then the gate's
+          - three workers under the machine
+          - the gate's worker
 
 permissions:
   contents: read
@@ -15,8 +24,9 @@ jobs:
   server:
     name: server ${{ matrix.server }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 16
-    # A server that loses its power takes its job with it, and GitHub calls that a failure. The last job decides.
+    # Nobody is left on a server that was lost to end its job. GitHub does it some minutes after this, and calls the job
+    # cancelled. What counts is what the last job says.
+    timeout-minutes: ${{ startsWith(inputs.lose, 'three') && 16 || 12 }}
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -62,10 +72,10 @@ jobs:
       - if: steps.role.outputs.name == 'ctl'
         name: Make one cluster of them
         run: ./live/servers.sh up
-      - if: steps.role.outputs.name == 'ctl'
+      - if: steps.role.outputs.name == 'ctl' && startsWith(inputs.lose, 'three')
         name: Lose the workers that the machine is on
         run: pnpm tsx live/workers.ts 3 servers
-      - if: steps.role.outputs.name == 'ctl'
+      - if: steps.role.outputs.name == 'ctl' && contains(inputs.lose, 'gate')
         name: Lose the worker that the gate is on
         run: pnpm tsx live/gate-worker.ts servers
       - if: failure() && steps.role.outputs.name == 'ctl'
@@ -90,5 +100,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: evidence
-      - name: Both tests came to their end, and nobody was told anything wrong
-        run: jq -es 'length == 2 and all(.verdict.ok)' servers.json servers-gate.json
+      - name: Each test came to its end, and nobody was told anything wrong
+        env:
+          TESTS: ${{ contains(inputs.lose, 'then') && 2 || 1 }}
+        run: jq -es --argjson tests "$TESTS" 'length == $tests and all(.verdict.ok)' servers*.json

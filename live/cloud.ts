@@ -49,6 +49,15 @@ export class Cloud {
     return { code: r.code, out: Buffer.from(r.output).toString(), err: Buffer.from(r.errors).toString() };
   }
 
+  /**
+   * The workers that are there, by name. The first has a part of its own: it alone makes disks from images, so as long
+   * as it is dead, nothing new starts in the cluster.
+   */
+  async workers() {
+    const workers = await this.client.node.list({ kind: "worker" });
+    return workers.filter((w) => w.health !== "dead").sort((a, b) => (a.name < b.name ? -1 : 1));
+  }
+
   async current(name: string): Promise<OciMachine> {
     const [machine] = await this.client.machine.list({ name });
     if (machine?.kind !== "oci") throw new Error(`${name} is not there`);

@@ -56,16 +56,17 @@ const calls = new Calls(cloud.client);
 let loop: Loop | undefined;
 let code = 1;
 try {
-  const nodes = (await cloud.client.node.list({ kind: "worker" })).filter((w) => w.health !== "dead");
-  await cloud.machine("redis", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"], { on: nodes[0]!.name });
+  // The gate goes where nothing else is: to the first worker, the one that a cluster misses most.
+  const nodes = await cloud.workers();
+  const clientsOn = nodes[1]!.name;
+  // Clients that were lost with a worker could not say what they were told.
+  const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 1024 * MIB, on: clientsOn });
+  await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+  await cloud.machine("redis", "docker.io/library/redis:7.4-alpine", ["--", "redis-server", "--save", "", "--appendonly", "no", "--protected-mode", "no"], { on: nodes.at(-1)!.name });
   const kept = await Watched.keep(cloud, "redis", { ports: [6379] }, { every: 4000, keep: 3 });
   const { on: machineOn } = await cloud.current("redis");
   const { on: gateOn } = await cloud.client.machine.get(kept.gate.machine);
-  if (!gateOn || gateOn === machineOn) throw new Error(`the gate is on ${gateOn}, and so is the machine`);
-  // Clients that were lost with a worker could not say what they were told.
-  const clientsOn = (nodes.find((w) => w.name !== gateOn && w.name !== machineOn) ?? nodes[0]!).name;
-  const people = await cloud.machine("clients", "docker.io/library/python:3.12-alpine", ["sleep", "infinity"], { memory: 1024 * MIB, on: clientsOn });
-  await cloud.put(people, { "/clients.py": "../proof/clients.py", "/check.py": "../proof/check.py" });
+  if (!gateOn || gateOn === machineOn || gateOn === clientsOn) throw new Error(`the gate is on ${gateOn}, and so is the machine, or its clients`);
   const load = cloud.sh(people, `python3 -u /clients.py ${kept.address}:6379 --clients 8 --seconds 3600 --stop /done --rate 100 --again --out /history.jsonl`);
   load.catch(() => undefined);
 
