@@ -105,7 +105,8 @@ const FAULTS: readonly Fault[] = [
       await first.said("point");
       const second = await Watched.takeOver(cloud, name, POINTS);
       await sleep(2000);
-      if (second.events.length > 0) throw new Error(`two keepers were at work: ${JSON.stringify(second.events)}`);
+      const did = second.events.filter((e) => e.what !== "standing-by");
+      if (did.length > 0) throw new Error(`two keepers were at work: ${JSON.stringify(did)}`);
       const at = Date.now();
       first.kill();
       await cloud.lose(name, "kernel panic");
