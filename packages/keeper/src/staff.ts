@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import type { Client, Environment, NodeName, OciMachine, Rule, SecretRef } from "virtax";
 import { diskFor, hasEnded, HOME, netOf, reason } from "./gate.js";
 import { place } from "./place.js";
@@ -21,6 +22,15 @@ const AS = "TWINCUT_KEEPER";
 /** How often to look after the others. */
 const EVERY_MS = 2_000;
 
+/** How often to look where the API is, if it is a name. */
+const LOOKUP_MS = 60_000;
+
+/** An address that the name has no more may be used for this long. Whoever answers there may be one of several, and a connection may be open. */
+const REACH_MS = 3_600_000;
+
+/** A worker takes so many rules for each network of a machine. The last one is for all the rest. */
+const MOST_RULES = 32;
+
 /** How long one may be without its program. */
 const WHOLE_MS = 60_000;
 
@@ -38,6 +48,8 @@ export interface StaffOptions {
   readonly key: string;
   /** How many there are, on different workers. Two, unless it says otherwise. */
   readonly count?: number;
+  /** Finds the addresses of a name. */
+  readonly resolve?: (name: string) => Promise<readonly string[]>;
   readonly image?: string;
   /** How many milliseconds it may take to make one or to move it. The client itself would wait for ever. */
   readonly patience?: number;
@@ -60,6 +72,9 @@ export class Staff {
   private readonly leaving = new Set<string>();
   /** The one that is being made. */
   private half: OciMachine["id"] | undefined;
+  /** The API's addresses, and when each was last seen. */
+  private readonly reach = new Map<string, number>();
+  private nextLookup = 0;
   private readonly count: number;
 
   constructor(
@@ -83,6 +98,7 @@ export class Staff {
       for (;;) {
         const { well, lost } = await this.within("to look after the keepers", () => this.look());
         for (const { id } of lost) this.remove(id);
+        await this.within("to let the keepers reach the API", () => this.follow(well));
         const others = [...(machine ? [machine] : []), gate];
         if (well.length < this.count) await this.within("to make a keeper", (signal) => this.hire(gate, [...well, ...others].map((m) => m.on), signal));
         else if (!well.every(isWhole)) return;
@@ -135,6 +151,45 @@ export class Staff {
     return Promise.race([over, ask(signal)]);
   }
 
+  /** Looks where the API is, and throws if no keeper's machine could reach it. */
+  async findApi(): Promise<void> {
+    const { api, resolve = addressesOf } = this.options;
+    const { host } = partsOf(api);
+    const found = await resolve(host).catch((error: unknown) => {
+      throw new Error(`nobody knows where ${api} is: ${reason(error)}`, { cause: error });
+    });
+    const own = found.find((ip) => ip.startsWith("127.") || ip === "0.0.0.0");
+    if (found.length === 0 || own) throw new Error(`${api} ${own ? `is ${own}, and a machine would look for it in itself` : "has no IPv4 address"}: --api says how the cluster's machines reach its API`);
+    for (const ip of found) this.reach.set(ip, Date.now());
+    for (const [ip, seen] of this.reach) if (Date.now() - seen > REACH_MS) this.reach.delete(ip);
+    if (this.reach.size >= MOST_RULES) throw new Error(`${api} has ${this.reach.size} addresses, and the rules of a machine have room for ${MOST_RULES - 1}`);
+  }
+
+  /** A name may get other addresses while a keeper lives. Whoever is at work sees to it that all of them may go there. */
+  private async follow(keepers: readonly OciMachine[]): Promise<void> {
+    if (Date.now() >= this.nextLookup) {
+      // Another one may have seen some that this one has not.
+      if (this.reach.size === 0) for (const { to } of keepers.flatMap(allowed)) if (to.endsWith("/32")) this.reach.set(to.slice(0, -3), Date.now());
+      // If nobody can say now where it is, it is where it was.
+      await this.findApi().catch((error: unknown) => {
+        if (this.reach.size === 0 || this.reach.size >= MOST_RULES) throw error;
+      });
+      this.nextLookup = Date.now() + LOOKUP_MS;
+    }
+    const rules = this.rules();
+    const goal = JSON.stringify(rules.map((rule) => rule.to));
+    for (const one of keepers) {
+      const { name, egress } = netOf(one);
+      if (typeof egress === "boolean" || JSON.stringify(egress.map((rule) => rule.to)) !== goal) await this.client.machine.setEgress(one, name, rules);
+    }
+  }
+
+  /** A keeper's machine speaks to the cluster's API and to nobody else. */
+  private rules(): Rule[] {
+    const { port } = partsOf(this.options.api);
+    return [...[...this.reach.keys()].sort().map((ip) => ({ action: "allow", protocol: "tcp", to: `${ip}/32`, ports: [port] }) as const), { action: "deny", to: "0.0.0.0/0" }];
+  }
+
   /** On a worker that is gone, it takes a while. */
   private remove(id: OciMachine["id"]): void {
     if (this.leaving.has(id)) return;
@@ -177,7 +232,7 @@ export class Staff {
         whenItEnds: "restart",
         command: ["sh", "-c"],
         args: [`until [ -e ${PROGRAM} ]; do sleep 0.1; done; exec node ${PROGRAM} "$@"`, "keeper", ...options.words],
-        devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: only(options.api) })],
+        devices: [device.net({ name: "eth0", network: netOf(gate).network, egress: this.rules() })],
       },
     );
     this.half = id;
@@ -198,15 +253,18 @@ async function theStaff(client: Client, name: string): Promise<OciMachine[]> {
   return machines.filter((m): m is OciMachine => m.kind === "oci");
 }
 
-/** A keeper's machine speaks to the cluster's API and to nobody else. */
-function only(api: string): Rule[] {
-  const address = /^(\d+(?:\.\d+){3})(?::\d+)?$/.exec(api)?.[1];
-  const to = address ? { to: `${address}/32`, ports: [7400] } : { to: "0.0.0.0/0", ports: [443, 7400] };
-  return [
-    { action: "allow", protocol: "tcp", ...to },
-    { action: "deny", to: "0.0.0.0/0" },
-  ];
+/** As the client reads it: with `https://` it is a name for the outside, and otherwise the cluster's own or an address. */
+function partsOf(api: string): { readonly host: string; readonly port: number } {
+  const name = /^https:\/\/([^/]+)\/?$/.exec(api)?.[1];
+  return name ? { host: name, port: 443 } : { host: api.replace(/:\d+$/, ""), port: 7400 };
 }
+
+const addressesOf = async (name: string): Promise<string[]> => (await lookup(name, { all: true, family: 4 })).map((found) => found.address);
+
+const allowed = (machine: OciMachine): readonly Rule[] => {
+  const { egress } = netOf(machine);
+  return typeof egress === "boolean" ? [] : egress.filter((rule) => rule.action === "allow");
+};
 
 /** The cluster keeps the key as a secret, so that no list of machines shows it. */
 async function theKey(client: Client, name: string, key: string): Promise<SecretRef> {

@@ -2287,6 +2287,50 @@ describe("keeper", () => {
       }
     });
 
+    describe("when the API is a name", () => {
+      const named = { api: "https://api.example.com" };
+      const reached = async () => (await staff()).map((m) => m.devices.find((d) => d.kind === "net")!.egress);
+      const only = (...to: string[]) => [...to.map((ip) => ({ action: "allow", to: `${ip}/32`, protocol: "tcp", ports: [443] })), { action: "deny", to: "0.0.0.0/0" }];
+
+      it("lets them reach the addresses that it has, and goes with it when it gets others", async () => {
+        let addresses = ["203.0.113.5", "203.0.113.4"];
+        const { staff: keepers, ...rest } = staffed({ ...named, resolve: async (host) => (host === "api.example.com" ? addresses : []) });
+        const first = await Keeper.protect(client, "redis", program, { ...rest, staff: keepers });
+        await during(first, async () => {
+          await until(isStaffed());
+          expect(await reached()).toEqual([only("203.0.113.4", "203.0.113.5"), only("203.0.113.4", "203.0.113.5")]);
+          addresses = ["203.0.113.6"];
+          keepers["nextLookup"] = 0;
+          // Those from before may still be used by whoever has asked a while ago.
+          await until(async () => JSON.stringify(await reached()) === JSON.stringify(Array(2).fill(only("203.0.113.4", "203.0.113.5", "203.0.113.6"))));
+        });
+        const next = staffed({ ...named, resolve: async () => (addresses.length > 0 ? addresses : Promise.reject(new Error("ENOTFOUND"))) });
+        await during(await Keeper.resume(client, "redis", next), async () => {
+          // It was not there when these were seen.
+          await until(() => next.staff["reach"].size === 3);
+          for (const ip of ["203.0.113.4", "203.0.113.5"]) next.staff["reach"].set(ip, Date.now() - 2 * 3_600_000);
+          addresses = [];
+          next.staff["nextLookup"] = 0;
+          await until(() => next.staff["nextLookup"] > 0);
+          expect((await reached())[0]).toHaveLength(4);
+          addresses = ["203.0.113.6"];
+          next.staff["nextLookup"] = 0;
+          await until(async () => JSON.stringify(await reached()) === JSON.stringify(Array(2).fill(only("203.0.113.6"))));
+        });
+      }, 20_000);
+
+      it.each<[string, () => Promise<string[]>, RegExp]>([
+        ["has no address", () => Promise.reject(new Error("getaddrinfo ENOTFOUND api.example.com")), /ENOTFOUND/],
+        ["has none that a machine can reach", () => Promise.resolve(["127.0.0.1"]), /127\.0\.0\.1.*a machine would look for it in itself/],
+        ["has more than fit into its rules", () => Promise.resolve(Array.from({ length: 32 }, (_, i) => `203.0.113.${i}`)), /32 addresses/],
+      ])("makes none when it %s", async (_, resolve, why) => {
+        const keepers = staffed({ ...named, resolve });
+        await expect(keepers.staff.findApi()).rejects.toThrow(why);
+        await during(await Keeper.protect(client, "redis", program, keepers), () => until(() => events.some((e) => e.what === "short-staffed")));
+        expect(await staff()).toEqual([]);
+      });
+    });
+
     it("makes another in place of one that stopped, and of one whose worker is gone", async () => {
       const third = { ...cloud.state["members"][1], node: { worker: { name: "worker-3", at: "10.0.0.13" } } };
       cloud.state["members"].push(third);

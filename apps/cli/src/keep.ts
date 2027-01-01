@@ -33,7 +33,8 @@ Keep a machine (VIRTAX_API and VIRTAX_API_KEY say which cluster):
       --mirror                      keep the log on another worker as well, before passing anything on: then clients
                                     stay connected when the gate's worker is lost
       --in-cluster                  keep it from two machines in the cluster, on different workers, instead of from
-                                    here: one is at work, and when it is lost the other goes on and makes another
+                                    here: one is at work, and when it is lost the other goes on and makes another. They
+                                    have the key of VIRTAX_API_KEY, and may do with the cluster what that may
       --api ADDRESS                 the cluster's API as its machines reach it, if that is not VIRTAX_API
       --address IP                  the gate's own address, to have the one of an earlier gate
       --in-place                    step in front of a machine that is in use: the gate gets the machine's own address,
@@ -196,15 +197,20 @@ export async function keep(what: string, args: string[]): Promise<number> {
         return await unlessBare(keeper, name, 0);
       }
       default: {
-        const staff = values["in-cluster"] ? { staff: staffFor(client, name, args, values.gate, values.api) } : {};
+        const staff = values["in-cluster"] ? staffFor(client, name, args, values.gate, values.api) : undefined;
+        // Better now than once the gate is there, and nobody would keep it.
+        if (!INSIDE) await staff?.findApi();
         // Those that are there go by other words, or by another key.
         const alone = async () => void (values["in-cluster"] && !INSIDE && (await dismiss(client, name)));
         // From outside it is kept only until those in the cluster are there.
+        let handedOver = false;
         const tell = (e: KeeperEvent) => {
           say(e);
-          if (e.what === "staffed" && !INSIDE) keeper?.stop();
+          if (e.what !== "staffed" || INSIDE) return;
+          handedOver = true;
+          keeper?.stop();
         };
-        const all = { ...options, ...staff, tell };
+        const all = { ...options, ...(staff ? { staff } : {}), tell };
         let keeper = undefined as Keeper | undefined;
         let enough = false;
         // To put a gate in front of it takes several steps, and it must not end between two of them.
@@ -226,7 +232,9 @@ export async function keep(what: string, args: string[]): Promise<number> {
           keeper = await Keeper.protect(client, name, gate(), all);
         }
         if (enough) keeper.stop();
-        return await unlessBare(keeper, name, (await keeper.run()) === "stopped" ? 0 : 1);
+        const ended = await keeper.run();
+        if (handedOver) await takenOver(client, name);
+        return await unlessBare(keeper, name, ended === "stopped" ? 0 : 1);
       }
     }
   } finally {
@@ -277,6 +285,16 @@ async function unlessBare(keeper: Keeper, name: string, code: number): Promise<n
   if (await keeper.hasPoint().catch(() => true)) return code;
   console.error(`there is no point of ${name}, so nothing brings it back if it is lost: twincut keep ${name} tries again`);
   return 1;
+}
+
+/** Waits until one of those in the cluster is at work. What is seen of the cluster's API from here may not be what they see. */
+export async function takenOver(client: Client, name: string, patience = 60_000): Promise<void> {
+  for (const end = Date.now() + patience; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
+    const [gate, staff] = await Promise.all([Gate.find(client, name), staffOf(client, name)]).catch(() => []);
+    const keeper = await gate?.status().then((s) => s.keeper, () => undefined);
+    if (staff?.some(({ as }) => as === keeper)) return;
+  }
+  throw new Error(`nobody keeps ${name}: the keepers in the cluster are there, and none of them is at work after ${patience / 1000} s. twincut events ${name} says what they see, and --api says where they look for the cluster`);
 }
 
 /** The same words as here, so that one of them can also make a new gate if it has to. */

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, type Client } from "virtax";
 import { control, type Control } from "virtax/testing";
-import { Keeper, type Made } from "@twincut/keeper";
-import { keep, sameAs } from "./keep.js";
+import { Keeper, Staff, type Made } from "@twincut/keeper";
+import { keep, sameAs, takenOver } from "./keep.js";
 
 const made: Made = {
   ports: [6379, 6380],
@@ -60,7 +60,8 @@ describe("twincut keep", () => {
       exec: ({ command }) => {
         const [what = "", point = ""] = command.slice(2);
         heard.push(what);
-        if (what === "hold") keeper = point;
+        if (what === "hold") keeper ??= point;
+        if (what === "release" && keeper === point) keeper = null;
         if (what === "mark-end") points.push({ name: point, low: 0, ready: true });
         return { output: `${JSON.stringify({ state, why: null, held: 0, behind: 0, points, pinned: [], keeper, machine: "", log: { first: 0, end: 1, bytes: 0, limit: 1 }, second: null, asked: null })}\n` };
       },
@@ -86,6 +87,18 @@ describe("twincut keep", () => {
     await expect(keep("keep", ["redis", "--cover", "6379", "--mirror", "--port", "6379", "--every", "9"])).rejects.toThrow(/redis has a gate already[^]*--cover 6379: it was made without\n {2}--mirror: it was made without\nNothing/);
     expect(heard.filter((what) => what !== "status")).toEqual([]);
     expect((await client.machine.list()).map((m) => m.id)).toEqual(before);
+  });
+
+  it("says so when no keeper in the cluster comes to work", async () => {
+    await expect(takenOver(client, "redis", 300)).rejects.toThrow(/nobody keeps redis.*twincut events redis/);
+    const staff = new Staff(client, "redis", { program: new Uint8Array(1), words: [], api: "10.9.9.9", key: "k" });
+    const made = await Keeper.resume(client, "redis", { staff, tell: (e) => e.what === "staffed" && made.stop() });
+    await made.run();
+    keeper = "somebody";
+    await expect(takenOver(client, "redis", 300)).rejects.toThrow(/nobody keeps redis/);
+    const [one] = (await client.machine.list()).filter((m) => m.name === "redis-keeper");
+    keeper = String(one?.kind === "oci" && one.env["TWINCUT_KEEPER"]);
+    await takenOver(client, "redis", 300);
   });
 
   it("does not begin again with a machine that was given up, and says what can be done", async () => {
