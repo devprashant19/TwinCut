@@ -30,7 +30,7 @@ Eight clients that never connect again write to Redis while we take something aw
 | What was lost | Times | Half were back within | Writes told | Gone | Doubled | Connections broken | Longest wait |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [The machine: kernel panic, reset, hypervisor killed, removed](docs/results.md#killed-in-four-ways) | 12 | 1.4 s | 68,156 | 0 | 0 | 0 | 1.8 s |
-| [The same, 300 times in a row](docs/results.md#killed-in-four-ways) | 300 | 1.0 s | 686,064 | 0 | 0 | 0 | 1.9 s |
+| [The same, 300 times in a row](docs/results.md#killed-in-four-ways) | 300 | 1.2 s | 239,694 | 0 | 0 | 0 | 1.7 s |
 | [The machine, with a second one in step (`--standby`)](docs/results.md#with-a-second-machine) | 12 | 0.2 s | 65,945 | 0 | 0 | 0 | 0.1 s |
 | [The machine, with many requests in it at once (`--turns queued`)](docs/results.md#many-requests-at-once) | 12 | 1.0 s | 21,150 | 0 | 0 | 0 | 1.2 s |
 | [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 2.0 s | 43,637 | 0 | 0 | 0 | 2.0 s |

@@ -3,7 +3,7 @@
 Everything here happened on real Virtax. The clients know an address and nothing else. They ask, write down what they are told and when, and connect again only where it says so.
 
 <!-- from -->
-The figures come from the runs [53184993698](https://github.com/devprashant19/TwinCut/actions/runs/53184993698), [53121425929](https://github.com/devprashant19/TwinCut/actions/runs/53121425929), [53173517108](https://github.com/devprashant19/TwinCut/actions/runs/53173517108), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 or 0.1.29 or 0.1.30 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. `python3 proof/check.py evidence/live/` judges the 43 histories that are kept there once more, on any computer with Python. The older runs kept none. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
+The figures come from the runs [53184993698](https://github.com/devprashant19/TwinCut/actions/runs/53184993698), [53173517108](https://github.com/devprashant19/TwinCut/actions/runs/53173517108), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 or 0.1.30 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. `python3 proof/check.py evidence/live/` judges the 43 histories that are kept there once more, on any computer with Python. The older runs kept none. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
 <!-- /from -->
 
 - [Killed in four ways](#killed-in-four-ways)
@@ -55,7 +55,7 @@ From the moment the machine was killed until its clients had it back took 0.5 to
 
 458,468 writes told, 0 gone, 0 doubled, 0 connections broken. The copies went through the log 1.6 times as fast as it was written, and the longest wait for an answer was 4.9 s. If that is too long, take points more often with `--every`, or say with `--pause` how long it may be.
 
-**300 times in a row.** In a run of its own, with at most 15 rounds of requests a second from each, eight clients kept their eight connections while the machine was lost 300 times in the same four ways: 686,064 writes told, 0 gone, 0 doubled, 0 connections broken. Half of the losses were over within 1.0 s of the kill, and the longest took 2.0 s. No client waited longer than 1.9 s for an answer.
+**300 times in a row.** In a run of its own, with at most 15 rounds of requests a second from each, eight clients kept their eight connections while the machine was lost 300 times in the same four ways: 239,694 writes told, 0 gone, 0 doubled, 0 connections broken. Half of the losses were over within 1.2 s of the kill, and the longest took 1.8 s. No client waited longer than 1.7 s for an answer.
 <!-- /redis -->
 
 ## With a second machine
