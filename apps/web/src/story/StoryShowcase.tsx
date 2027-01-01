@@ -16,6 +16,10 @@ import { LIVE_EVIDENCE, type SpeedRow } from "../data/live-evidence";
 import { getRecordedRun } from "../lib/evidence";
 import { count, runNumber, seconds } from "../lib/format";
 import { at, WAY } from "./scroll";
+import { PastScene } from "./scenes/PastScene";
+import { SERVERS, ServersScene } from "./scenes/ServersScene";
+import { StepInScene } from "./scenes/StepInScene";
+import { TurnsScene } from "./scenes/TurnsScene";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -23,15 +27,35 @@ gsap.registerPlugin(ScrollTrigger);
 const RESTS: ReadonlyArray<readonly [number, number]> = (
   [
     [0, 3], [7.1, 7.8], [10.3, 11.4], [13.9, 15.2], [20, 24.3], [27.3, 28.2], [30.5, 31.4], [33.7, 34.2], [38.8, 42.6],
-    [46.6, 51], [53.6, 59.5], [62.8, 69.5], [72.8, 78.5], [81.8, 87.5], [90.8, 96], [99.2, 102.2], [105.4, 108],
+    [45.8, 50.6], [53.8, 58.6], [61.8, 66.6], [69.8, 74.6],
+    [78.6, 83], [85.6, 91.5], [94.8, 101.5], [104.8, 110.5], [113.8, 119.5], [122.8, 128], [131.2, 134.2], [137.4, 140],
   ] as const
 ).map(([from, to]) => [at(from), at(to)] as const);
 
 /** How long the page has to be still before it goes on to a scene that is only half there. */
 const STILL_MS = 160;
 
-/** Where each scene ends. */
-const SCENE_ENDS = [4.5, 17, 26, 35.9, 43.8, 51.8, 61, 71, 80, 89, 97.5, 103.6].map(at);
+/** The scenes in their order, and where each but the last one ends. */
+const SCENES = [
+  "s01-hero",
+  "s02-words",
+  "s03-lies",
+  "s04-steps",
+  "s04-second",
+  "s04-step-in",
+  "s04-servers",
+  "s04-past",
+  "s04-turns",
+  "s05-arch",
+  "s06-failover",
+  "s07-matrix",
+  "s08-live",
+  "s09-faults",
+  "s10-demo",
+  "s11-start",
+  "s12-faq",
+];
+const SCENE_ENDS = [4.5, 17, 26, 35.9, 43.8, 51.8, 59.8, 67.8, 75.8, 83.8, 93, 103, 112, 121, 129.5, 135.6].map(at);
 
 /** Requests a second that Redis answered, one at a time on each connection. */
 function requests(from: { rows: SpeedRow[] }, way: string, connections: number): string {
@@ -67,15 +91,19 @@ const FAQS = [
   },
   {
     q: "What if the copy says something else than before?",
-    a: "The gate compares every byte that the copy repeats with the log. At the first one that differs it refuses the copy and tries an older point. If every point is refused, clients go on waiting until you run twincut start-over, which is an ordinary restore.",
+    a: "The gate compares every byte that the copy repeats with the log. At the first one that differs it refuses the copy and tries an older point. If every point is refused, clients go on waiting until you choose: try all points again, go back to before a request, or make an ordinary restore with twincut start-over.",
   },
   {
     q: "When do connections break, or answers get lost?",
-    a: "Connections break when the gate itself is lost, after twincut rewind or start-over, and when a request kills the machine and its copy each time. If the gate and the machine are both gone for good, all since the newest point is gone. If a client was told the time or a random number since the point, the copy is refused.",
+    a: "Connections break after twincut rewind or start-over, when a request kills the machine and its copy each time, and when the gate's worker is lost and there is no --mirror. If the gate, its mirror and the machine are all gone for good, all since the newest point is gone. If a client was told the time or a random number since the point, the copy is refused, unless the gate runs with --cover.",
+  },
+  {
+    q: "What if TwinCut itself is lost?",
+    a: `With --mirror and --in-cluster everything it is made of is on two workers, and either can be lost. In ${SERVERS.losses} losses of a worker, most of them containers on one computer, clients had been told of ${count(SERVERS.told)} writes: ${SERVERS.gone} were gone, ${SERVERS.doubled} were doubled, and ${SERVERS.broken} connections broke. The longest took ${seconds(SERVERS.longest_ms)}, and most of that was Virtax making sure that the worker was dead.`,
   },
   {
     q: "What does it cost in throughput?",
-    a: `The gate lets in one request at a time. With 8 connections Redis answered ${requests(amd, "strict", 8)} requests a second instead of ${requests(amd, "direct", 8)} on an AMD server. The worst case with the usual settings was 50 connections on an Intel server: ${requests(intel, "strict", 50)} instead of ${requests(intel, "direct", 50)}. Postgres 17 made ${count(Math.round(pgStrict.transactions_per_second.gated))} transactions a second instead of ${count(Math.round(pgStrict.transactions_per_second.direct))}.`,
+    a: `With the usual settings the gate lets in one request at a time. With 8 connections Redis answered ${requests(amd, "strict", 8)} requests a second instead of ${requests(amd, "direct", 8)} on an AMD server, and ${requests(amd, "queued", 8)} with --turns queued. The worst case with the usual settings was 50 connections on an Intel server: ${requests(intel, "strict", 50)} instead of ${requests(intel, "direct", 50)}. Postgres 17 made ${count(Math.round(pgStrict.transactions_per_second.gated))} transactions a second instead of ${count(Math.round(pgStrict.transactions_per_second.direct))}.`,
   },
   {
     q: "What does --standby add?",
@@ -119,9 +147,11 @@ export function StoryShowcase() {
   const [scene, setScene] = useState(0);
   const [activeStepNum, setStepNum] = useState("01");
   const [archChapter, setChapter] = useState("01");
+  /** The scenes follow each other at their own heights, and none fades into the next. */
+  const [stacked, setStacked] = useState(false);
   const [openFaq, setOpenFaq] = useState<number>(0);
 
-  /** On a phone the scenes follow each other at their own heights, so there it goes to the scene by its name. */
+  /** Where the scenes follow each other at their own heights, it goes to the scene by its name. */
   const jumpTo = useCallback((ratio: number, scene?: string) => {
     const track = trackRef.current;
     if (!track) return;
@@ -170,6 +200,7 @@ export function StoryShowcase() {
     }
 
     if (reduced || mobile || !trackRef.current || !rootRef.current) {
+      setStacked(true);
       return () => {
         cancelAnimationFrame(cursorRaf);
         gl?.destroy();
@@ -204,23 +235,7 @@ export function StoryShowcase() {
       const q = (sel: string) => rootRef.current?.querySelectorAll(sel) ?? [];
       const sceneSel = (name: string) => rootRef.current?.querySelector(`[data-scene="${name}"]`);
 
-      const scenes = [
-        "s01-hero",
-        "s02-words",
-        "s03-lies",
-        "s04-steps",
-        "s04-second",
-        "s05-arch",
-        "s06-failover",
-        "s07-matrix",
-        "s08-live",
-        "s09-faults",
-        "s10-demo",
-        "s11-start",
-        "s12-faq",
-      ];
-
-      const sceneEls = scenes.map(sceneSel);
+      const sceneEls = SCENES.map(sceneSel);
       let active = -1;
       const setActive = (idx: number) => {
         if (idx === active) return;
@@ -280,23 +295,39 @@ export function StoryShowcase() {
         .fromTo(".second-step", { opacity: 0, y: 14 }, { opacity: 1, y: 0, stagger: 0.4, duration: 1 }, 36.6)
         .to("[data-scene='s04-second']", { autoAlpha: 0, y: -22, duration: 1.2 }, 42.6);
 
-      // 43 -> 51: Architecture 4-Chapter Spine
-      if (gl) {
-        tl.to(gl.state, { scatter: 0.85, tunnel: 0.15, camZ: 8.2, duration: 4 }, 43.5);
-      }
-      tl.fromTo("[data-scene='s05-arch']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 2.5 }, 44)
-        .fromTo(".arch-spine-fill", { scaleY: 0.15 }, { scaleY: 1, duration: 6 }, 45)
-        .to("[data-scene='s05-arch']", { autoAlpha: 0, duration: 2 }, 51);
+      // 44 -> 75.8: A Gate That Steps In, a Server Taken Away, the Past, and Many Requests at Once
+      (
+        [
+          ["s04-step-in", 44, 50.6],
+          ["s04-servers", 52, 58.6],
+          ["s04-past", 60, 66.6],
+          ["s04-turns", 68, 74.6],
+        ] as const
+      ).forEach(([name, enter, leave]) => {
+        tl.fromTo(`[data-scene='${name}']`, { autoAlpha: 0, y: 26 }, { autoAlpha: 1, y: 0, duration: 1.5 }, enter).to(
+          `[data-scene='${name}']`,
+          { autoAlpha: 0, y: -22, duration: 1.2 },
+          leave,
+        );
+      });
 
-      // 52 -> 89: Strictly non-overlapping Embedded Interactive Glass Windows
+      // 75 -> 83: Architecture 4-Chapter Spine
       if (gl) {
-        tl.to(gl.state, { tunnel: 0.12, uSplines: 0.25, beamIn: 0.12, beamOut: 0.12, embers: 0.2, scatter: 0.55, duration: 2.5 }, 51.8);
+        tl.to(gl.state, { scatter: 0.85, tunnel: 0.15, camZ: 8.2, duration: 4 }, 75.5);
+      }
+      tl.fromTo("[data-scene='s05-arch']", { autoAlpha: 0 }, { autoAlpha: 1, duration: 2.5 }, 76)
+        .fromTo(".arch-spine-fill", { scaleY: 0.15 }, { scaleY: 1, duration: 6 }, 77)
+        .to("[data-scene='s05-arch']", { autoAlpha: 0, duration: 2 }, 83);
+
+      // 84 -> 121: Strictly non-overlapping Embedded Interactive Glass Windows
+      if (gl) {
+        tl.to(gl.state, { tunnel: 0.12, uSplines: 0.25, beamIn: 0.12, beamOut: 0.12, embers: 0.2, scatter: 0.55, duration: 2.5 }, 83.8);
       }
       const pgSpecs: Array<[string, number, number]> = [
-        ["s06-failover", 52.0, 59.5],
-        ["s07-matrix", 61.2, 69.5],
-        ["s08-live", 71.2, 78.5],
-        ["s09-faults", 80.2, 87.5],
+        ["s06-failover", 84, 91.5],
+        ["s07-matrix", 93.2, 101.5],
+        ["s08-live", 103.2, 110.5],
+        ["s09-faults", 112.2, 119.5],
       ];
       pgSpecs.forEach(([name, enter, leave]) => {
         tl.fromTo(
@@ -307,26 +338,26 @@ export function StoryShowcase() {
         ).to(`[data-scene='${name}']`, { autoAlpha: 0, y: -22, duration: 1.3 }, leave);
       });
 
-      // 89.2 -> 97.3: Interactive Oscilloscope Demo + Horizon U-Dome Rise
+      // 121.2 -> 129.3: Interactive Oscilloscope Demo + Horizon U-Dome Rise
       if (gl) {
-        tl.to(gl.state, { horizon: 0.95, tunnel: 0.14, scatter: 0.18, uSplines: 0.42, camZ: 6.6, embers: 0.35, beamIn: 0.18, beamOut: 0.18, duration: 2 }, 89.2);
+        tl.to(gl.state, { horizon: 0.95, tunnel: 0.14, scatter: 0.18, uSplines: 0.42, camZ: 6.6, embers: 0.35, beamIn: 0.18, beamOut: 0.18, duration: 2 }, 121.2);
       }
-      tl.fromTo("[data-scene='s10-demo']", { autoAlpha: 0, scale: 0.97 }, { autoAlpha: 1, scale: 1, duration: 1.5 }, 89.2)
-        .to("[data-scene='s10-demo']", { autoAlpha: 0, y: -22, duration: 1.3 }, 96.0);
+      tl.fromTo("[data-scene='s10-demo']", { autoAlpha: 0, scale: 0.97 }, { autoAlpha: 1, scale: 1, duration: 1.5 }, 121.2)
+        .to("[data-scene='s10-demo']", { autoAlpha: 0, y: -22, duration: 1.3 }, 128);
 
-      // 97.7 -> 103.4: Quickstart CLI
+      // 129.7 -> 135.4: Quickstart CLI
       if (gl) {
-        tl.to(gl.state, { warp: 0.14, horizon: 0.9, tunnel: 0.12, uSplines: 0.28, embers: 0.2, duration: 2 }, 97.7);
+        tl.to(gl.state, { warp: 0.14, horizon: 0.9, tunnel: 0.12, uSplines: 0.28, embers: 0.2, duration: 2 }, 129.7);
       }
-      tl.fromTo("[data-scene='s11-start']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 1.4 }, 97.7)
-        .to("[data-scene='s11-start']", { autoAlpha: 0, duration: 1.2 }, 102.2);
+      tl.fromTo("[data-scene='s11-start']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 1.4 }, 129.7)
+        .to("[data-scene='s11-start']", { autoAlpha: 0, duration: 1.2 }, 134.2);
 
-      // 103.8 -> 108: FAQ & Triple-Echo Kinetic Footer
+      // 135.8 -> 140: FAQ & Triple-Echo Kinetic Footer
       if (gl) {
-        tl.to(gl.state, { warp: 0.06, tunnel: 0.12, horizon: 0.95, embers: 0.2, scatter: 0.16, uSplines: 0.3, duration: 2 }, 103.8);
+        tl.to(gl.state, { warp: 0.06, tunnel: 0.12, horizon: 0.95, embers: 0.2, scatter: 0.16, uSplines: 0.3, duration: 2 }, 135.8);
       }
       tl.set("[data-scene='s12-faq']", { autoAlpha: 0 }, 0)
-        .fromTo("[data-scene='s12-faq']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 1.5 }, 103.8);
+        .fromTo("[data-scene='s12-faq']", { autoAlpha: 0, y: 24 }, { autoAlpha: 1, y: 0, duration: 1.5 }, 135.8);
 
       // Pad timeline to the full way
       tl.to({}, { duration: 0.01 }, WAY);
@@ -342,7 +373,7 @@ export function StoryShowcase() {
           const p = self.progress;
           chromeRef.current?.show(p);
           setStepNum(p < at(29) ? "01" : p < at(32) ? "02" : "03");
-          setChapter(p < at(46) ? "01" : p < at(48) ? "02" : p < at(50) ? "03" : "04");
+          setChapter(p < at(78) ? "01" : p < at(80) ? "02" : p < at(82) ? "03" : "04");
           const ends = SCENE_ENDS.findIndex((end) => p < end);
           setActive(ends < 0 ? SCENE_ENDS.length : ends);
         },
@@ -402,7 +433,7 @@ export function StoryShowcase() {
                   clients still hold at the <code>gate</code>.
                 </p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                  <button type="button" className="s-btn s-btn-primary" onClick={() => jumpTo(at(92), "s10-demo")}>
+                  <button type="button" className="s-btn s-btn-primary" onClick={() => jumpTo(at(124), "s10-demo")}>
                     <Play size={14} />
                     Watch the Simulation
                   </button>
@@ -420,7 +451,7 @@ export function StoryShowcase() {
                 <p className="hero-badge-statement">
                   {LIVE_EVIDENCE.longStrict.recovered} losses in a row at a light load: {LIVE_EVIDENCE.longStrict.verdict.breaks} connections
                   broken, {LIVE_EVIDENCE.longStrict.verdict.lost} told writes gone. It holds for software whose answers can be
-                  repeated. If the gate itself is lost, connections break.
+                  repeated. With <code>--mirror</code> the server of the gate can be lost as well.
                 </p>
               </div>
 
@@ -701,6 +732,20 @@ then every point was refused`}</pre>
             </div>
           </section>
 
+          {/* A MACHINE IN USE, WHAT ELSE CAN BE LOST, WHAT THE LOG KNOWS, AND MANY REQUESTS AT ONCE */}
+          <section data-scene="s04-step-in" className="scene" aria-label="A gate steps in front of a busy machine">
+            <StepInScene />
+          </section>
+          <section data-scene="s04-servers" className="scene" aria-label="A server can be lost">
+            <ServersScene />
+          </section>
+          <section data-scene="s04-past" className="scene" aria-label="Any moment of the past">
+            <PastScene seen={SCENES[scene] === "s04-past"} still={stacked} />
+          </section>
+          <section data-scene="s04-turns" className="scene" aria-label="Many requests at once">
+            <TurnsScene />
+          </section>
+
           {/* SCENE 05: ARCHITECTURE DEEP DIVE */}
           <section data-scene="s05-arch" className="scene" aria-label="Architecture Spine">
             <div className="arch">
@@ -752,7 +797,7 @@ then every point was refused`}</pre>
                     </div>
                   </div>
                   <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
-                    If the gate&apos;s process or machine is lost, connections break. With <code>--sync</code> its log outlives the loss of its machine, as long as the disk is there.
+                    When the gate&apos;s process ends, the next one has the same connections. With <code>--mirror</code> that holds for its whole server, and with <code>--in-cluster</code> the keeper is there twice as well.
                   </div>
                 </div>
               </div>
@@ -847,7 +892,7 @@ then every point was refused`}</pre>
                   <i className="pg-dot" style={{ background: "#39ff88" }} />
                   <span className="pg-url">twincut.local/live</span>
                 </div>
-                <div className="pg-inner"><LiveReplayView compact seen={scene === 8} /></div>
+                <div className="pg-inner"><LiveReplayView compact seen={SCENES[scene] === "s08-live"} /></div>
               </div>
             </div>
           </section>
@@ -858,7 +903,7 @@ then every point was refused`}</pre>
                 <div className="s-label"><span className="pg-n">04</span> FAULTS, REWIND &amp; WORKERS</div>
                 <h2 className="s-display" style={{ fontSize: "clamp(30px, 3.2vw, 52px)" }}>When TwinCut Itself Fails</h2>
                 <ul className="pg-points">
-                  <li>{LIVE_EVIDENCE.faults.results.length} tests that kill the copy, the keeper or the gate. When the gate is lost, clients have to connect again</li>
+                  <li>{LIVE_EVIDENCE.faults.results.length} tests that kill the copy, the keeper or the gate. In {LIVE_EVIDENCE.faults.results.filter((r) => r.clients === "connect again").length} of them clients have to connect again</li>
                   <li><code>twincut rewind</code> brought {count(LIVE_EVIDENCE.rewind.verdict.keys_after_rewind)} flushed keys back in {LIVE_EVIDENCE.rewind.verdict.took_ms} ms. It breaks the connections</li>
                   <li>A worker killed or cut off {LIVE_EVIDENCE.workers.asked_for} times: the machine came back on another one. The {LIVE_EVIDENCE.workers.workers} workers were containers on one server</li>
                 </ul>
@@ -890,7 +935,7 @@ then every point was refused`}</pre>
                   Open the Simulation <ArrowRight size={14} />
                 </Link>
               </div>
-              <TwinCutOscilloscope compact seen={scene === 10} />
+              <TwinCutOscilloscope compact seen={SCENES[scene] === "s10-demo"} />
             </div>
           </section>
 

@@ -4,11 +4,12 @@ import React, { useState } from "react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
 import { count, runNumber, seconds } from "../../lib/format";
 
-type TabId = "redis-full" | "redis-300" | "postgres" | "orders" | "speed";
+type TabId = "redis-full" | "redis-300" | "servers" | "postgres" | "orders" | "speed";
 
 const WAYS: Record<string, string> = {
   direct: "straight to Redis",
   strict: "through the gate",
+  queued: "with --turns queued",
   free: "with --turns free",
   "strict-sync": "with --sync",
 };
@@ -36,7 +37,8 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
           {(
             [
               ["redis-full", "Redis, Full Load"],
-              ["redis-300", "300 Losses"],
+              ["redis-300", `${e.longStrict.asked_for} Losses`],
+              ["servers", `${e.software.results.length} Servers`],
               ["postgres", "Postgres 17"],
               ["orders", "Node Orders"],
               ["speed", "Throughput"],
@@ -145,11 +147,45 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
         </div>
       )}
 
+      {tab === "servers" && (
+        <div style={{ display: "grid", gap: 12 }}>
+          <div className="tc-card tc-table-wrap">
+            <table className="tc-matrix" style={{ fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th>Server</th>
+                  <th>Right Answers</th>
+                  <th>Back After Each Loss</th>
+                  <th>Longest Wait</th>
+                  <th>What No Copy Can Say Again</th>
+                </tr>
+              </thead>
+              <tbody>
+                {e.software.results.map((r) => (
+                  <tr key={r.software}>
+                    <td>{r.software}</td>
+                    <td className="mono" style={{ color: r.ok ? "var(--tc-neon)" : "#ffa6b8" }}>{r.answers === undefined ? "the test failed" : count(r.answers)}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.losses && `${r.losses.map((l) => (l.back_ms / 1000).toFixed(1)).join(" · ")} s`}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.longest_wait_s !== undefined && `${r.longest_wait_s.toFixed(1)} s`}</td>
+                    <td>{r.because ?? "nothing"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
+            The servers run as their makers ship them, with {e.software.clients} clients and {e.software.losses_each} losses each. Every client knows what the
+            next answer must be and checks it. Where a server puts random numbers or the time in its answers, the machine is
+            kept with <code>--cover</code>. Run {runNumber(e.software.run)}.
+          </div>
+        </div>
+      )}
+
       {tab === "postgres" && (
         <div className="tc-card" style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <div>
-              <div className="s-label">--turns strict (4 losses)</div>
+              <div className="s-label">--turns strict ({e.pgStrict.rounds.length} losses)</div>
               <div style={{ fontSize: 24, fontFamily: "var(--font-mono)", color: "var(--tc-neon)" }}>
                 {count(e.pgStrict.verdict.pgbench_counted)} / {count(e.pgStrict.verdict.history_holds)}
               </div>
@@ -158,7 +194,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
               </div>
             </div>
             <div>
-              <div className="s-label">--turns free (4 losses)</div>
+              <div className="s-label">--turns free ({e.pgFree.rounds.length} losses)</div>
               <div style={{ fontSize: 24, fontFamily: "var(--font-mono)", color: "var(--tc-cyan)" }}>
                 {count(e.pgFree.verdict.pgbench_counted)} / {count(e.pgFree.verdict.history_holds)}
               </div>

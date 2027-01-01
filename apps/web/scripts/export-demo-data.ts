@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { rows, type Side } from "../../../live/safeguards.js";
 
 const LIVE_DIR = fileURLToPath(new URL("../../../evidence/live", import.meta.url));
 const OUT_FILE = fileURLToPath(new URL("../src/data/live-evidence.json", import.meta.url));
@@ -30,6 +31,9 @@ function pacedRun({ run, commit, every_ms, rate, asked_for, recovered, rounds, v
   const back = rounds.map((r) => r.back_ms);
   return { run, commit, every_ms, rate, asked_for, recovered, min_back_ms: Math.min(...back), max_back_ms: Math.max(...back), verdict };
 }
+
+/** Only what the site shows of a run. */
+const shown = (run: Record<string, unknown>, keys: string[]) => Object.fromEntries(keys.map((k) => [k, run[k]]));
 
 const fullStrict = readJson<{
   run: string;
@@ -61,6 +65,13 @@ const longStrict = readJson<{
 const plain = readJson<{ rounds: number; verdict: Record<string, unknown> }>("plain.json");
 const roundsStrict = readJson<PacedRun>("rounds-strict.json");
 const roundsStandby = readJson<PacedRun>("rounds-strict-standby.json");
+const roundsQueued = readJson<PacedRun>("rounds-queued.json");
+const fullQueued = readJson<PacedRun>("full-queued.json");
+const gates = readJson<Record<string, unknown>>("gates.json");
+const inside = readJson<Record<string, unknown>>("inside.json");
+const stepIn = ["step-in.json", "step-in-queued.json", "step-in-mirror.json"].map((name) => readJson<Record<string, unknown>>(name));
+const past = readJson<Record<string, unknown>>("past.json");
+const heal = readJson<Record<string, unknown>>("heal.json");
 const roundsFree = readJson<Record<string, unknown>>("rounds-free.json");
 const longFree = readJson<Record<string, unknown>>("long-free.json");
 const pgStrict = readJson<Record<string, unknown>>("postgres-strict.json");
@@ -69,6 +80,8 @@ const orders = readJson<Record<string, unknown>>("orders.json");
 const over = readJson<Record<string, unknown>>("over.json");
 const rewind = readJson<Record<string, unknown>>("rewind.json");
 const faults = readJson<Record<string, unknown>>("faults.json");
+const software = readJson<Record<string, unknown>>("software.json");
+const controls = readJson<{ run: string; commit: string; results: Side[] }>("controls.json");
 const workers = readJson<Record<string, unknown>>("workers.json");
 const speed = readJson<{ run: string; commit: string; worker: string; rows: Record<string, unknown>[] }>("speed.json");
 const speedElsewhere = readJson<{ run: string; commit: string; worker: string; rows: Record<string, unknown>[] }>("speed-elsewhere.json");
@@ -113,6 +126,13 @@ const bundle = {
   plain: { verdict: plain.verdict, roundsCount: plain.rounds },
   roundsStrict: pacedRun(roundsStrict),
   roundsStandby: pacedRun(roundsStandby),
+  roundsQueued: pacedRun(roundsQueued),
+  fullQueued: pacedRun(fullQueued),
+  gates: shown(gates, ["run", "commit", "dead_after_s", "rounds", "verdict"]),
+  inside: shown(inside, ["run", "commit", "dead_after_s", "rounds", "verdict"]),
+  stepIn: stepIn.map((r) => shown(r, ["run", "commit", "turns", "mirror", "stepped_in", "recovered", "verdict"])),
+  past: shown(past, ["run", "commit", "beside", "answers_per_second", "rounds", "verdict"]),
+  heal: shown(heal, ["run", "commit", "rounds", "verdict"]),
   roundsFree: {
     asked_for: (roundsFree as { asked_for: number }).asked_for,
     recovered: (roundsFree as { recovered: number }).recovered,
@@ -129,6 +149,8 @@ const bundle = {
   over,
   rewind,
   faults,
+  software,
+  safeguards: { run: controls.run, commit: controls.commit, rows: rows(controls.results).map(([name, , without, kept]) => ({ name, without, with: kept })) },
   workers,
   speed,
   speedElsewhere,

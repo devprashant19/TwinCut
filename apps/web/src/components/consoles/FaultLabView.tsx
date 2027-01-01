@@ -4,10 +4,17 @@ import React, { useState } from "react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
 import { count, seconds } from "../../lib/format";
 
+/** What stands between two stars is what clients were told that is not so. */
+function Outcome({ text }: { text: string }) {
+  return text.split("**").map((part, i) => (i % 2 ? <strong key={i} style={{ color: "#ffa6b8" }}>{part}</strong> : part));
+}
+
 export function FaultLabView({ compact = false }: { compact?: boolean }) {
-  const { faults, rewind, workers, over } = LIVE_EVIDENCE;
+  const { faults, rewind, workers, over, safeguards } = LIVE_EVIDENCE;
   const [selected, setSelected] = useState(0);
   const workersBack = workers.rounds.map((r) => r.back_ms);
+  const broken = faults.results.filter((r) => r.clients === "connect again").length;
+  const sum = (what: "lost" | "doubled") => faults.results.reduce((n, r) => n + r.verdict[what], 0);
   const current = faults.results[selected] ?? faults.results[0]!;
 
   return (
@@ -15,10 +22,11 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
       <div style={{ minWidth: 0 }}>
         <span className="s-label">FAULTS · REWIND · LOST WORKERS</span>
         <h2 className="s-display" style={{ fontSize: compact ? "clamp(20px, 4.2vw, 22px)" : "clamp(22px, 4.2vw, 32px)", marginTop: 4 }}>
-          Seven Faults, Tested on Virtax
+          {faults.results.length} Faults, Tested on Virtax
         </h2>
         <p className="s-body" style={{ marginTop: 6, fontSize: 13.5 }}>
-          0 writes lost and 0 doubled in all seven. In the last three the gate is lost, and clients have to connect again.
+          {sum("lost")} writes lost and {sum("doubled")} doubled in all {faults.results.length}. In {broken} of them the gate is lost so that its connections break, and clients
+          connect again. In the others they never do.
         </p>
       </div>
 
@@ -72,6 +80,28 @@ export function FaultLabView({ compact = false }: { compact?: boolean }) {
             </p>
           </div>
         </div>
+      </div>
+
+      <div className="tc-card tc-table-wrap">
+        <div className="s-label" style={{ marginBottom: 8 }}>The Same Losses With a Safeguard Taken Out · controls.json</div>
+        <table className="tc-matrix" style={{ fontSize: 13.5 }}>
+          <thead>
+            <tr>
+              <th>Safeguard</th>
+              <th>Without It</th>
+              <th>With It</th>
+            </tr>
+          </thead>
+          <tbody>
+            {safeguards.rows.map(({ name, without, with: kept }) => (
+              <tr key={name}>
+                <td>{name}</td>
+                <td><Outcome text={without} /></td>
+                <td><Outcome text={kept} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

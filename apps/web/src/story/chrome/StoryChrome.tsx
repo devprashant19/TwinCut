@@ -10,15 +10,17 @@ export interface StoryNavTarget {
   id: string;
   label: string;
   at: number; // scroll progress [0..1]
+  /** What it is called on the page. */
+  scene: string;
 }
 
 export const STORY_NAV_TARGETS: StoryNavTarget[] = [
-  { id: "overview", label: "Overview", at: 0 },
-  { id: "failover", label: "Failover", at: at(55) },
-  { id: "experiment", label: "Experiment", at: at(65) },
-  { id: "live", label: "Recorded Run", at: at(75) },
-  { id: "faults", label: "Fault Lab", at: at(84) },
-  { id: "demo", label: "Simulation", at: at(93) },
+  { id: "overview", label: "Overview", at: 0, scene: "s01-hero" },
+  { id: "failover", label: "Failover", at: at(87), scene: "s06-failover" },
+  { id: "experiment", label: "Experiment", at: at(97), scene: "s07-matrix" },
+  { id: "live", label: "Recorded Run", at: at(107), scene: "s08-live" },
+  { id: "faults", label: "Fault Lab", at: at(116), scene: "s09-faults" },
+  { id: "demo", label: "Simulation", at: at(125), scene: "s10-demo" },
 ];
 
 export interface StoryChromeHandle {
@@ -26,7 +28,7 @@ export interface StoryChromeHandle {
   show(progress: number): void;
 }
 
-export function StoryChrome({ ref, onJump }: { ref?: Ref<StoryChromeHandle>; onJump: (ratio: number) => void }) {
+export function StoryChrome({ ref, onJump }: { ref?: Ref<StoryChromeHandle>; onJump: (ratio: number, scene?: string) => void }) {
   const barRef = useRef<HTMLDivElement | null>(null);
   const pctRef = useRef<HTMLSpanElement | null>(null);
   const brandRef = useRef<HTMLAnchorElement | null>(null);
@@ -66,7 +68,7 @@ export function StoryChrome({ ref, onJump }: { ref?: Ref<StoryChromeHandle>; onJ
               key={item.id}
               type="button"
               className={idx === activeIdx ? "is-on" : ""}
-              onClick={() => onJump(item.at)}
+              onClick={() => onJump(item.at, item.scene)}
             >
               {item.label}
             </button>

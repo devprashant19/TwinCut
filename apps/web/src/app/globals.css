@@ -286,6 +286,11 @@ select:focus-visible {
   text-align: left;
 }
 
+.tc-matrix th[scope="row"],
+.tc-matrix th:first-child {
+  white-space: nowrap;
+}
+
 .tc-matrix th[scope="row"] {
   position: sticky;
   left: 0;
