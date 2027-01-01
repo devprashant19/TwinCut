@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { connect, type Client, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
+import { connect, type Client, type Health, type MachineId, type NetworkId, type NodeName, type OciMachine } from "virtax";
 import { Keeper, unprotect, type GateOptions, type KeeperEvent, type KeeperOptions } from "@twincut/keeper";
 
 /** What the live tests share: machines on one network, and ways to lose one. */
@@ -178,6 +178,43 @@ export class Watched {
     const log = await this.cloud.sh(this.gate.machine, "tail -c 2000 /twincut/out");
     if (log.out.trim()) console.log(`the gate said: ${log.out}`);
     await unprotect(this.cloud.client, this.name, { evenIfLost: true });
+  }
+}
+
+/** When the cluster called which worker dead, or alive again. */
+export class Calls {
+  private readonly heard: { worker: NodeName; health: Health; at: number }[] = [];
+  private readonly over = new AbortController();
+
+  constructor(private readonly client: Client) {
+    void this.listen();
+  }
+
+  private async listen(): Promise<void> {
+    while (!this.over.signal.aborted) {
+      try {
+        for await (const e of this.client.events.watch({ signal: this.over.signal })) if (e.what === "node-health") this.heard.push({ worker: e.node, health: e.health, at: Date.now() });
+      } catch {
+        // The way to the cluster is gone for a moment.
+      }
+      await sleep(200);
+    }
+  }
+
+  first(worker: NodeName, health: Health, since: number): number | undefined {
+    return this.heard.find((h) => h.worker === worker && h.health === health && h.at >= since)?.at;
+  }
+
+  async wait(worker: NodeName, health: Health, since: number, patience = 300_000): Promise<number> {
+    for (const end = Date.now() + patience; Date.now() < end; await sleep(100)) {
+      const at = this.first(worker, health, since);
+      if (at) return at;
+    }
+    throw new Error(`nobody called ${worker} ${health} within ${patience} ms`);
+  }
+
+  stop(): void {
+    this.over.abort();
   }
 }
 

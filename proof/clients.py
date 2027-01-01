@@ -27,14 +27,14 @@ class Book:
     def write(self, **k):
         self.f.write(json.dumps(k) + "\n")
 
-async def client(i, host, port, book, until, mix, rate, again):
+async def client(i, host, port, book, until, mix, rate, again, stop):
     n = life = 0
     while True:
-        n, whole = await one_life(f"{i}.{life}" if life else i, f"list:{i}" + (f".{life - 1}" if life > 1 else "") if life else None, host, port, book, until, mix, rate, n, again)
+        n, whole = await one_life(f"{i}.{life}" if life else i, f"list:{i}" + (f".{life - 1}" if life > 1 else "") if life else None, host, port, book, until, mix, rate, n, again, stop)
         if whole or not again: return
         life += 1
 
-async def one_life(i, before, host, port, book, until, mix, rate, n, again):
+async def one_life(i, before, host, port, book, until, mix, rate, n, again, stop):
     open_question = None
     try:
         while again:
@@ -56,7 +56,7 @@ async def one_life(i, before, host, port, book, until, mix, rate, n, again):
             book.write(client=i, n=n, ask=[str(x) for x in q], answer=a, asked=asked, told=time.time())
             return a
         if before: await ask("LRANGE", before, 0, -1)
-        while time.monotonic() < until:
+        while time.monotonic() < until and not (stop and os.path.exists(stop)):
             n += 1
             await ask("INCR", "total")
             await ask("RPUSH", f"list:{i}", n)
@@ -84,11 +84,12 @@ async def main():
     p.add_argument("at"); p.add_argument("--clients", type=int, default=8); p.add_argument("--seconds", type=float, default=20)
     p.add_argument("--out", default="history.jsonl"); p.add_argument("--plain", action="store_true"); p.add_argument("--rate", type=float, default=0)
     p.add_argument("--grace", type=float, default=60); p.add_argument("--again", action="store_true", help="connect again when a connection breaks")
+    p.add_argument("--stop", help="a file: once it is there, they are done")
     a = p.parse_args()
     host, port = a.at.rsplit(":", 1)
     book, began = Book(a.out), time.monotonic()
     until = began + a.seconds
-    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate, a.again)) for i in range(a.clients)]
+    tasks = [asyncio.create_task(client(i, host, int(port), book, until, not a.plain, a.rate, a.again, a.stop)) for i in range(a.clients)]
     done, late = await asyncio.wait(tasks, timeout=a.seconds + a.grace)
     for t in late:
         t.cancel()

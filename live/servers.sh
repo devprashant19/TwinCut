@@ -94,6 +94,8 @@ E
     timeout 60 sh -c "until ping -qc 1 -W 1 ${at[$s]} >/dev/null; do :; done" || { echo "no packet comes back from $s" >&2; exit 1; }
     echo "$me to $s: $(ping -qc 10 -i 0.2 "${at[$s]}" | tail -1)"
   done
+  # A reset takes what the disk does not have yet, and these files are seconds old.
+  sync
   ;;
 
 stay)
@@ -113,6 +115,7 @@ up)
   card=$(ip -j -4 route get 1.1.1.1 | jq -r '.[0].dev')
   cluster_file "${at[ctl]}" "${workers[@]}" > cluster.toml
   "./$installer" up --state .virtax-state cluster.toml
+  for s in "${workers[@]}"; do on "$s" sync; done
   hand_over
   ;;
 
@@ -123,8 +126,8 @@ who)
 name=$1; shift
 ms=$(for o; do echo "${o%=*} $(ping -qc 5 -i 0.2 -W 1 "${o#*=}" | awk -F/ '/^rtt/{print $5}')"; done | jq -Rn '[inputs / " " | {(.[0]): (.[1] | tonumber?)}] | add')
 place=$(curl -sf -m 2 -H Metadata:true 'http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text' || echo unknown)
-jq -n --arg name "$name" --arg place "$place" --arg hardware "$(sudo cat /sys/class/dmi/id/product_uuid)" --arg machine_id "$(cat /etc/machine-id)" \
-  --arg boot_id "$(cat /proc/sys/kernel/random/boot_id)" --arg up_since "$(uptime -s)" --arg kernel "$(uname -r)" \
+jq -n --arg name "$name" --arg place "$place" --arg hardware "$(sudo cat /sys/class/dmi/id/product_uuid)" --arg boot_id "$(cat /proc/sys/kernel/random/boot_id)" \
+  --arg up_since "$(uptime -s)" --arg kernel "$(uname -r)" \
   --arg processor "$(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo)" --argjson processors "$(nproc)" --argjson round_trip_ms "$ms" '$ARGS.named'
 E
   done | jq -s .
