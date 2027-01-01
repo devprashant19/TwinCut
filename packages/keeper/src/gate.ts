@@ -80,6 +80,8 @@ export interface GateStatus {
     readonly probe_ms: number;
     readonly replay_ms: number;
     readonly down_ms: number;
+    /** How long a segment takes to the copy that is catching up, and back. Null at any other time. */
+    readonly round_trip_us?: number | null;
   };
 }
 
@@ -578,11 +580,11 @@ export class Gate {
   }
 
   /** Waits until a replay is over, one way or the other. `look` throws when there is nothing left to wait for. */
-  async settled(look: () => Promise<void>): Promise<GateStatus> {
+  async settled(look: (status: GateStatus) => Promise<void>): Promise<GateStatus> {
     for (;;) {
       const status = await this.status();
       if (status.state !== "probing" && status.state !== "replaying") return status;
-      await look();
+      await look(status);
       await new Promise((r) => setTimeout(r, 20));
     }
   }

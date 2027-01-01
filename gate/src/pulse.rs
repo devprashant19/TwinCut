@@ -55,6 +55,7 @@ pub enum Verdict {
 #[derive(Debug)]
 struct Round {
     number: u64,
+    began: Instant,
     sent: Instant,
     /// How often it was asked without an answer. Time alone would count when the gate itself stood still.
     tries: u32,
@@ -110,6 +111,7 @@ pub struct Pulse {
     answered: Instant,
     /// The machine, or the copy that took its place, has answered at all.
     met: bool,
+    round_trip: Option<Duration>,
     /// Asks from one port after the other. With a very short backlog, Linux answers a second attempt
     /// that comes beside the first with numbers of another kind.
     careful: bool,
@@ -138,6 +140,7 @@ impl Pulse {
             next: now,
             answered: now,
             met: false,
+            round_trip: None,
             careful: true,
         })
     }
@@ -163,8 +166,15 @@ impl Pulse {
         self.wanted = true;
         self.answered = Instant::now();
         self.met = false;
+        self.round_trip = None;
         // At the time of its point a program may not have been that far yet.
         self.doors.iter_mut().for_each(|d| d.open = false);
+    }
+
+    /// The shortest time so far that a question took to this kernel, with its answer. One that was asked again counts from
+    /// the first time, so it is never too short.
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.round_trip
     }
 
     /// Whether there is a second machine.
@@ -215,7 +225,7 @@ impl Pulse {
             None if self.wanted || now >= self.next => {
                 self.wanted = false;
                 self.rounds += 1;
-                self.round = Some(Round { number: self.rounds, sent: now, tries: 0, heard: [None; 3] });
+                self.round = Some(Round { number: self.rounds, began: now, sent: now, tries: 0, heard: [None; 3] });
                 self.doors.iter_mut().for_each(|d| d.heard = false);
             }
             _ => return,
@@ -298,6 +308,8 @@ impl Pulse {
             if !said.syn {
                 continue;
             }
+            let took = now - r.began;
+            self.round_trip = Some(self.round_trip.map_or(took, |t| t.min(took)));
             let _ = self.prober.send(said.to, said.from, said.next_in, 0, RST, 0);
             r.heard[i].get_or_insert((said.next_out, now));
             if r.heard.contains(&None) {

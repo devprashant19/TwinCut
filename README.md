@@ -121,7 +121,7 @@ What took most of the work:
 | Points of a running machine | Memory, disks and open sockets of one moment, without a stop. A disk backup has no sockets and no half-done requests, so none of this would work with one |
 | Machines made from points | A copy from any kept point, with the network, egress rules and mounts of the lost one. A second machine, a scene and each look of a `bisect` are such copies as well |
 | Disk copies | A point can be used again when a copy fails, because the copy never writes to the point's own disks |
-| The shared pool, and a say in where a machine goes | Machine, gate, second machine and mirror are on different workers, as long as there are enough. A copy starts on any that is left |
+| The shared pool, and a say in where a machine goes | Machine, gate, second machine and mirror are on different workers, as long as there are enough that are near each other. A copy starts on any that is left |
 | Networks | A scene has one of its own, with nobody else in it and no way out. With `--in-place` the address and the names of a machine go to the gate, and back to the machine in the end |
 | Events, streamed exec, files | How the keeper hears of a loss, reads the gate's state as it changes, and installs the gate |
 | Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on |

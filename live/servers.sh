@@ -25,6 +25,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/shared.sh"
 work=${VIRTAX_WORK:-$HOME/virtax-servers}
 dead_after=${DEAD_AFTER:-}
+region() { curl -sf -m 2 -H Metadata:true 'http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text' || echo unknown; }
 workers=(one two three)
 servers=(ctl "${workers[@]}")
 
@@ -41,7 +42,7 @@ card)
   jq -n --argjson number "$2" --arg key "$(wg pubkey < key)" --arg host "$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" \
     --arg ssh "$(cat ~/.ssh/id_ed25519.pub)" --arg processor "$(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo)" \
     --arg maker "$(awk '/^vendor_id/{print $3; exit}' /proc/cpuinfo)" --arg can "$(awk -F': ' '/^flags/{print $2; exit}' /proc/cpuinfo)" \
-    '$ARGS.named | .can /= " "' > "$2.json"
+    --arg place "$(region)" '$ARGS.named | .can /= " "' > "$2.json"
   # It goes on in the background, since the way out that it found is closed when nothing is sent there.
   (python3 "$here/link.py" --me "$2" --card "$2.json" --cards cards --others ${#workers[@]} > ways.new && mv ways.new ways) >/dev/null 2> link.log &
   echo $! > link.pid
@@ -59,14 +60,16 @@ role)
     [ ! -e "all/$n.json" ] || jq -r '"server \(.number): \(.processor)\(if .steady then "" else ", seen at another port by everyone it speaks to" end)"' "all/$n.json"
   done
   # A machine goes on only where the processor has all that it has seen. Here the kept one starts on two, and its gate
-  # may start on one and go to two. So those have the same, and three has that as well.
+  # may start on one and go to two. So those have the same, and three has that as well. Of those that go together, the
+  # ones in the fewest regions are taken, as one would for a cluster.
   jq -rs '[.[] | select(.steady)] | sort_by(.number) as $all
-    | first($all[] as $two
+    | [$all[] as $two
         | [$all[] | select(. != $two and .maker == $two.maker and $two.can - .can == [])] as $fit
-        | first($fit[] | select(.can - $two.can == [])) as $one
-        | first($fit[] | select(. != $one)) as $three
-        | [$one, $two, $three]) as $workers
-    | [first($all[] | select([.] - $workers != [])), $workers[]][].number' all/*.json > chosen
+        | ($fit[] | select(.can - $two.can == [])) as $one
+        | ($fit[] | select(. != $one)) as $three
+        | ($all[] | select([.] - [$one, $two, $three] != [])) as $ctl
+        | [$ctl, $one, $two, $three]]
+    | min_by([(.[1:] | map(.place) | unique | length), (map(.place) | unique | length)])[]?.number' all/*.json > chosen
   [ "$(wc -l < chosen)" = ${#servers[@]} ] || { echo "not enough servers that the others can find, or their processors differ too much: run it again" >&2; exit 1; }
   me=$(cat number); mine=spare
   for s in "${servers[@]}"; do
@@ -156,10 +159,10 @@ up)
 who)
   for s in "${servers[@]}"; do
     ways=(); for o in "${servers[@]}"; do [ "$o" = "$s" ] || ways+=("$o=${at[$o]}"); done
-    on "$s" bash -s "$s" "${ways[@]}" <<'E' || jq -n --arg name "$s" '{name: $name, gone: true}'
+    { declare -f region; cat <<'E'; } | on "$s" bash -s "$s" "${ways[@]}"  || jq -n --arg name "$s" '{name: $name, gone: true}'
 name=$1; shift
 ms=$(for o; do echo "${o%=*} $(ping -qc 5 -i 0.2 -W 1 "${o#*=}" | awk -F/ '/^rtt/{print $5}')"; done | jq -Rn '[inputs / " " | {(.[0]): (.[1] | tonumber?)}] | add')
-place=$(curl -sf -m 2 -H Metadata:true 'http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text' || echo unknown)
+place=$(region)
 jq -n --arg name "$name" --arg place "$place" --arg hardware "$(sudo cat /sys/class/dmi/id/product_uuid)" --arg boot_id "$(cat /proc/sys/kernel/random/boot_id)" \
   --arg up_since "$(uptime -s)" --arg kernel "$(uname -r)" \
   --arg processor "$(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo)" --argjson processors "$(nproc)" --argjson round_trip_ms "$ms" '$ARGS.named'

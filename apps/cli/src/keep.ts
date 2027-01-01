@@ -456,6 +456,8 @@ export function inWords(e: KeeperEvent): string {
       return `keeper ${e.keeper} is at work. This one goes on once that one is gone, and until then nothing that it was told counts`;
     case "resting":
       return `the machine is ${e.phase}: its clients wait until it goes on, and no points are taken`;
+    case "too-far":
+      return `a copy on ${e.worker} would need ${(e.left / 1000).toFixed(0)} s more, since it is ${e.round_trip_ms.toFixed(0)} ms away from the gate and back. Another one is made that is nearer`;
     case "refused":
       return `REFUSED ${e.point}${e.paced ? " at the original pace" : ""}: ${e.why}`;
     case "second":

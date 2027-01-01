@@ -295,6 +295,8 @@ When it is a name, the rules of the keepers' machines hold the addresses that th
 
 **Whoever gets into a keeper's machine has the cluster.** A key of Virtax may do all that the person may who made it, and there is none that may do less. What a keeper needs is much anyway: it makes and removes machines, reads and writes in them, and runs commands there. So give the keepers a key of their own (`vx key create --name`, with `--expires` if you renew it in time), which can be taken back without touching any other. Saying `keep --in-cluster` again with another key in `VIRTAX_API_KEY` replaces the keepers and the secret. `twincut events` shows what the keepers have said, and `twincut status` which of them is at work.
 
+**When workers are far apart.** A copy takes in one request after another, so each costs a round trip between it and the gate. Within a data centre that is nothing. Between regions it is most of the time that a recovery takes: with 30 ms, 7,000 requests need more than three minutes. So the gate says how far away the copy's kernel is, by the questions that it asks it anyway, and how much of the log is left. When distance is what a copy waits for and it would need more than ten seconds more, the keeper gives it up, makes another one from the same point that is nearer, if need be on the gate's own worker, and goes there first from then on.
+
 With `--mirror --in-cluster` everything that TwinCut is made of exists on two workers. Any one of them can be lost, with all that is on it.
 
 The order in a recovery matters. The gate is told `lost` before anything new can take the machine's address. Otherwise the old connections of the gate would send to a kernel that does not know them.

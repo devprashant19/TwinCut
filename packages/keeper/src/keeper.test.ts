@@ -20,6 +20,9 @@ class FakeGate {
   private losses = 0;
   /** How long it takes a copy to answer, in milliseconds. */
   slow = 0;
+  /** Each segment takes this long to a copy and back, and so it goes through so few records of the log in a second. */
+  far: { us: number; perSecond: number } | undefined;
+  private copied = 0;
   private holder: string | null = null;
   private since = 0;
   /** How long a keeper is taken to be at work after it last said so. */
@@ -212,8 +215,9 @@ class FakeGate {
         this.state = this.refuses.has(more[0] === "paced" ? `${point} paced` : point) ? "refused" : "live";
         if (this.slow > 0) {
           const after = this.state;
-          this.state = "probing";
-          setTimeout(() => this.state === "probing" && (this.state = after), this.slow);
+          const meanwhile = (this.state = this.far ? "replaying" : "probing");
+          this.copied = Date.now();
+          setTimeout(() => this.state === meanwhile && (this.state = after), this.slow);
         }
         return undefined;
       }
@@ -229,7 +233,7 @@ class FakeGate {
       points: this.points.map((name) => ({ name, low: 0, ready: true })),
       pinned: [...this.pinned],
       now: Date.now() + AHEAD,
-      log: { first: 0, end: 100, bytes: this.bytes, limit: 100, stuck: this.stuck },
+      log: { first: 0, cursor: this.far ? ((Date.now() - this.copied) / 1000) * this.far.perSecond : 0, end: 100, bytes: this.bytes, limit: 100, stuck: this.stuck },
       held: this.held,
       behind: this.behind,
       machine: this.machine,
@@ -240,7 +244,7 @@ class FakeGate {
       mirror: this.mirror,
       asked: this.asked,
       did: this.did,
-      recovery: { replay_ms: this.replayed, down_ms: 12 },
+      recovery: { replay_ms: this.replayed, down_ms: 12, round_trip_us: this.state === "replaying" ? (this.far?.us ?? null) : null },
     });
   }
 }
@@ -385,6 +389,42 @@ describe("keeper", () => {
       await until(() => named("recovered").length === 1);
     });
     expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to: "worker-1" } }]);
+  });
+
+  describe("when a copy is far from the gate", () => {
+    const lose = async (far: { us: number; perSecond: number }, then: () => Promise<void>) => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        Object.assign(gate, { slow: 60_000, far, state: "suspect" });
+        await then();
+      });
+    };
+
+    it("makes one beside the gate instead, from the same point, and goes there first from then on", async () => {
+      await lose({ us: 31_000, perSecond: 3 }, async () => {
+        await until(() => named("too-far").length === 1);
+        gate.slow = 0;
+        await until(() => named("recovered").length === 1);
+        gate.state = "suspect";
+        await until(() => named("recovered").length === 2);
+      });
+      expect(named("too-far")).toMatchObject([{ worker: "worker-1", round_trip_ms: 31 }]);
+      expect(named("refused")).toEqual([]);
+      expect(named("recovered")).toMatchObject([{ recovery: { from: "worker-1", to: "worker-2" } }, { recovery: { to: "worker-2" } }]);
+    });
+
+    it.each([
+      ["it is nearly done", { us: 31_000, perSecond: 30 }],
+      ["its own work is what takes long", { us: 200, perSecond: 3 }],
+    ])("leaves it there when %s", async (_, far) => {
+      await lose(far, async () => {
+        await until(() => gate.state === "replaying");
+        await new Promise((r) => setTimeout(r, 1500));
+        gate.state = "live";
+        await until(() => named("recovered").length === 1);
+      });
+      expect(named("too-far")).toEqual([]);
+    });
   });
 
   it("waits until the cluster gives up a worker that is gone, and goes on another one", async () => {

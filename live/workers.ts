@@ -57,9 +57,10 @@ try {
     const back = await kept.next("recovered", at, 300_000);
     const { gate: figures, age, took, to } = back.recovery;
     if (standby && !back.recovery.second) throw new Error("the second machine did not take over");
-    const round = { how: LOST[how], why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, refused_first: kept.refused(at), ...figures, took };
+    const round = { how: LOST[how], why: seen.why, second: standby, from, to, noticed_ms: seen.at - at, back_ms: back.at - at, point_age_ms: age, refused_first: kept.refused(at), too_far_first: kept.events.filter((e) => e.what === "too-far" && e.at >= at).length, ...figures, took };
     lost.push(round);
-    if (to === gate || to === from) throw new Error(`the machine came back on ${to}`);
+    const far = kept.events.find((e) => e.what === "too-far" && e.at >= at);
+    if ((to === gate && !far) || to === from) throw new Error(`the machine came back on ${to}`);
     // The one that was cut off still runs the old machine when it returns.
     cluster("join", from);
     // It counts as alive for a while whatever happens. It is back once it has let go of the old machine.
@@ -69,6 +70,8 @@ try {
     }
     Object.assign(round, calls.dead(from, at));
     await kept.next("point", back.at);
+    // It is beside the gate now, and nobody takes that server away.
+    if (to === gate) break;
     if (standby) await kept.next("second", back.at, 120_000);
   }
   await sleep(3000);

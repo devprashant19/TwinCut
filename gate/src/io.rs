@@ -1654,6 +1654,12 @@ impl Gate {
         }
     }
 
+    /// How long a segment takes to a copy that catches up, and back.
+    fn far_off(&self) -> Option<u128> {
+        let catches_up = self.core.state == State::Replaying && self.probing.is_none();
+        self.pulse.round_trip().filter(|_| catches_up).map(|t| t.as_micros())
+    }
+
     fn status(&self) -> String {
         let c = &self.core;
         let (state, why) = match (&c.state, &self.failed) {
@@ -1681,7 +1687,7 @@ impl Gate {
         let t = &self.times;
         let clients = c.conns.values().filter(|c| c.side == Side::Client && c.near != Near::Gone).count();
         format!(
-            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{},\"stuck\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{}}},\"asked\":{asked},\"did\":{did}}}",
+            "{{\"state\":\"{state}\",\"why\":{why},\"connections\":{},\"clients\":{clients},\"most_at_once\":{},\"overtaken\":{},\"held\":{},\"behind\":{},\"log\":{{\"first\":{},\"cursor\":{},\"end\":{},\"bytes\":{},\"limit\":{},\"stuck\":{}}},\"points\":[{}],\"pinned\":[{pinned}],\"now\":{},\"machine\":\"{}\",\"second\":{},\"keeper\":{},\"mirror\":{},\"sought\":{},\"cut\":{cut},\"recovery\":{{\"fed_again\":{},\"compared\":{},\"excused\":{},\"probe_ms\":{},\"replay_ms\":{},\"down_ms\":{},\"round_trip_us\":{}}},\"asked\":{asked},\"did\":{did}}}",
             c.conns.len(),
             c.most_at_once(),
             c.overtaken,
@@ -1706,6 +1712,7 @@ impl Gate {
             t.answered.saturating_sub(t.asked),
             t.live.saturating_sub(t.answered),
             t.live.saturating_sub(t.lost),
+            self.far_off().map_or("null".into(), |us| us.to_string()),
         )
     }
 }

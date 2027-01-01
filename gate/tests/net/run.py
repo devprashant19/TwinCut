@@ -168,6 +168,15 @@ def taken(l):
         subprocess.run(["ip", "netns", "exec", "gate", sys.executable, "-c", f"import socket; s = socket.socket(); s.setsockopt(1, 2, 1); s.setsockopt(1, 36, 0x7c1d); s.settimeout(3); s.bind(('', {port})); s.connect(('10.77.1.2', 6379)); s.sendall({talk_bytes('QUIT')!r}); [0 for _ in iter(lambda: s.recv(99), b'')]"], check=False, capture_output=True)
     assert "TIME-WAIT" in sh("ip netns exec box ss -Htan"), ports
     l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s; assert hear(talk("INCR", "x", s=held[0])) == b":2\r\n"
+def far(l):
+    "a copy that is 20 ms away: the gate says so while that one catches up, and how much is left, and nothing of it afterwards"
+    c = socket.create_connection(("10.77.0.2", 6379), timeout=30); p = l.point()
+    for i in range(1, 101): talk("INCR", "a", s=c); assert hear(c) == b":%d\r\n" % i
+    l.die(); l.back(p); sh("tc -n gate qdisc add dev g1 root netem delay 20ms"); l.ctl("restored", p); seen = []
+    while (s := l.ctl("status"))["state"] in ("probing", "replaying"): seen.append((s["recovery"]["round_trip_us"], s["log"]["cursor"])); time.sleep(.02)
+    assert s["state"] == "live" and s["recovery"]["round_trip_us"] is None, s
+    told = [us for us, _ in seen if us]; assert len(told) > 20 and all(20_000 <= us < 30_000 for us in told), told; assert len({at for _, at in seen}) > 20, seen
+    talk("INCR", "a", s=c); assert hear(c) == b":101\r\n"; return f"{min(told) / 1000:.1f} ms"
 def side(l):
     "two programs in one machine, each with a port of its own: the second one is killed, and nobody hears of it"
     there = ("10.77.0.2", 6380); l.clients(seconds=4); time.sleep(.5); c = talk("INCR", "aside", at=there); assert hear(c) == b":1\r\n"
@@ -808,7 +817,7 @@ from gate_lost import *
 from mirrored import *
 from met import *
 from healed import *
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], far=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],

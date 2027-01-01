@@ -1,0 +1,14 @@
+The keeper is told when a copy that catches up is far away.
+net: far
+
+--- a/src/io.rs
++++ b/src/io.rs
+@@ -1656,7 +1656,7 @@
+ 
+     /// How long a segment takes to a copy that catches up, and back.
+     fn far_off(&self) -> Option<u128> {
+-        let catches_up = self.core.state == State::Replaying && self.probing.is_none();
++        let catches_up = self.core.state == State::Refused(String::new()) && self.probing.is_none();
+         self.pulse.round_trip().filter(|_| catches_up).map(|t| t.as_micros())
+     }
+ 

@@ -64,6 +64,8 @@ export type KeeperEvent = { readonly at: number } & (
   | { readonly what: "standing-by"; readonly keeper: string }
   /** Somebody paused the machine. Clients wait until it goes on. */
   | { readonly what: "resting"; readonly phase: "paused" | "hibernated" }
+  /** The copy is so far from the gate that it would still need `left` milliseconds, so another one is made that is nearer. */
+  | { readonly what: "too-far"; readonly worker: NodeName; readonly round_trip_ms: number; readonly left: number }
   | { readonly what: "refused"; readonly point: string; readonly paced: boolean; readonly why: string }
   | { readonly what: "recovered"; readonly recovery: Recovery }
   | SecondEvent
@@ -98,9 +100,18 @@ const PRUNE_MS = 1_000;
 
 /** An address that is free this soon is worth the wait: the machine keeps it then. */
 const FREE_SOON_MS = 250;
-
 /** After that much more a machine is where nobody can stop it, on a worker that is gone. */
 const FREE_LATER_MS = 1_500;
+
+/** A copy takes in one request after another, and each goes to it and back. When that takes longer than this, distance is what it waits for. */
+const FAR_US = 3_000;
+/** With longer than this still to go, it is quicker to begin again beside the gate, in milliseconds. */
+const TOO_LONG_MS = 10_000;
+/** For this long a copy is watched before anything is said of its pace. */
+const WATCHED_MS = 1_000;
+
+/** The copy is well, but too far from the gate. That says nothing against its point. */
+class TooFar extends Error {}
 
 /** The longest pause before something is tried again that the cluster could not do. */
 const PASSES_MS = 5_000;
@@ -177,6 +188,8 @@ export class Keeper {
   private staffing: Promise<void> | undefined;
   /** The gate is another one, and was told nothing yet. */
   private isNew = false;
+  /** Workers on which a copy took too long to catch up, for a gate on this one. */
+  private far: { readonly gate: NodeName | undefined; readonly workers: Set<NodeName> } = { gate: undefined, workers: new Set() };
   /** Ends when the gate is another one. */
   private watching = new AbortController();
   /** How long to wait before the next try, while the cluster cannot do what is asked. */
@@ -1057,9 +1070,12 @@ export class Keeper {
         clock.lap("started");
         await this.restored(name, ...(paced ? ["paced"] : []));
         // The gate may wait long for a copy to answer, since it cannot know that there is none.
-        const look = async () => {
-          const phase = (await this.seat.taken())?.phase;
-          if (phase === undefined || phase === "stopped") throw new Error("the copy was lost before it caught up");
+        const tooFar = paced ? () => undefined : this.watchPace();
+        const look = async (status: GateStatus) => {
+          const copy = await this.seat.taken();
+          if (copy?.phase === undefined || copy.phase === "stopped") throw new Error("the copy was lost before it caught up");
+          const left = tooFar(status);
+          if (left !== undefined && copy.on) await this.goNearer(point, copy.on, status, left);
         };
         const status = await this.insist(() => this.gate.settled(look));
         clock.lap("caught_up");
@@ -1079,7 +1095,8 @@ export class Keeper {
       } catch (error) {
         if (error instanceof GateLost) throw error;
         last = reason(error);
-        if (passes(error)) {
+        if (error instanceof TooFar) attempts.unshift(next);
+        else if (passes(error)) {
           attempts.unshift(next);
           await this.wait(error);
           if (this.stopping.signal.aborted) throw error;
@@ -1124,12 +1141,12 @@ export class Keeper {
     const within = (ms: number) => Promise.race([free.then(() => true), this.pause(ms).then(() => false)]);
     if (await within(FREE_SOON_MS)) return undefined;
     const gate = await this.client.machine.get(this.gate.machine);
-    const wish = { needs: point.needs, memory: point.shape.memory, apart: [gate.on] };
+    const wish = this.wish(point, gate.on);
     // The gate is there as well, so that worker is alive. Of any other one nobody can say so before the cluster does.
     if (was === gate.on) return this.placeFor(point, was);
     const others: Choose = (full) => place(this.client, { ...wish, full: new Set(was ? [...full, was] : full) });
     const next = await others(new Set());
-    if (next && next !== gate.on) return others;
+    if (next && (next !== gate.on || wish.far.size > 0)) return others;
     if (await within(FREE_LATER_MS)) return undefined;
     if (next) return others;
     await free;
@@ -1171,8 +1188,38 @@ export class Keeper {
   private placeFor(point: OciPoint, was: NodeName | undefined) {
     return async (full: ReadonlySet<NodeName>): Promise<NodeName | undefined> => {
       const gate = await this.client.machine.get(this.gate.machine);
-      return place(this.client, { needs: point.needs, memory: point.shape.memory, apart: [gate.on], rather: was, full });
+      return place(this.client, { ...this.wish(point, gate.on), rather: was, full });
     };
+  }
+
+  private wish(point: OciPoint, gate: NodeName | undefined) {
+    if (this.far.gate !== gate) this.far = { gate, workers: new Set() };
+    return { needs: point.needs, memory: point.shape.memory, apart: gate ? [gate] : [], far: this.far.workers };
+  }
+
+  /** Says how much longer a copy needs, in milliseconds, once that is too long and it is distance that it waits for. */
+  private watchPace(): (status: GateStatus) => number | undefined {
+    let first: { readonly at: number; readonly cursor: number } | undefined;
+    return ({ state, log, recovery }) => {
+      if (state !== "replaying" || (recovery.round_trip_us ?? 0) < FAR_US) return undefined;
+      first ??= { at: Date.now(), cursor: log.cursor };
+      const took = Date.now() - first.at;
+      if (took < WATCHED_MS) return undefined;
+      const left = ((log.end - log.cursor) * took) / Math.max(1, log.cursor - first.cursor);
+      return left > TOO_LONG_MS ? Math.round(left) : undefined;
+    };
+  }
+
+  /** Gives up a copy on this worker for one that is nearer, if there is room for it. */
+  private async goNearer(point: OciPoint, worker: NodeName, { recovery }: GateStatus, left: number): Promise<void> {
+    const gate = await this.client.machine.get(this.gate.machine);
+    const wish = this.wish(point, gate.on);
+    if (worker === gate.on || wish.far.has(worker)) return;
+    wish.far.add(worker);
+    const next = await place(this.client, wish);
+    if (!next || wish.far.has(next)) return;
+    this.tell({ what: "too-far", worker, round_trip_ms: (recovery.round_trip_us ?? 0) / 1000, left });
+    throw new TooFar(`${worker} is too far from the gate`);
   }
 
   private async sweep(alone = () => this.alone()): Promise<void> {
