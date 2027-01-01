@@ -241,6 +241,17 @@ export function isUnknown(error: unknown): boolean {
   return isAway(error);
 }
 
+/** Its worker may take a moment to let go of it after the machine is gone. One that is dead does not, and then the disk stays. */
+async function removeDisk(client: Client, disk: DiskId): Promise<void> {
+  for (let tries = 0; tries < 50; tries++) {
+    const error: unknown = await client.disk.remove(disk).then(() => undefined, (error: unknown) => error);
+    if (!failed(error) || error.failure.code !== "disk-not-let-go" || !("worker" in error.failure)) return;
+    const { worker } = error.failure;
+    if ((await client.node.list({ kind: "worker" })).some((w) => w.name === worker && w.health === "dead")) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
 /** A machine does not stop, for instance since the cluster does not call its worker dead yet. */
 class StillThere extends Error {}
 
@@ -260,7 +271,8 @@ export async function removeMachine(client: Client, machine: OciMachine["id"], d
         asked = Date.now();
         await client.machine.stop(machine, { force: true });
       }
-      await (disks ? client.machine.remove(machine, { disks }) : client.machine.remove(machine));
+      const { left } = await client.machine.remove(machine);
+      if (disks) for (const disk of left) await removeDisk(client, disk);
       return;
     } catch (error) {
       if (failed(error, "missing")) return;

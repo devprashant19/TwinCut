@@ -289,19 +289,31 @@ describe("keeper", () => {
   let answer: (exec: FakeExec, files: Map<string, FakeEntry>) => Promise<FakeRan>;
 
   beforeEach(async () => {
+    let at = 'start'; const slow = setTimeout(() => process.stderr.write(`HUNG ${expect.getState().currentTestName} at: ${at}\n`), 5000);
     events = [];
     gate = emptyGate();
     answer = (exec) => gate.exec(exec);
+    at = 'cloud = await control({ exec: (exec, files) => ans';
     cloud = await control({ exec: (exec, files) => answer(exec, files) });
+    at = 'client = await connect({ endpoint: "127.0.0.1", ap';
     client = await connect({ endpoint: "127.0.0.1", apiKey: "test" });
+    at = 'net = (await client.network.create({ name: "n" }))';
     net = (await client.network.create({ name: "n" })).id;
+    at = 'const from = await client.image.oci("docker.io/lib';
     const from = await client.image.oci("docker.io/library/redis:7.4-alpine");
+    at = 'await client.machine.create({ name: "redis", label';
     await client.machine.create({ name: "redis", labels: { team: "a" }, from, devices: [client.machine.device.net({ network: net })] }, { wait: true });
+    at = 'gate.machine = ipOf(await redis())!;';
     gate.machine = ipOf(await redis())!;
+    clearTimeout(slow);
   });
   afterEach(async () => {
+    let at = 'start'; const slow = setTimeout(() => process.stderr.write(`HUNG ${expect.getState().currentTestName} at: ${at}\n`), 5000);
+    at = 'await client.close();';
     await client.close();
+    at = 'await cloud.close();';
     await cloud.close();
+    clearTimeout(slow);
   });
 
   const protect = () => Keeper.protect(client, "redis", program, options);
@@ -1026,6 +1038,26 @@ describe("keeper", () => {
     } finally {
       clearInterval(clock);
       vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each([
+    ["leaves no disk of a machine behind that its worker lets go of a little later", "worker-1", [0, 3]],
+    ["does not wait for a dead worker to let go of a disk", "worker-9", [1, 1]],
+  ])("%s", async (_, worker, then) => {
+    const machine = (await redis())!;
+    cloud.state["members"]!.push({ node: { worker: { name: "worker-9", at: "10.0.0.19" } }, has: { architecture: "ARCHITECTURE_X86_64" }, membership: "MEMBERSHIP_SERVING", health: "HEALTH_DEAD" });
+    const remove = client.disk.remove.bind(client.disk);
+    let tries = 0;
+    vi.spyOn(client.disk, "remove").mockImplementation((async (...args: Parameters<typeof remove>) => {
+      if (++tries < 3) throw new VirtaxError({ class: "conflict", code: "disk-not-let-go", worker } as never);
+      return remove(...args);
+    }) as never);
+    try {
+      await removeMachine(client, machine.id, "all");
+      expect([(await client.machine.list()).length, (await client.disk.list()).length, tries]).toEqual([0, ...then]);
+    } finally {
       vi.restoreAllMocks();
     }
   });
