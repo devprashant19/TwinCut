@@ -114,8 +114,10 @@ export class Cloud {
   async leftovers(name: string): Promise<string[]> {
     const { machine, point, disk } = this.client;
     for (let tries = 0; ; tries++) {
-      const all = await Promise.all([machine.list(), point.list(), disk.list()]);
-      const left = all.flatMap((some, i) =>
+      const [machines, points, disks] = await Promise.all([machine.list(), point.list(), disk.list()]);
+      // The machine is there still, and has its disks.
+      const used = new Set(machines.flatMap((m) => m.devices.flatMap((d) => (d.kind === "block" ? [d.disk] : []))));
+      const left = [machines, points, disks.filter((d) => !used.has(d.id))].flatMap((some, i) =>
         some.filter((one) => Object.entries(one.labels ?? {}).some(([label, of]) => label.startsWith("twincut") && of === name)).map((one) => `${["machine", "point", "disk"][i]} ${one.name ?? one.id}`),
       );
       if (left.length === 0 || tries === 10) return left;
