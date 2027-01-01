@@ -156,6 +156,31 @@ def crash(l):
     except TimeoutError: late.settimeout(15)
     l.ctl("lost"); l.die(); s = l.recover(p); assert s["state"] == "live", s
     assert hear(late) == b":1\r\n"; good(v := l.verdict(), l); return f"{v['acknowledged_writes']} writes"
+def taken(l):
+    "the copy's kernel remembers another connection between the same two ports: what it says of that one is not taken for this one"
+    hear(talk("INCR", "a")); held = []
+    def wait():
+        # After the capture, and before the point is ready.
+        if os.path.exists(f"{l.dir}/p1"): held.append(talk("INCR", "x")); assert hear(held[0]) == b":1\r\n"
+    p = l.point(wait); ports = [x.split()[2].rsplit(":", 1)[1] for x in sh("ip netns exec gate ss -Htn state established dst 10.77.1.2").splitlines()] or [x.split()[2] for x in sh("ip netns exec gate ss -Htn").splitlines()]
+    l.die(); l.back(p)
+    for port in ports:
+        subprocess.run(["ip", "netns", "exec", "gate", sys.executable, "-c", f"import socket; s = socket.socket(); s.setsockopt(1, 2, 1); s.setsockopt(1, 36, 0x7c1d); s.settimeout(3); s.bind(('', {port})); s.connect(('10.77.1.2', 6379)); s.sendall({talk_bytes('QUIT')!r}); [0 for _ in iter(lambda: s.recv(99), b'')]"], check=False, capture_output=True)
+    assert "TIME-WAIT" in sh("ip netns exec box ss -Htan"), ports
+    l.ctl("restored", p); s = l.settle(); assert s["state"] == "live", s; assert hear(talk("INCR", "x", s=held[0])) == b":2\r\n"
+def side(l):
+    "two programs in one machine, each with a port of its own: the second one is killed, and nobody hears of it"
+    there = ("10.77.0.2", 6380); l.clients(seconds=4); time.sleep(.5); c = talk("INCR", "aside", at=there); assert hear(c) == b":1\r\n"
+    time.sleep(.3); p = l.point(); talk("INCR", "aside", s=c); assert hear(c) == b":2\r\n"; t = time.time(); l.machine.send_signal(signal.SIGHUP)
+    while (s := l.ctl("status"))["state"] != "suspect": assert time.time() < t + 1, s; time.sleep(.005)
+    t = time.time() - t; assert "port 6380" in s["why"], s
+    talk("INCR", "aside", s=c); l.ctl("lost"); l.die(); s = l.recover(p); assert s["state"] == "live", s
+    assert hear(c) == b":3\r\n"; d = talk("INCR", "aside", at=there); assert hear(d) == b":4\r\n"; good(l.verdict(), l); return f"seen after {t * 1000:.0f} ms"
+def side_stuck(l):
+    "a program that takes nobody in, in a machine with two: who comes to the other one does not wait for it"
+    there = ("10.77.0.2", 6380); l.clients(seconds=3); stuck = [socket.create_connection(there, timeout=15) for _ in range(4)]; time.sleep(.5); longest = 0
+    for i in range(1, 20): t = time.time(); c = talk("INCR", "short"); assert hear(c) == b":%d\r\n" % i; c.shutdown(1); assert c.recv(1) == b""; longest = max(longest, time.time() - t)
+    assert l.ctl("status")["state"] == "live" and longest < .3, longest; l.point(); assert "error" not in l.marked, l.marked; [c.close() for c in stuck]; good(l.verdict(), l); return f"{longest * 1000:.0f} ms at most"
 def many_deaths(l):
     "six deaths, each from a random one of the last points, the newest or not"
     l.clients(seconds=12); r = random.Random(4); ps = [l.point()]
@@ -779,7 +804,7 @@ from gate_lost import *
 from mirrored import *
 from met import *
 from healed import *
-TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
+TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--patience", "100"], breakers=[], slow=[], raced=["--patience", "20"], mute=[], orphan=[], under_load=[], synced=["--log", "{dir}/log", "--sync"], slow_disk=["--log", "{dir}/log", "--sync"], new_log=["--log", "{dir}/log", "--sync"], full_disk=["--log", "/run/small/log"], crash=[], taken=[], side=["--listen", "10.77.0.2:6380", "--listen", "10.77.0.2:6381", "--", "--side"], side_stuck=["--listen", "10.77.0.2:6380", "--", "--side", "--stuck"], many_deaths=[], twice=[], silenced=[], payments=[], crowded=[], odd=[], chance=[], dated=["--excuse", "http-date"], big=[], leaves=[], short=[], deadly=[], doomed=["--patience", "100"], rewound=["--log", "{dir}/log"], gate_dies=["--log", "{dir}/log"], tampered=["--log", "{dir}/log"], packed=["--log", "{dir}/log"],
              queued=["--turns", "queued", "--", "--epoll"], queued_beside=["--turns", "queued", "--", "--epoll"], unqueued=["--turns", "free", "--", "--epoll"],
              ordered=["--log", "/run/log", "--sync"], empty_point=[], empty_copy=["--log", "{dir}/log"], no_room=[], hangups=[], slow_leaves=[], upload=[], busy=[], lost_knock=[], held_still=[], shuffled=[], shuffled_free=["--turns", "free"], older_first=["--log", "{dir}/log"], younger_again=[],
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],

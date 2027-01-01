@@ -145,12 +145,17 @@ want = []
 signal.signal(signal.SIGUSR1, lambda *_: want.append(1))
 # Somebody inside changes a value, and no request tells of it.
 signal.signal(signal.SIGUSR2, lambda *_: data.update([open("meddle").read().split(" ", 1)]))
+# A program beside it, with a port of its own. SIGHUP kills it: its connections end, and nothing listens there any more.
+# With "stuck" it takes nobody in, until its kernel has no room for another one.
+side, hangs = None, []
+signal.signal(signal.SIGHUP, lambda *_: hangs.append(1))
 if "--from" in sys.argv:
     data, saved, p, i, left, late, first, *hired = pickle.load(open(sys.argv[sys.argv.index("--from") + 1], "rb"))
     # All that was sent and not acknowledged has to fit into the new sockets at once.
     room = "/proc/sys/net/ipv4/tcp_wmem"; usual = open(room).read(); open(room, "w").write("4096 8388608 8388608"); conns = [Conn.load(d) for d in saved]; open(room, "w").write(usual); payers = [conns[j] for j in p]; service = conns[i] if i is not None else None; doom = left and time.time() + left; later = [(time.time() + at, conns[j] if j is not None else Conn(None), k) for at, j, k in late]
     for i, j in hired[0].items() if hired else (): conns[i].hirer = conns[j]
 l = socket.socket(); l.setsockopt(1, 2, 1); l.bind(MINE); l.listen(int(sys.argv[sys.argv.index("--backlog") + 1]) if "--backlog" in sys.argv else 5 if "--one-by-one" in sys.argv else 100)
+if "--side" in sys.argv: stuck = "--stuck" in sys.argv; side = socket.socket(); side.setsockopt(1, 2, 1); side.bind((MINE[0], 6380)); side.listen(0 if stuck else 100); side.setblocking(False)
 open("up", "w").close()
 while "--one-by-one" in sys.argv:
     s, _ = l.accept(); b, q = b"", None
@@ -183,12 +188,14 @@ if "--epoll" in sys.argv:
             save(turn, read=False); know()
 while True:
     if want: want.clear(); save()
+    if hangs and side:
+        side.close(); side = None
+        for c in [c for c in conns if c.s.getsockname()[1] == 6380]: conns.remove(c); c.s.close()
     if doom and time.time() > doom: os._exit(1)
     for x in sorted((x for x in later if x[0] <= time.time()), key=lambda x: x[0]): later.remove(x); x[1].outb += handle(x[1], x[2])
-    r, w, _ = select.select([l] + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb and not c.stream], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .0005 if shuffle and later else .005 if later or any(c.stream for c in conns) else .05)
+    r, w, _ = select.select([l] + [side] * bool(side and not stuck) + [c.s for c in conns if not c.ended], [c.s for c in conns if c.outb and not c.stream], [], 0 if any(c.inb.startswith(b"*") for c in conns if c is not service) else .0005 if shuffle and later else .005 if later or any(c.stream for c in conns) else .05)
     for c in conns: c.outb = c.outb or b"tick\r\n" * c.stream
-    if l in r:
-        s, _ = l.accept(); s.setblocking(False); conns.append(Conn(s))
+    for l_ in [x for x in (l, side) if x in r]: s, _ = l_.accept(); s.setblocking(False); conns.append(Conn(s))
     for c in list(conns):
         try:
             if c.s in r:

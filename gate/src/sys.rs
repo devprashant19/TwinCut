@@ -136,14 +136,39 @@ pub fn sift(fd: RawFd, deaf_to: Option<Ipv4Addr>, takes_nothing: bool) -> Result
 
 /// Starts to connect, from this address if one is given. The socket turns writable once it is known how that went.
 pub fn connect(to: Addr, marked: bool, from: Option<Ipv4Addr>) -> Result<OwnedFd> {
+    if marked {
+        return connect_to_machine(to, from.unwrap_or(Ipv4Addr::UNSPECIFIED));
+    }
     let fd = socket(libc::SOCK_STREAM, 0)?;
     if let Some(ip) = from {
         bind(fd.as_raw_fd(), Addr { ip, port: 0 })?;
     }
-    if marked {
-        mark(fd.as_raw_fd())?;
-    }
     begin(fd, to)
+}
+
+/// The machine's kernel remembers each connection that it ended for a minute, by its two ports. Left to itself, Linux
+/// soon takes a port again that was used a moment ago. So they are taken one after the other, and it is long until the
+/// first one comes again.
+fn connect_to_machine(to: Addr, ip: Ipv4Addr) -> Result<OwnedFd> {
+    const PORTS: std::ops::RangeInclusive<u16> = 16_384..=65_535;
+    static NEXT: std::sync::OnceLock<std::sync::atomic::AtomicU32> = std::sync::OnceLock::new();
+    let next = NEXT.get_or_init(|| {
+        // A gate that is started again should not begin where the one before it did.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        now.subsec_nanos().into()
+    });
+    let mut why = None;
+    for _ in 0..1000 {
+        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PORTS.len() as u32;
+        let fd = socket(libc::SOCK_STREAM, 0)?;
+        mark(fd.as_raw_fd())?;
+        set(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEADDR, &1)?;
+        match bind(fd.as_raw_fd(), Addr { ip, port: PORTS.start() + n as u16 }).and_then(|()| begin(fd, to)) {
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EADDRINUSE | libc::EADDRNOTAVAIL)) => why = Some(e),
+            other => return other,
+        }
+    }
+    Err(why.expect("it was tried"))
 }
 
 fn begin(fd: OwnedFd, to: Addr) -> Result<OwnedFd> {

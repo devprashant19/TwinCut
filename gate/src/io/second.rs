@@ -58,7 +58,7 @@ impl Gate {
         let ends = self.ends_at.get(&point).cloned().unwrap_or_default();
         let probing = Probing::new(point, false, ask, moved(ends, at), self.now(), None).map_err(words)?;
         self.poll.watch(probing.prober.fd(), PROBE_2, libc::EPOLLIN).map_err(words)?;
-        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }, None).map_err(words)?;
+        let mut pulse = Pulse::new(at, &self.config.ports(), None).map_err(words)?;
         if let Some(by) = self.pulse.known() {
             pulse.recognise(by);
         }
@@ -231,9 +231,9 @@ impl Gate {
         while let Some((_, verdict)) = b.pulse.hear() {
             match verdict {
                 Verdict::Same => b.up = true,
-                Verdict::Closed if !b.up => {}
-                Verdict::Another | Verdict::Closed => {
-                    return self.leave_second("the second machine started again, or nothing listens in it");
+                Verdict::Closed(_) if !b.up => {}
+                Verdict::Another | Verdict::Closed(_) => {
+                    return self.leave_second("the second machine started again, or nothing listens on one of its ports");
                 }
             }
         }

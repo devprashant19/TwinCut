@@ -6,8 +6,11 @@
 //! three fixed ports, reads the numbers and calls the attempts off. The clock is the same in all, so
 //! their differences stay the same for as long as that kernel lives, whatever happens to its clock.
 //! The software in the machine never hears of it.
+//!
+//! Clients may come to several ports, and behind each may be a program of its own. So each look also asks for a
+//! connection to every other port. Once one was seen to listen, it has to go on with that.
 
-use crate::sys::{ACK, Addr, Prober, RST, SYN, address_towards};
+use crate::sys::{ACK, Addr, Prober, RST, SYN, Said, address_towards};
 use std::io::Result;
 use std::net::Ipv4Addr;
 use std::os::fd::RawFd;
@@ -45,8 +48,8 @@ pub enum Verdict {
     Same,
     /// A kernel that started since. It knows none of the connections.
     Another,
-    /// The kernel is there, and nothing listens on the port.
-    Closed,
+    /// The kernel is there, and nothing listens on this port.
+    Closed(u16),
 }
 
 #[derive(Debug)]
@@ -56,6 +59,15 @@ struct Round {
     /// How often it was asked without an answer. Time alone would count when the gate itself stood still.
     tries: u32,
     heard: [Option<Number>; 3],
+}
+
+/// Another port that clients come to.
+struct Door {
+    port: u16,
+    /// It was seen to listen.
+    open: bool,
+    /// What it says in this round is known.
+    heard: bool,
 }
 
 /// By what the kernel is known: how far the second and the third number are from the first.
@@ -88,6 +100,7 @@ pub struct Pulse {
     /// Known once there is a way to the machine.
     us: Option<Addr>,
     machine: Addr,
+    doors: Vec<Door>,
     kernel: Kernel,
     round: Option<Round>,
     rounds: u64,
@@ -103,13 +116,20 @@ pub struct Pulse {
 }
 
 impl Pulse {
-    /// Without `us` it speaks from the address that leads to the machine.
-    pub fn new(machine: Addr, us: Option<Ipv4Addr>) -> Result<Self> {
+    /// The kernel is known by the first of the ports. Without `us` it speaks from the address that leads to the machine.
+    pub fn new(machine: Ipv4Addr, ports: &[u16], us: Option<Ipv4Addr>) -> Result<Self> {
         let now = Instant::now();
+        let mut doors: Vec<Door> = Vec::new();
+        for &port in &ports[1..] {
+            if port != ports[0] && doors.iter().all(|d| d.port != port) {
+                doors.push(Door { port, open: false, heard: false });
+            }
+        }
         Ok(Self {
             prober: Prober::new(us)?.only(&PORTS)?,
             us: us.map(|ip| Addr { ip, port: 0 }),
-            machine,
+            machine: Addr { ip: machine, port: ports[0] },
+            doors,
             kernel: Kernel { by: None, sure: false, odd: 0, odd_since: now },
             round: None,
             rounds: 0,
@@ -143,6 +163,8 @@ impl Pulse {
         self.wanted = true;
         self.answered = Instant::now();
         self.met = false;
+        // At the time of its point a program may not have been that far yet.
+        self.doors.iter_mut().for_each(|d| d.open = false);
     }
 
     /// Whether there is a second machine.
@@ -194,10 +216,12 @@ impl Pulse {
                 self.wanted = false;
                 self.rounds += 1;
                 self.round = Some(Round { number: self.rounds, sent: now, tries: 0, heard: [None; 3] });
+                self.doors.iter_mut().for_each(|d| d.heard = false);
             }
             _ => return,
         }
         self.ask(us);
+        self.try_doors(us);
         let round = self.round.as_ref().expect("just set");
         if round.tries >= DEAF {
             let _ = self.prober.send(Addr { port: PORTS[0], ..us }, self.machine, round.number as u32, NOTHING, ACK, 0);
@@ -212,12 +236,52 @@ impl Pulse {
         }
     }
 
+    /// A port whose backlog is full does not answer an attempt to connect, and nobody else should wait for that. So it is
+    /// sent an acknowledgement of nothing right behind it, on the same way. If only that one is answered, the port listens.
+    fn try_doors(&self, us: Addr) {
+        let Some(round) = &self.round else { return };
+        for door in self.doors.iter().filter(|d| !d.heard) {
+            let to = Addr { port: door.port, ..self.machine };
+            let _ = self.prober.send(Addr { port: PORTS[0], ..us }, to, round.number as u32, 0, SYN, 0);
+            let _ = self.prober.send(Addr { port: PORTS[0], ..us }, to, round.number as u32, nothing(round), ACK, 0);
+        }
+    }
+
+    /// Reads what one of the other ports says. Says so if it listened before and does not any more.
+    fn hear_door(&mut self, said: &Said) -> Option<Verdict> {
+        let door = self.doors.iter_mut().find(|d| d.port == said.from.port)?;
+        (self.answered, self.met) = (Instant::now(), true);
+        if said.syn {
+            let _ = self.prober.send(said.to, said.from, said.next_in, 0, RST, 0);
+        }
+        let round = self.round.as_ref().filter(|_| !door.heard)?;
+        if said.reset && said.next_out == nothing(round) {
+            door.heard = true;
+        } else if said.next_in == (round.number as u32).wrapping_add(1) && (said.reset || said.syn) {
+            door.heard = true;
+            if said.reset && door.open {
+                return Some(Verdict::Closed(door.port));
+            }
+            door.open = said.syn;
+        }
+        None
+    }
+
     /// Reads the answers. Gives the number of a round that is complete, and what it showed.
     pub fn hear(&mut self) -> Option<(u64, Verdict)> {
         while let Some(said) = self.prober.hear() {
-            let Some(i) = PORTS.iter().position(|p| *p == said.to.port).filter(|_| said.from == self.machine) else {
+            let Some(i) = PORTS.iter().position(|p| *p == said.to.port).filter(|_| said.from.ip == self.machine.ip) else {
                 continue;
             };
+            if said.from.port != self.machine.port {
+                if let Some(closed) = self.hear_door(&said) {
+                    return Some((self.over()?, closed));
+                }
+                if let Some(seen) = self.complete() {
+                    return Some(seen);
+                }
+                continue;
+            }
             let now = Instant::now();
             (self.answered, self.met) = (now, true);
             if said.reset && said.next_out == NOTHING {
@@ -229,32 +293,49 @@ impl Pulse {
                 continue;
             };
             if said.reset {
-                return Some((self.over()?, Verdict::Closed));
+                return Some((self.over()?, Verdict::Closed(self.machine.port)));
             }
             if !said.syn {
                 continue;
             }
             let _ = self.prober.send(said.to, said.from, said.next_in, 0, RST, 0);
             r.heard[i].get_or_insert((said.next_out, now));
-            if let [Some(a), Some(b), Some(c)] = r.heard {
-                let verdict = self.kernel.shows([difference(a, b), difference(a, c)], now);
-                self.careful = verdict != Some(Verdict::Same);
-                let number = self.over()?;
-                if let Some(verdict) = verdict {
-                    return Some((number, verdict));
+            if r.heard.contains(&None) {
+                if self.careful {
+                    self.ask(Addr { port: 0, ..said.to });
                 }
-                self.next = now + AGAIN;
-            } else if self.careful {
-                self.ask(Addr { port: 0, ..said.to });
+            } else if let Some(seen) = self.complete() {
+                return Some(seen);
             }
         }
         None
+    }
+
+    /// What the round shows, once all have answered that have to.
+    fn complete(&mut self) -> Option<(u64, Verdict)> {
+        let Some(Round { heard: [Some(a), Some(b), Some(c)], .. }) = self.round else { return None };
+        if self.doors.iter().any(|d| d.open && !d.heard) {
+            return None;
+        }
+        let now = Instant::now();
+        let verdict = self.kernel.shows([difference(a, b), difference(a, c)], now);
+        self.careful = verdict != Some(Verdict::Same);
+        let number = self.over()?;
+        if verdict.is_none() {
+            self.next = now + AGAIN;
+        }
+        verdict.map(|v| (number, v))
     }
 
     fn over(&mut self) -> Option<u64> {
         self.next = Instant::now() + self.every;
         self.round.take().map(|r| r.number)
     }
+}
+
+/// The number of an acknowledgement that belongs to nothing. What answers it says of which round it was.
+fn nothing(round: &Round) -> u32 {
+    NOTHING.wrapping_add(round.number as u32)
 }
 
 fn alike(a: &[u32; 2], b: &[u32; 2]) -> bool {

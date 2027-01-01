@@ -56,6 +56,13 @@ pub struct Config {
     pub inside: Option<Ipv4Addr>,
 }
 
+impl Config {
+    /// The machine's own ports that clients get to.
+    fn ports(&self) -> Vec<u16> {
+        self.listen.iter().map(|(_, port)| *port).collect()
+    }
+}
+
 struct Sock {
     fd: OwnedFd,
     /// By what the process that holds the sockets knows this one, if it does.
@@ -243,8 +250,10 @@ impl Probing {
             }
             let read = heard.iter().map(|s| sys::distance(s.next_in, e.first_out, c.input.end())).max();
             let written = heard.iter().map(|s| sys::distance(s.next_out, e.first_in, c.output.end())).max();
-            let at_least_0 = |n: Option<i128>| n.unwrap_or(0).max(0) as u64;
-            self.answers.insert(id, Answer::Holds { read: at_least_0(read), written: at_least_0(written) });
+            let (read, written) = (read.unwrap_or(0), written.unwrap_or(0));
+            let at_least_0 = |n: i128| n.max(0) as u64;
+            let holds = Answer::Holds { read: at_least_0(read), written: at_least_0(written) };
+            self.answers.insert(id, if is_another(read, written, c.input.end()) { Answer::Unknown } else { holds });
             self.windows.insert(id, said.window);
             self.open.remove(&(said.from, said.to));
         }
@@ -266,6 +275,13 @@ impl Probing {
         }
         false
     }
+}
+
+/// Whether these numbers belong to another connection between the same two ports, which the kernel still remembers. Then
+/// it knows nothing of the one that was asked for. That one begins at 0, or one before it, and the machine cannot have
+/// read more of it than was sent, and its end.
+fn is_another(read: i128, written: i128, sent: u64) -> bool {
+    read < -1 || written < -1 || read > i128::from(sent) + 1
 }
 
 /// Something the machine did that a crash can fake. It counts once the machine was seen to be the
@@ -404,8 +420,7 @@ impl Gate {
         for (i, l) in listeners.iter().enumerate() {
             poll.watch(l.as_raw_fd(), LISTEN | i as u64, libc::EPOLLIN)?;
         }
-        let machine = Addr { ip: config.machine, port: config.listen[0].1 };
-        let mut pulse = Pulse::new(machine, config.inside)?;
+        let mut pulse = Pulse::new(config.machine, &config.ports(), config.inside)?;
         if let Some(by) = kernel {
             pulse.recognise(by);
         }
@@ -696,8 +711,8 @@ impl Gate {
         while let Some((round, verdict)) = self.pulse.hear() {
             match verdict {
                 Verdict::Another => self.doubt("the machine started again and knows nothing of its connections".into()),
-                Verdict::Closed if self.up => self.doubt("nothing listens in the machine any more".into()),
-                Verdict::Closed => {}
+                Verdict::Closed(port) if self.up => self.doubt(format!("nothing listens on port {port} of the machine any more")),
+                Verdict::Closed(_) => {}
                 Verdict::Same if self.suspect.as_ref().is_some_and(|why| why != SILENT) => {}
                 Verdict::Same => {
                     self.suspect = None;
@@ -1361,7 +1376,7 @@ impl Gate {
             return Ok(());
         }
         let known = self.pulse.known();
-        let mut pulse = Pulse::new(Addr { ip: at, port: self.config.listen[0].1 }, self.config.inside).map_err(|e| e.to_string())?;
+        let mut pulse = Pulse::new(at, &self.config.ports(), self.config.inside).map_err(|e| e.to_string())?;
         if let Some(by) = known {
             pulse.recognise(by);
         }

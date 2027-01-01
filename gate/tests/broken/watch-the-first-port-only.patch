@@ -1,0 +1,15 @@
+A program that dies is noticed on every port that clients come to.
+net: side
+
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -259,7 +259,7 @@
+             door.heard = true;
+         } else if said.next_in == (round.number as u32).wrapping_add(1) && (said.reset || said.syn) {
+             door.heard = true;
+-            if said.reset && door.open {
++            if said.reset && door.open && false {
+                 return Some(Verdict::Closed(door.port));
+             }
+             door.open = said.syn;

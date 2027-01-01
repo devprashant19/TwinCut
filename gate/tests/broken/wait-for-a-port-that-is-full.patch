@@ -1,0 +1,14 @@
+Who comes to one port does not wait for another one whose program takes nobody in.
+net: side_stuck
+
+
+--- a/src/pulse.rs
++++ b/src/pulse.rs
+@@ -256,7 +256,6 @@
+         }
+         let round = self.round.as_ref().filter(|_| !door.heard)?;
+         if said.reset && said.next_out == nothing(round) {
+-            door.heard = true;
+         } else if said.next_in == (round.number as u32).wrapping_add(1) && (said.reset || said.syn) {
+             door.heard = true;
+             if said.reset && door.open {
