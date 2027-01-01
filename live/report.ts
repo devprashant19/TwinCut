@@ -107,12 +107,13 @@ const controls = maybe<{ results: Side[] }>("controls");
 
 const tour = read<{ scenes: { lines: { at: number; who: string; text: string }[] }[] }>("tour");
 
-/** Some runs are from before the evidence said it itself. This is what live/install.sh installed at their commits. */
+/** Some runs are from before the evidence said it itself. This is what was installed at their commits. */
 const INSTALLED: Record<string, string> = {
   "349969e667051458c20aa4a1c1dfc671ddbd4e63": "0.1.27",
   "54fe63a9a87a9b122724521bfa2ff7e5fbf5ecd6": "0.1.27",
   "66cb97cd3d43dccc5cfa183c93e2fb2099e73d1d": "0.1.27",
   "f25b96e6dd9b83eb02fce049fc145811f2e82cc6": "0.1.29",
+  "fd7327181491314b56c940e57cd6c2c83cb03370": "0.1.29",
 };
 const virtax = (r: Run) => {
   const version = r.about?.virtax ?? INSTALLED[r.commit];
@@ -256,7 +257,7 @@ Eight clients that never connect again: ${none(gates.verdict)}.`
   : "There is no run yet.";
 
 const separately = separate
-  ? `The containers above share a kernel, a processor and a cable. So we did it again with servers that have nothing in common: runners of GitHub in ${new Set(separate.servers.map((w) => w.place)).size} of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). \`ctl\` has the control node and the storage pool, so every point goes there, and every copy comes from there:
+  ? `The containers above share a kernel, a processor and a cable. So we did it again with servers that share none of these: runners of GitHub in ${new Set(separate.servers.map((w) => w.place)).size} of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). \`ctl\` has the control node and the storage pool, so every point goes there, and every copy comes from there:
 
 ${table(
   ["Server", "Region", "Processor", "Round trip to the others"],

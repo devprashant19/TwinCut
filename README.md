@@ -33,6 +33,7 @@ Eight clients that never connect again write to Redis while we take something aw
 | [The same, 300 times in a row](docs/results.md#killed-in-four-ways) | 300 | 1.6 s | 608,873 | 0 | 0 | 0 | 4.1 s |
 | [The machine, with a second one in step (`--standby`)](docs/results.md#with-a-second-machine) | 4 | 0.7 s | 64,087 | 0 | 0 | 0 | 0.6 s |
 | [The whole worker of the machine, killed or cut off](docs/results.md#the-whole-worker-gone) | 6 | 13.6 s | 269,089 | 0 | 0 | 0 | 14.6 s |
+| [The server of the machine, on servers that are really apart](docs/results.md#on-separate-servers) | 3 | 33.5 s | 1,049 | 0 | 0 | 0 | 39.5 s |
 | *For comparison: the machine, and an ordinary restore of the last point* | 12 |  | 237,773 | 8,185 | 8,185 | 72 | 3.1 s |
 <!-- /summary -->
 

@@ -1,0 +1,205 @@
+{
+  "run": "https://github.com/devprashant19/TwinCut/actions/runs/53068132917",
+  "commit": "fd7327181491314b56c940e57cd6c2c83cb03370",
+  "software": "redis 7.4, nothing on disk",
+  "virtax": "d1c2a2fb533ba4f0",
+  "workers": 3,
+  "dead_after_s": 30,
+  "asked_for": 3,
+  "rounds": [
+    {
+      "how": "cut off from the network",
+      "from": "one",
+      "to": "three",
+      "noticed_ms": 976,
+      "back_ms": 28693,
+      "point_age_ms": 5621,
+      "fed_again": 2444,
+      "compared": 368,
+      "excused": 0,
+      "probe_ms": 36,
+      "replay_ms": 1362,
+      "down_ms": 27685,
+      "took": {
+        "told": 22,
+        "cleared": 21259,
+        "copied": 21259,
+        "started": 26284,
+        "caught_up": 27716
+      },
+      "worker_dead_ms": 22226,
+      "worker_alive_ms": 32237
+    },
+    {
+      "how": "reset at once",
+      "from": "three",
+      "to": "one",
+      "noticed_ms": 1009,
+      "back_ms": 39551,
+      "point_age_ms": 2814,
+      "fed_again": 3995,
+      "compared": 762,
+      "excused": 0,
+      "probe_ms": 120,
+      "replay_ms": 7768,
+      "down_ms": 38484,
+      "took": {
+        "told": 23,
+        "cleared": 26122,
+        "copied": 26122,
+        "started": 30594,
+        "caught_up": 38542
+      },
+      "worker_dead_ms": 27118,
+      "worker_alive_ms": 54146
+    },
+    {
+      "how": "powered off for good",
+      "from": "one",
+      "to": "three",
+      "noticed_ms": 1370,
+      "back_ms": 33501,
+      "point_age_ms": 5311,
+      "fed_again": 2395,
+      "compared": 446,
+      "excused": 0,
+      "probe_ms": 38,
+      "replay_ms": 1309,
+      "down_ms": 32079,
+      "took": {
+        "told": 22,
+        "cleared": 26730,
+        "copied": 26730,
+        "started": 30730,
+        "caught_up": 32131
+      },
+      "worker_dead_ms": 28095
+    }
+  ],
+  "verdict": {
+    "ok": true,
+    "answers": 1158,
+    "acknowledged_writes": 1049,
+    "counted": 478,
+    "lost": 0,
+    "forgotten": 0,
+    "unanswered": 0,
+    "doubled": 0,
+    "connections": 8,
+    "broken": 0,
+    "breaks": 0,
+    "wrong": {},
+    "longest_wait_s": 39.531,
+    "answers_per_second": 8
+  },
+  "servers": [
+    {
+      "name": "ctl",
+      "place": "southcentralus",
+      "hardware": "016a50f2-3a2e-4d0f-b9f7-02834997958b",
+      "boot_id": "f576b794-98f3-44be-8e82-5ee04441d59a",
+      "up_since": "2027-01-01 01:14:07",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "AMD EPYC 9V45 96-Core Processor",
+      "processors": 4,
+      "round_trip_ms": {
+        "one": 54.71,
+        "two": 18.465,
+        "three": 32.615
+      }
+    },
+    {
+      "name": "one",
+      "place": "westus2",
+      "hardware": "4848ab5c-b754-4e21-be81-68daab7ad3ff",
+      "boot_id": "4a0817ac-7e7c-482e-8c9c-37a48a8a66ce",
+      "up_since": "2027-01-01 01:17:26",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "processors": 4,
+      "round_trip_ms": {
+        "ctl": 55.064,
+        "two": 58.575,
+        "three": 59.735
+      }
+    },
+    {
+      "name": "two",
+      "place": "EastUS3",
+      "hardware": "5aa3575e-5832-4ed1-b3c7-a3ba741d3c2a",
+      "boot_id": "05b9df8b-445d-4a76-8aa4-9dceebc0583e",
+      "up_since": "2027-01-01 01:07:48",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "processors": 4,
+      "round_trip_ms": {
+        "ctl": 18.645,
+        "one": 58.487,
+        "three": 16.885
+      }
+    },
+    {
+      "name": "three",
+      "place": "eastus",
+      "hardware": "f1fa6215-43b7-42fa-b17a-2d830e84e28b",
+      "boot_id": "5a9fef4c-6025-4944-8518-8b881f3f25f8",
+      "up_since": "2027-01-01 01:18:04",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "Intel(R) Xeon(R) 6973P-C",
+      "processors": 4,
+      "round_trip_ms": {
+        "ctl": 32.708,
+        "one": 59.938,
+        "two": 16.255
+      }
+    }
+  ],
+  "servers_afterwards": [
+    {
+      "name": "ctl",
+      "place": "southcentralus",
+      "hardware": "016a50f2-3a2e-4d0f-b9f7-02834997958b",
+      "boot_id": "f576b794-98f3-44be-8e82-5ee04441d59a",
+      "up_since": "2027-01-01 01:14:07",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "AMD EPYC 9V45 96-Core Processor",
+      "processors": 4,
+      "round_trip_ms": {
+        "two": 18.44,
+        "three": 32.656
+      }
+    },
+    {
+      "name": "one",
+      "gone": true
+    },
+    {
+      "name": "two",
+      "place": "EastUS3",
+      "hardware": "5aa3575e-5832-4ed1-b3c7-a3ba741d3c2a",
+      "boot_id": "05b9df8b-445d-4a76-8aa4-9dceebc0583e",
+      "up_since": "2027-01-01 01:07:48",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "processors": 4,
+      "round_trip_ms": {
+        "ctl": 18.572,
+        "three": 16.315
+      }
+    },
+    {
+      "name": "three",
+      "place": "eastus",
+      "hardware": "f1fa6215-43b7-42fa-b17a-2d830e84e28b",
+      "boot_id": "8785b52f-4474-4a94-bec5-c16843644b5a",
+      "up_since": "2027-01-01 01:24:33",
+      "kernel": "7.0.0-1024-azure",
+      "processor": "Intel(R) Xeon(R) 6973P-C",
+      "processors": 4,
+      "round_trip_ms": {
+        "ctl": 32.65,
+        "two": 16.36
+      }
+    }
+  ]
+}

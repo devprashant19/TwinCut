@@ -3,7 +3,7 @@
 Everything here happened on real Virtax. The clients know an address and nothing else. They ask, write down what they are told and when, and connect again only where it says so.
 
 <!-- from -->
-The figures come from the runs [52934326880](https://github.com/devprashant19/TwinCut/actions/runs/52934326880), [53029865158](https://github.com/devprashant19/TwinCut/actions/runs/53029865158), [52934365828](https://github.com/devprashant19/TwinCut/actions/runs/52934365828), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 and 0.1.29 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. These runs are from before the histories were kept, so nobody can judge them again from here. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
+The figures come from the runs [52934326880](https://github.com/devprashant19/TwinCut/actions/runs/52934326880), [53029865158](https://github.com/devprashant19/TwinCut/actions/runs/53029865158), [52934365828](https://github.com/devprashant19/TwinCut/actions/runs/52934365828), [53068132917](https://github.com/devprashant19/TwinCut/actions/runs/53068132917), [52902207051](https://github.com/devprashant19/TwinCut/actions/runs/52902207051), [52941162649](https://github.com/devprashant19/TwinCut/actions/runs/52941162649) on GitHub's servers, where Virtax 0.1.27 and 0.1.29 was installed for each. What the Redis clients wrote down was judged by [`proof/check.py`](../proof/check.py), which shares no code with the rest. These runs are from before the histories were kept, so nobody can judge them again from here. [`live/report.ts`](../live/report.ts) writes the figures from the files in [`evidence/live`](../evidence/live), and CI fails when they differ.
 <!-- /from -->
 
 - [Killed in four ways](#killed-in-four-ways)
@@ -98,7 +98,24 @@ There is no run yet.
 ## On separate servers
 
 <!-- apart -->
-There is no run yet.
+The containers above share a kernel, a processor and a cable. So we did it again with servers that share none of these: runners of GitHub in 4 of its regions, each with a kernel of its own, in an encrypted network that the run makes for itself ([how](../live/servers.sh)). `ctl` has the control node and the storage pool, so every point goes there, and every copy comes from there:
+
+| Server | Region | Processor | Round trip to the others |
+| --- | --- | --- | --- |
+| ctl | southcentralus | AMD EPYC 9V45 96-Core Processor | one 55 ms, two 18 ms, three 33 ms |
+| one | westus2 | INTEL(R) XEON(R) PLATINUM 8573C | ctl 55 ms, two 59 ms, three 60 ms |
+| two | EastUS3 | INTEL(R) XEON(R) PLATINUM 8573C | ctl 19 ms, one 58 ms, three 17 ms |
+| three | eastus | Intel(R) Xeon(R) 6973P-C | ctl 33 ms, one 60 ms, two 16 ms |
+
+Virtax calls a server dead after 30 s here, as it does unless you say otherwise. We took the server away that the machine was on:
+
+| What happened to the server | The machine was on | It came back on | after | from a point that was |
+| --- | --- | --- | ---: | ---: |
+| cut off from the network | one | three | 28.7 s | 5.6 s old |
+| reset at once | three | one | 39.6 s | 2.8 s old |
+| powered off for good | one | three | 33.5 s | 5.3 s old |
+
+Eight clients that never connect again: 1,049 writes told, 0 gone, 0 doubled, 0 connections broken.
 <!-- /apart -->
 
 ## Parts of TwinCut killed
