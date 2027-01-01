@@ -33,7 +33,9 @@ It prints an address, and clients connect there. It goes on to say when a point 
 pnpm twincut keep redis --port 6379 --in-place
 ```
 
-`pnpm twincut unkeep redis` gives the address back.
+Name every port at which clients are connected, or it does not begin. Those that connect later seem to come from 192.0.0.8, so software that lets clients in by their address has to let that one in.
+
+`pnpm twincut unkeep redis` gives the address back. Connections break then, and nothing that clients were told is lost.
 
 ## Another moment
 

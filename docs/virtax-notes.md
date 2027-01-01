@@ -44,7 +44,7 @@ A machine made from a point gets a new address when the network gives it one. Th
 
 `machine.exec` right after a machine started from a point sometimes fails, while the network answers already.
 
-*What TwinCut does:* nothing on the way to the clients goes through `exec`. Where the tests use it, they ask with `true` first.
+*What TwinCut does:* what a copy has to be told before it may speak goes through `exec`, and is tried again for five seconds. Where the tests use it, they ask with `true` first.
 
 ## 7. A forced stop can meet a machine that is just starting over
 
@@ -86,7 +86,7 @@ A disk from an image is made by the first worker by name, also when that one is 
 
 For the moment in which a point is marked, a machine is `paused`, and `machine.exec` is refused: `wrong-phase`, with `phase: 'paused'`. With a point every few seconds, a program that looks into its machines from time to time meets that sooner or later. We did in [this run](https://github.com/devprashant19/TwinCut/actions/runs/53080212032). Nothing of the command has been done then, and the answer says so well enough to ask again.
 
-*What TwinCut does:* the keeper needs no command in the machine that it protects. Its tests wait 200 ms and ask again.
+*What TwinCut does:* the keeper needs no command in the machine that it protects, except to halt it when a gate [steps in](how-it-works.md#stepping-in-front-of-a-machine-in-use) or goes away again. It asks again for five seconds then. Its tests wait 200 ms and ask again.
 
 *What would help:* `exec` that waits for the end of such a moment by itself, since the machine was not paused by anyone who would end it.
 
