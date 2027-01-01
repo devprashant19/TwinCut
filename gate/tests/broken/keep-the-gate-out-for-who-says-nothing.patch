@@ -1,0 +1,16 @@
+When too many call the mirror, the one that waits for longest has to go, not the one that comes.
+net: silent_callers
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -284,7 +284,9 @@
+             && let Some(first) = self.here.iter().position(|(_, ip)| !same || *ip == from)
+             && let Some((one, _)) = self.here.remove(first)
+         {
+-            let _ = one.shutdown(Shutdown::Both);
++            self.here.insert(first, (one, from));
++            let _ = stream.shutdown(Shutdown::Both);
++            return;
+         }
+         self.here.push_back((stream.clone(), from));
+     }

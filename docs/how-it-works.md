@@ -265,7 +265,7 @@ With `--mirror`, a small machine on another worker takes the log as it is writte
 
 **A new machine at an old address has to be silent.** Its kernel knows none of the clients and would answer the next byte of each with a reset. The same device prevents that, since what no gate reads there goes nowhere. It has to be so from the moment that the machine has the address. The next gate is therefore made from a point of the first gate's machine, taken when its kernel was silent already and no gate had run on it.
 
-**There is one gate.** The mirror takes the log of one gate only. Whoever wants to be the next one asks it for the log, and from then on it takes nothing from the one before. That one can then not pass anything on either, also if it was only cut off and not dead. When it reaches the mirror again it is told so, and ends.
+**There is one gate.** The mirror takes the log of one gate only. Whoever wants to be the next one asks it for the log, and from then on it takes nothing from the one before. That one can then not pass anything on either, also if it was only cut off and not dead. When it reaches the mirror again it is told so. It is `fenced` then: it says nothing to anybody any more, not even that something arrived. If there is another gate, the keeper removes this one. If there is none, somebody who has the key took the log and did not go on with it. Then the keeper gives this gate another mirror, and it goes on. That is safe, since clients know one address, one machine has it at a time, and this is the one. So nobody was told anything that its own log does not have.
 
 **When the mirror is lost, clients wait**, since the gate cannot keep its promise. The keeper gives the mirror three seconds. Then it takes the mirror's label away and tells the gate to go on alone. The order matters: the next gate is made only from a mirror with that label, so none ever begins with a log that lacks what the last one said alone. After that the keeper makes another mirror. It gets the whole log first, and clients wait for that too. As long as there is no mirror, connections break when the gate's machine is lost. When there is one again, the kernel may have told a client in between that something arrived which the gate has not read yet. If the machine is lost at just that moment, that client's connection is broken, and no other.
 
@@ -301,6 +301,29 @@ It tries the newest point, then the older ones, then the newest one again at the
 
 That lasts. The reason is written down on the gate's machine, `twincut status` shows it, and no keeper tries the same points again, however often it is started. The keepers in the cluster stay there and wait for what somebody decides. `keep --try-again` tries all points once more, `rewind` goes back to before a request, and `start-over` restores the newest point the ordinary way.
 
+## Who may talk to what
+
+The gate, its mirror and the machine are in the network that the machine was in from the start, and TwinCut puts no wall around them. What each of them takes, and from whom:
+
+| | Who can reach it | What it asks for |
+| --- | --- | --- |
+| The gate's ports | Everybody in the network | Nothing. Passwords and TLS are between the client and the machine, as before |
+| The machine's own ports | Everybody in the network, past the gate | The same. The log has nothing of what is said there, so no client should go there |
+| The mirror, port 7000 | Everybody in the network | The key of this gate, within a second |
+| The gate's commands | Whoever may run something in the gate's machine | The key to the cluster's API |
+
+**The key of a gate and its mirror** is 32 random bytes that the keeper makes with the gate. It is in a file that only root can read, on the machines of the gate and of the mirror, and in the point that the next gate is made from. It is not in any label, event, log or command line. Whoever has the key to the cluster's API can read it there, and could do everything else as well.
+
+Both have to prove that they have it before anything of the log is said ([`mirror.rs`](../gate/src/mirror.rs)). Each thinks of 32 random bytes, and the other one answers with an HMAC-SHA-256 of both, of the address that was called, and of which of the two it is. So an answer that somebody heard is good for no other time, place or side. Every message after that has an HMAC too, with a key that both make from the same numbers, over how many there were before and what it says. Where one does not fit, the connection ends and the gate calls again. A stranger is told nothing, is not the next gate, and does not make the gate a former one.
+
+At most 32 callers can be at it at once, and four from one address. When one more comes, the one that has been at it for longest has to go. A gate needs a few milliseconds, so whoever calls and says nothing keeps no gate out.
+
+**What the key does not do:**
+
+- It hides nothing. The log is in clear text on the disks of the gate and of the mirror, and on the way between their workers, with all that clients and the machine say to each other. Where clients use TLS up to the machine, the log has what they sent, and that is encrypted. For the rest it takes a network between the workers that is, and disks that are.
+- Whoever can hold up or drop what is between the gate and the mirror can still make clients wait, until the keeper has the gate go on without a mirror.
+- A gate that was made before there was such a key has none, and gets no other mirror. The keeper says so, and `unkeep` and `keep` make a new gate.
+
 ## How this is tested
 
 - [`model.rs`](../gate/tests/model.rs) runs the decisions against a simulated world: a server with shared state, clients, a payment service, points at any moment, deaths at any moment, requests that kill the server, and others that wait for something that never comes. It keeps its own books of what each client was told. `SEEDS=5000 cargo test --release` runs more of it.
@@ -308,7 +331,7 @@ That lasts. The reason is written down on the gate's machine, `twincut status` s
 - [`run.py`](../gate/tests/net/run.py) runs the program with real sockets in network namespaces. The stand-in for a machine can save its memory and connections and start again from them.
 - [`broken/`](../gate/tests/broken) has a small patch for each rule of the gate that breaks this rule and no other. [`try.py`](../gate/tests/broken/try.py) puts each into a copy of the gate, runs the tests above, and says which of them noticed. One that nobody notices is a hole in the tests, and fails the build.
 - [`live/`](../live) does it on Virtax with Redis, Postgres and Node.js, and kills machines in four ways: kernel panic, reset, the hypervisor's process killed, the machine removed. A run fails when a client was told something wrong, when it waited for longer than the limit that is saved with the figures, and with strict turns also when the newest point was refused and an older one had to do.
-- [`live/workers.ts`](../live/workers.ts) does it on a cluster of three workers, each a container on one server, and takes away the one that the machine is on: it is killed, or it is cut off, lives on and comes back. [`live/gates.ts`](../live/gates.ts) takes away the one that the gate is on. [`live/gate-worker.ts`](../live/gate-worker.ts) does that where nothing mirrors the log, so that connections break. In [`live/inside.ts`](../live/inside.ts) the keepers run in the cluster too, and two workers are lost in turn with whatever is on them.
+- [`live/workers.ts`](../live/workers.ts) does it on a cluster of three workers, each a container on one server, and takes away the one that the machine is on: it is killed, or it is cut off, lives on and comes back. [`live/gates.ts`](../live/gates.ts) takes away the one that the gate is on, while a [stranger](../live/stranger.py) in the same network asks the mirror for the log. [`live/gate-worker.ts`](../live/gate-worker.ts) does that where nothing mirrors the log, so that connections break. In [`live/inside.ts`](../live/inside.ts) the keepers run in the cluster too, and two workers are lost in turn with whatever is on them.
 - [`servers.yml`](../.github/workflows/servers.yml) does the same on servers that are really apart. Each is a runner of its own at GitHub, and they join an encrypted network that the run makes for itself ([`link.py`](../live/link.py)). The machine's server is cut off and comes back, then the gate's, and last the one that has both is powered off for good.
 - [`live/heal.ts`](../live/heal.ts) changes a value from a shell in the machine while clients write, looks for it with `audit`, undoes it with `heal`, and lets the same judge read what the clients were told. In the end a client reads the changed value first, and then `heal` has to refuse.
 - [`try.yml`](../.github/workflows/try.yml) is for trying it in a fork, with one click. It tells on the page of the run what happened, and leaves what the clients wrote down for anyone to judge.

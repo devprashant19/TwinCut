@@ -1,5 +1,5 @@
 import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
-import { diskFor, Gate, GATE_FOR, hasEnded, HOME, IMAGE, netOf, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
+import { diskFor, Gate, GATE_FOR, hasEnded, HOME, IMAGE, KEY, netOf, SEED_FOR, workerIsDead, type GateStatus } from "./gate.js";
 import { place } from "./place.js";
 import { makeCopy, removeMachine, sweepDisks, type Choose } from "./seat.js";
 
@@ -59,6 +59,11 @@ export class Mirror {
   async tend(gate: Gate, { mirror }: GateStatus, keeper: string): Promise<void> {
     if (!mirror || !gate.mirrored) return;
     if (this.left) await this.sweep();
+    if (mirror === "fenced" && (await this.hasAnother(gate))) {
+      // That one has the log and goes on with it. The keeper finds it once this one is gone.
+      await removeMachine(this.client, gate.machine.id, "all");
+      return;
+    }
     const machine = await theMirror(this.client, this.name);
     if (mirror === "alone") {
       if (machine) await this.spend(machine);
@@ -73,6 +78,14 @@ export class Mirror {
     this.complain(why);
   }
 
+  /** Whether there is a machine for another gate than this one. */
+  private async hasAnother(gate: Gate): Promise<boolean> {
+    for (const machine of await this.client.machine.list({ labels: { [GATE_FOR]: this.name } })) {
+      if (machine.kind === "oci" && machine.id !== gate.machine.id && !(await Gate.of(this.client, machine).gone())) return true;
+    }
+    return false;
+  }
+
   private complain(why: string): void {
     if (why !== this.why) this.tell({ what: "no-mirror", why });
     this.why = why;
@@ -80,6 +93,11 @@ export class Mirror {
 
   /** Says why the gate has to go on without this one, if it has to. */
   private async trouble(gate: Gate, mirror: string, machine: OciMachine | undefined): Promise<string | undefined> {
+    // Somebody who has the key took the log, and the mirror takes no more from this gate. But clients speak to the gate's
+    // address, which one machine has at a time, and a gate is made only under its label. This one has the address, and
+    // there is no other with the label. So nobody was told anything that is not in this gate's own log, and it can go on.
+    // The mirror goes first, as always: what it has is of no use any more.
+    if (mirror === "fenced") return "another gate took the log from the mirror and is not there any more";
     if (!machine) return "the mirror's machine was removed";
     if (hasEnded(machine)) return "the mirror's machine stopped";
     if (await workerIsDead(this.client, machine)) return "the mirror's worker is gone";
@@ -108,6 +126,10 @@ export class Mirror {
     this.next = Date.now() + AGAIN_MS;
     const on = await this.elsewhere(gate);
     if (!on) return this.complain("there is no other worker with room for the mirror");
+    const { fs } = client.machine;
+    const key = await fs.read(gate.machine, KEY).catch((error: unknown) => String(error));
+    // A gate from before there were keys has none, and needs to be made anew.
+    if (typeof key === "string") return this.complain(`the key for the mirror is not on the gate's machine: ${key}`);
     const labels = { [MIRROR_FOR]: name };
     this.left = true;
     const from = await diskFor(client, name, IMAGE, { name: `${name}-mirror`, labels });
@@ -120,15 +142,15 @@ export class Mirror {
         cpus: 1,
         memory: MEMORY,
         command: ["sh", "-c"],
-        args: [`while :; do [ -e ${HOME}/gate ] && ${HOME}/gate mirror --listen 0.0.0.0:${PORT} --log ${HOME}/log >>${HOME}/out 2>&1; sleep 0.1; done`],
+        args: [`while :; do [ -e ${HOME}/gate ] && ${HOME}/gate mirror --listen 0.0.0.0:${PORT} --log ${HOME}/log --key ${KEY} >>${HOME}/out 2>&1; sleep 0.1; done`],
         devices: [client.machine.device.net({ name: "eth0", network: netOf(gate.machine).network })],
       },
       WAIT,
     );
     if (!("arrived" in made) || made.arrived.kind !== "oci") throw new Error("the mirror's machine did not start");
     const machine = made.arrived;
-    const { fs } = client.machine;
     await fs.mkdir(machine, HOME);
+    await fs.write(machine, KEY, key, { mode: 0o600 });
     await fs.write(machine, `${HOME}/gate.new`, await fs.read(gate.machine, `${HOME}/gate`), { mode: 0o755 });
     await fs.rename(machine, `${HOME}/gate.new`, `${HOME}/gate`);
     // From the next command on, clients wait for it.

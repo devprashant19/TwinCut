@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { failed, type Arrival, type Client, type Egress, type Machine, type NetState, type NetworkId, type NodeName, type OciImage, type OciMachine, type OciPoint, type OciResume } from "virtax";
 
 /** Labels tie everything to the machine it is for, so that the cluster itself holds all there is to know. */
@@ -21,6 +22,12 @@ const MIRRORED = "twincut-mirrored";
 export const SEED_FOR = "twincut-seed";
 
 export const HOME = "/twincut";
+
+/**
+ * In the gate's machine and the mirror's: what proves to each that the other one is what it says. It is in the point that
+ * the next gate is made from as well, and nowhere else. Whoever can read files there through the cluster has it too.
+ */
+export const KEY = `${HOME}/key`;
 export const IMAGE = "docker.io/library/alpine:3.20";
 
 export type GateState = "live" | "suspect" | "lost" | "probing" | "replaying" | "refused";
@@ -379,11 +386,12 @@ export class Gate {
     await this.keep(kept);
     await fs.write(this.machine, `${HOME}/words.json`, JSON.stringify(words));
     await fs.write(this.machine, `${HOME}/gate`, options.program, { mode: 0o755 });
+    if (options.mirror) await fs.write(this.machine, KEY, randomBytes(32), { mode: 0o600 });
     const lines = [
       // One that begins with a mirror goes on with the log that is there.
       ...(options.mirror ? [`mirror=$(cat ${HOME}/mirror)`, `[ -e ${HOME}/log ] || [ $mirror != none ] && again=--resume`] : [`[ -e ${HOME}/log ] && again=--resume`]),
       ...(stepsIn ? [`[ "$again" ] || again="--met ${MET}"`] : []),
-      `exec ${run}${options.mirror ? " --mirror $mirror" : ""} $again`,
+      `exec ${run}${options.mirror ? ` --key ${KEY} --mirror $mirror` : ""} $again`,
     ];
     await fs.write(this.machine, `${HOME}/run.new`, `${lines.join("\n")}\n`);
     if (!options.mirror && !stepsIn) return;

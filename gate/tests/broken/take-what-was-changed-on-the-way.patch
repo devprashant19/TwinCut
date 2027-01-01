@@ -1,0 +1,13 @@
+What was changed or added between a gate and its mirror is not taken.
+net: forged
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -136,7 +136,6 @@
+             let Some(rest) = came[at + 4..].get(..body + key::LONG) else { break };
+             let (body, proof) = rest.split_at(body);
+             if !key::is_same(&self.prove(long, body), proof) {
+-                return Err(Error::other("a message is not what the other side said"));
+             }
+             each(body);
+             at += AROUND + body.len();

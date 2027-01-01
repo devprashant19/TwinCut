@@ -1,0 +1,15 @@
+A gate whose mirror has another one stays and says so, for the keeper to decide.
+net: only_one
+
+--- a/src/io/mirror.rs
++++ b/src/io/mirror.rs
+@@ -69,6 +69,9 @@
+             Shape::Whole if !self.open => self.hear_kernel()?,
+             Shape::Whole | Shape::Behind => {}
+             Shape::Fenced | Shape::Away => {
++                if shape == Shape::Fenced {
++                    return Err(std::io::Error::other("another gate has taken over"));
++                }
+                 if shape == Shape::Fenced && self.open {
+                     // Somebody who has the key took the log, and may speak to everyone here by now. So not even the kernel
+                     // is heard any more. What to do about it only the keeper knows: see `mirror.ts`.

@@ -1,0 +1,12 @@
+Each message between a gate and its mirror is good once, in its own place.
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -113,7 +113,6 @@
+ impl Line {
+     fn prove(&mut self, long: &[u8], body: &[u8]) -> Proof {
+         let before = self.count.to_le_bytes();
+-        self.count += 1;
+         self.key.prove(&[&before, long, body])
+     }
+ 

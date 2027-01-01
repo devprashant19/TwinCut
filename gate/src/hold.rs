@@ -10,6 +10,7 @@
 
 use crate::io::{Config, Gate};
 use crate::journal::{self, Entry};
+use crate::key::Key;
 use crate::sys::{self, Addr, Words};
 use crate::{met, mirror, tun};
 use std::io::{Error, ErrorKind, Result};
@@ -186,7 +187,7 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
     once_free(|| sys::take(&taken)).map_err(|e| format!("twincut-gate: {}: another gate writes it: {e}", log.display()))?;
     let Given { control, listeners, mut held, tun, .. } = Given::new(&config).map_err(failed)?;
     if config.resume {
-        fetch(&log, config.mirror.flatten()).map_err(failed)?;
+        fetch(&log, config.mirror.flatten(), config.key.as_ref()).map_err(failed)?;
     } else {
         // A gate that dies before it wrote anything would find what another one left here.
         let _ = std::fs::remove_file(&log);
@@ -230,7 +231,7 @@ pub fn run(mut config: Config) -> std::result::Result<(), String> {
 
 /// Finds the log to go on from. The one here has everything, unless this machine itself was lost since: then its end may
 /// be missing, and a mirror has it. A gate on another machine finds none here, and `mirror` says where it is.
-fn fetch(log: &Path, mirror: Option<Addr>) -> Result<()> {
+fn fetch(log: &Path, mirror: Option<Addr>, key: Option<&Key>) -> Result<()> {
     let (boot, written) = (mirror::boot()?, log.with_extension("boot"));
     if log.exists() && std::fs::read_to_string(&written).is_ok_and(|at| at == boot) {
         return Ok(());
@@ -247,7 +248,8 @@ fn fetch(log: &Path, mirror: Option<Addr>) -> Result<()> {
     }
     if let Some(at) = from {
         // It has all that anyone was told, and the gate before this one can tell nobody anything more.
-        let gate = mirror::take_over(at, log)?;
+        let key = key.ok_or_else(|| Error::other(mirror::NO_KEY))?;
+        let gate = mirror::take_over(at, key, log)?;
         journal::append(log, Entry::Mirror { at: Some((at, gate, true)) })?;
     }
     Ok(())

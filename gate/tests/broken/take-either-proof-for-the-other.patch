@@ -1,0 +1,13 @@
+What proves that one is the mirror does not prove that one is the gate.
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -72,7 +72,7 @@
+ // --- What goes between them ---
+ 
+ /// What a proof is for, and a key made in the same way. So nobody gets far by saying to one what the other one said.
+-const GATE: &[u8] = b"this is the gate";
++const GATE: &[u8] = MIRROR;
+ const MIRROR: &[u8] = b"this is the mirror";
+ const FROM_GATE: &[u8] = b"what the gate says";
+ const FROM_MIRROR: &[u8] = b"what the mirror says";

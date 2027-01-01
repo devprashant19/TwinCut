@@ -716,14 +716,6 @@ pub fn send_whole(fd: RawFd, to: Ipv4Addr, packet: &[u8]) -> Result<()> {
     if n < 0 { Err(Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Sends what a file holds from `at` on, and says how much of that the kernel took.
-pub fn send_file(fd: RawFd, file: &std::fs::File, at: u64, long: usize) -> Result<usize> {
-    let mut at = at as i64;
-    // SAFETY: `at` outlives the call.
-    let n = unsafe { libc::sendfile(fd, file.as_raw_fd(), &mut at, long) };
-    if n < 0 { Err(Error::last_os_error()) } else { Ok(n as usize) }
-}
-
 /// Brings to the disk what files there are beside this one.
 pub fn sync_dir(path: &std::path::Path) -> Result<()> {
     path.parent().filter(|d| !d.as_os_str().is_empty()).map_or(Ok(()), |dir| std::fs::File::open(dir)?.sync_all())

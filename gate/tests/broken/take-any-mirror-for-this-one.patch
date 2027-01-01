@@ -1,0 +1,13 @@
+A proof is for the address that was called, for another mirror may have the same key.
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -87,7 +87,7 @@
+ 
+ impl<'a> Greeting<'a> {
+     fn new(key: &'a Key, called: Addr, gate: &[u8], mirror: &[u8]) -> Self {
+-        Self { key, about: [&called.ip.octets(), &called.port.to_be_bytes()[..], gate, mirror].concat() }
++        Self { key, about: [&called.ip.octets(), gate, mirror].concat() }
+     }
+ 
+     fn prove(&self, what: &[u8]) -> Proof {

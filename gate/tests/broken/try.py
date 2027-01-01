@@ -62,7 +62,7 @@ def by_net(tests):
 def on_tcp(names, by):
     with tempfile.TemporaryFile("w+") as out:
         gate = f"GATE={TARGET}/release/twincut-gate"
-        run = subprocess.Popen(["timeout", "-k", "5", "300", *by, "env", gate, "python3", os.path.abspath(HERE + "/../net/run.py"), *names], stdout=out, stderr=out, start_new_session=True)
+        run = subprocess.Popen(["timeout", "-k", "5", "450", *by, "env", gate, "python3", os.path.abspath(HERE + "/../net/run.py"), *names], stdout=out, stderr=out, start_new_session=True)
         run.wait()
         # A broken gate may outlive its test.
         try: os.killpg(run.pid, signal.SIGKILL)

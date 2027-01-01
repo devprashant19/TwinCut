@@ -2078,9 +2078,83 @@ describe("keeper", () => {
       await during(await protect(), () => until(() => named("mirrored").length === 1));
       const [door, mirror] = [(await theGate())!, (await theMirror())!];
       expect([door.on, mirror.on, gate.mirrorAt]).toEqual(["worker-2", "worker-1", `${address(mirror)}:7000`]);
-      expect(seeds).toEqual([["/twincut/kept.json", "/twincut/words.json", "/twincut/gate", "/twincut/run.new", door.id]]);
+      expect(seeds).toEqual([["/twincut/kept.json", "/twincut/words.json", "/twincut/gate", "/twincut/key", "/twincut/run.new", door.id]]);
       expect(cloud.files(mirror.id).has("/twincut/gate")).toBe(true);
-      expect(text(cloud.files(door.id), "/twincut/run")).toMatch(/^mirror=.*\n.*--resume\nexec .* --mirror \$mirror \$again\n$/);
+      expect(text(cloud.files(door.id), "/twincut/run")).toMatch(/^mirror=.*\n.*--resume\nexec .* --key \/twincut\/key --mirror \$mirror \$again\n$/);
+    });
+
+    it("gives the gate, its mirror, and all that come after them one key, and says it nowhere else", async () => {
+      anotherWorker("worker-3");
+      const key = (m?: { id: string }) => Buffer.from(cloud.files(m!.id).get("/twincut/key")?.bytes ?? []);
+      const keeper = await protect();
+      const first = key(await theGate());
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        expect([first.length, key(await theMirror())]).toEqual([32, first]);
+        await client.machine.stop((await theMirror())!, { force: true, wait: true });
+        await until(() => named("mirrored").length === 2);
+        expect(key(await theMirror())).toEqual(first);
+        await loseWorker("worker-2");
+        await until(() => named("recovered").length === 1);
+        expect(key(await theGate())).toEqual(first);
+      });
+      expect(cloud.files((await theMirror())!.id).get("/twincut/key")!.mode! & 0o777).toBe(0o600);
+      const said = JSON.stringify([events, gate.heard, await client.machine.list(), await client.point.list(), await client.disk.list()]);
+      for (const as of ["hex", "base64", "base64url", "latin1"] as const) expect(said).not.toContain(first.toString(as));
+      await unprotect(client, "redis");
+      await protect();
+      expect(key(await theGate())).not.toEqual(first);
+    });
+
+    it("goes on with a gate that was made without a key, and says why it gets no mirror", async () => {
+      const keeper = await protect();
+      const files = cloud.files((await theGate())!.id);
+      const made = await keeper.gate.made();
+      files.delete("/twincut/key");
+      files.set("/twincut/run", { type: "ENTRY_TYPE_FILE", bytes: Buffer.from(text(files, "/twincut/run").replace(" --key /twincut/key", "")) });
+      const next = await Keeper.resume(client, "redis", options);
+      // Nobody can ask for a key, so its absence is nothing that differs.
+      expect(await next.gate.made()).toEqual(made);
+      await during(next, async () => {
+        await until(() => named("no-mirror").length === 1);
+        await client.machine.stop((await kept())!, { force: true, wait: true });
+        await until(() => named("recovered").length === 1);
+      });
+      expect(named("no-mirror")[0]!.why).toMatch(/^the key for the mirror is not on the gate's machine: /);
+      expect([await theMirror(), gate.mirror]).toEqual([undefined, "alone"]);
+    });
+
+    it("has another mirror when somebody took the log and no other gate is there", async () => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        const [door, old] = [(await theGate())!.id, (await theMirror())!.id];
+        gate.mirror = "fenced";
+        await until(() => named("mirrored").length === 2);
+        expect([(await theGate())!.id, (await theMirror())!.id === old, await count(MIRROR_FOR)]).toEqual([door, false, 1]);
+      });
+      // The fake gate complains if the old mirror is still there when it is told to go on without one.
+      expect(gate.heard.filter((h) => h.startsWith("mirror"))).toEqual([expect.stringMatching(/^mirror 10/), "mirror none", expect.stringMatching(/^mirror 10/)]);
+      expect(named("no-mirror")).toMatchObject([{ why: "another gate took the log from the mirror and is not there any more" }]);
+      expect(named("gate-lost")).toEqual([]);
+    });
+
+    it("takes a gate away when another one goes on with its log", async () => {
+      const keeper = await protect();
+      await during(keeper, async () => {
+        await until(() => named("mirrored").length === 1);
+        const old = (await theGate())!;
+        const { arrived: next } = (await client.machine.create(
+          { name: "redis-gate", labels: old.labels!, on: old.on, from: await client.image.oci("docker.io/library/alpine:3.20"), devices: [client.machine.device.net({ network: net })] },
+          { wait: true },
+        )) as unknown as { arrived: OciMachine };
+        for (const [path, entry] of cloud.files(old.id)) cloud.files(next.id).set(path, entry);
+        cloud.files(next.id).set("/twincut/mirror", { type: "ENTRY_TYPE_FILE", bytes: Buffer.from(gate.mirrorAt) });
+        gate.mirror = "fenced";
+        await until(() => named("recovered").length === 1);
+        expect([keeper.gate.machine.id, (await client.machine.list({ labels: { [GATE_FOR]: "redis" } })).map((m) => m.id)]).toEqual([next.id, [next.id]]);
+      });
+      expect(events.map((e) => e.what).filter((what) => /gate|mirror|given/.test(what))).toEqual(["mirrored", "gate-lost", "gate-back"]);
     });
 
     it("makes another gate at the same address when the gate's worker is gone, and brings the machine back", async () => {

@@ -86,7 +86,7 @@ def let_go(l):
     halt(l, 20); sh(f"ip netns exec first {GATE} go-on"); assert hear(talk("INCR", "n", s=s)) == b":2\r\n"; return f"{len(a['met'])} were open; {t.end()}"
 def then_gate(l):
     "a gate that stepped in is lost with its machine, and the one behind it at the same moment: another one goes on with the connections that are older than any gate"
-    in_use(l); Mirror(l); l.flags = (*l.flags, "--mirror", AT); t = Traffic(l, 8, pays=False); old = called_from("10.77.0.1"); hear(talk("INCR", "old", s=old)); time.sleep(1); t.may_break = len(step_in(l)["passing"]); until(l, mirror="whole"); p = l.point(); time.sleep(.5); dies(l); time.sleep(.5)
+    in_use(l); m = Mirror(l); l.flags = (*l.flags, "--key", m.key, "--mirror", AT); t = Traffic(l, 8, pays=False); old = called_from("10.77.0.1"); hear(talk("INCR", "old", s=old)); time.sleep(1); t.may_break = len(step_in(l)["passing"]); until(l, mirror="whole"); p = l.point(); time.sleep(.5); dies(l); time.sleep(.5)
     house_burns(l); machine_goes(l); new_house(l); s = l.recover(p); assert s["state"] == "live", s; assert hear(talk("INCR", "old", s=old)) == b":2\r\n"
     return t.end()
 def breaks(s, seconds=5):

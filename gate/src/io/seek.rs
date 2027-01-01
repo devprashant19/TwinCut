@@ -58,7 +58,12 @@ impl Gate {
 
     /// Asks again, or gives up on those who said nothing for as long as anyone may.
     pub(super) fn ask_far(&mut self) -> std::io::Result<()> {
+        let may = self.may_call_far();
         let Some(s) = &mut self.seeking else { return Ok(()) };
+        if !may {
+            s.began = Instant::now();
+            return Ok(());
+        }
         if s.open.is_empty() {
             self.seeking = None;
             return Ok(());
@@ -83,7 +88,11 @@ impl Gate {
     }
 
     pub(super) fn hear_far(&mut self) -> std::io::Result<()> {
+        let may = self.may_call_far();
         while let Some(said) = self.seeking.as_ref().and_then(|s| s.prober.hear()) {
+            if !may {
+                continue;
+            }
             let s = self.seeking.as_mut().expect("just seen");
             let pair = (said.from, said.to);
             let Some(sought) = s.open.get_mut(&pair) else { continue };

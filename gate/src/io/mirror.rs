@@ -13,7 +13,8 @@ impl Gate {
         acks.free = self.known.mirror == Some(None);
         match (self.known.mirror.flatten(), &mut self.journal) {
             (Some((at, gate, known)), Some(j)) => {
-                let m = Mirror::new(at, gate, known)?;
+                let key = self.config.key.clone().ok_or_else(|| std::io::Error::other(mirror::NO_KEY))?;
+                let m = Mirror::new(at, key, gate, known)?;
                 self.poll.watch(m.bell(), MIRROR, libc::EPOLLIN)?;
                 j.mirror = Some(m);
                 j.tend_mirror();
@@ -61,10 +62,15 @@ impl Gate {
             j.write(&[Entry::Mirror { at: self.known.mirror.flatten() }])?;
         }
         match shape {
-            Shape::Fenced => return Err(std::io::Error::other("another gate has taken over")),
             Shape::Whole if !self.open => self.hear_kernel()?,
             Shape::Whole | Shape::Behind => {}
-            Shape::Away => {
+            Shape::Fenced | Shape::Away => {
+                if shape == Shape::Fenced && self.open {
+                    // Somebody who has the key took the log, and may speak to everyone here by now. So not even the kernel
+                    // is heard any more. What to do about it only the keeper knows: see `mirror.ts`.
+                    self.open = false;
+                    self.acks.as_ref().map_or(Ok(()), |a| self.poll.watch(a.fd(), ACKS, 0))?;
+                }
                 for (_, stream) in self.told.drain(..) {
                     control::answer(&stream, Err(NO_MIRROR.into()));
                 }
@@ -77,6 +83,13 @@ impl Gate {
         Ok(())
     }
 
+    /// Whether those who were connected to another gate may be told anything by this one. If there is a mirror, it has to
+    /// say first that no other one took the log since.
+    pub(super) fn may_call_far(&self) -> bool {
+        let shape = self.journal.as_ref().and_then(|j| j.mirror.as_ref()).map(Mirror::shape);
+        matches!(shape, None | Some(Shape::Whole | Shape::Behind))
+    }
+
     /// Whether a point may be taken. The mirror has to know of it before an older one is removed.
     pub(super) fn may_take_point(&self) -> Result<(), String> {
         let away = self.journal.as_ref().and_then(|j| j.mirror.as_ref()).is_some_and(|m| m.shape() != Shape::Whole);
@@ -85,7 +98,7 @@ impl Gate {
 
     /// Has another machine keep the log, or nobody. Only for whoever makes sure that the last one is asked by no gate.
     pub(super) fn mirror_to(&mut self, at: Option<Addr>) -> Result<(), String> {
-        let (Some(acks), Some(j)) = (&mut self.acks, &mut self.journal) else {
+        let (Some(acks), Some(j), Some(key)) = (&mut self.acks, &mut self.journal, &self.config.key) else {
             return Err("this gate was started without a mirror".into());
         };
         if j.mirror.as_ref().map(|m| m.at) == at {
@@ -120,7 +133,7 @@ impl Gate {
         entries.push(Entry::Mirror { at: self.known.mirror.flatten() });
         j.write(&entries).map_err(failed)?;
         if let Some((at, gate, known)) = self.known.mirror.flatten() {
-            let m = Mirror::new(at, gate, known).map_err(|e| e.to_string())?;
+            let m = Mirror::new(at, key.clone(), gate, known).map_err(|e| e.to_string())?;
             self.poll.watch(m.bell(), MIRROR, libc::EPOLLIN).map_err(|e| e.to_string())?;
             j.mirror = Some(m);
             j.tend_mirror();

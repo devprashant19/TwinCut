@@ -10,6 +10,7 @@ pub mod core;
 pub mod hold;
 pub mod io;
 pub mod journal;
+pub mod key;
 pub mod mask;
 pub mod met;
 pub mod mirror;

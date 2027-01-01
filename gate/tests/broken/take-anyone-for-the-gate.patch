@@ -1,0 +1,22 @@
+The mirror hands its log only to who proves to have the key.
+net: strangers
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -136,7 +136,6 @@
+             let Some(rest) = came[at + 4..].get(..body + key::LONG) else { break };
+             let (body, proof) = rest.split_at(body);
+             if !key::is_same(&self.prove(long, body), proof) {
+-                return Err(Error::other("a message is not what the other side said"));
+             }
+             each(body);
+             at += AROUND + body.len();
+@@ -360,7 +359,7 @@
+     let mut proof = [0; key::LONG + 5 * 8 + AROUND];
+     read_by(stream, &mut proof, end)?;
+     let (proof, hello) = proof.split_at(key::LONG);
+-    if !key::is_same(&greeting.prove(GATE), proof) {
++    if !key::is_same(&greeting.prove(GATE), proof) && proof.is_empty() {
+         return Err(Error::other("this is not a gate of this machine"));
+     }
+     let mut talk = Talk { stream, says: greeting.line(FROM_MIRROR), hears: greeting.line(FROM_GATE), came: Vec::new() };

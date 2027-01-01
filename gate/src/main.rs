@@ -3,6 +3,7 @@ use std::process::ExitCode;
 use twincut_gate::core::{Cover, Turns};
 use twincut_gate::hold::{self, Given};
 use twincut_gate::io::{Config, Gate};
+use twincut_gate::key::Key;
 use twincut_gate::mask::{self, Mask, Seal};
 use twincut_gate::met;
 use twincut_gate::past::{self, Moment, Past};
@@ -25,6 +26,7 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --sync                  and wait for the disk before passing anything on
       --mirror ADDRESS:PORT   send the log to this mirror, and wait for it before passing anything on; or
                               none, to be told of one later
+      --key FILE              32 random bytes that the gate and its mirror share, and nobody else has
       --resume                go on from the log after the gate was lost; on another machine, from the
                               mirror's, in place of the gate that sent it
       --met FILE              there is no log yet, and the machine was in use before: take up the connections in this file,
@@ -36,8 +38,8 @@ twincut-gate: brings an old point of a machine up to date behind its open connec
       --silence S             how long a client or service may be gone without a word (60)
       --inside POINT          this runs in a copy from that point, and plays the log to it: see `slice`
       --paced                 at the original pace
-  twincut-gate mirror --listen ADDRESS:PORT --log FILE
-      keeps the log of a gate on another machine, for the next gate
+  twincut-gate mirror --listen ADDRESS:PORT --log FILE --key FILE
+      keeps the log of a gate on another machine, for the next gate. It has no word for anybody who does not have the key
   twincut-gate shut --listen ADDRESS:PORT [--service ...] [--machine IP]
       keeps this machine from saying anything at the ports of a gate with a mirror, until it runs, and to that machine
   twincut-gate ctl [--control SOCKET] COMMAND
@@ -109,6 +111,7 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
         log: None,
         sync: false,
         mirror: None,
+        key: None,
         resume: false,
         met: None,
         probe_timeout: 15_000,
@@ -160,6 +163,7 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
                     at => Some(at.parse()?),
                 })
             }
+            "--key" => config.key = Some(key(value()?)?),
             "--resume" => config.resume = true,
             "--met" => config.met = Some(value()?.into()),
             "--inside" => inside = Some(value()?.to_owned()),
@@ -185,6 +189,9 @@ fn configure(args: &[String]) -> Result<(Config, Inside), String> {
     if (config.resume || config.met.is_some() || inside.is_some() || config.mirror.is_some()) && config.log.is_none() {
         return Err("--resume, --met, --inside and --mirror need --log".into());
     }
+    if config.mirror.is_some() && config.key.is_none() {
+        return Err("--mirror needs --key".into());
+    }
     if config.listen.is_empty() {
         return Err(USAGE.into());
     }
@@ -208,12 +215,17 @@ fn shut((config, _): (Config, Inside)) -> Result<(), String> {
     done.map(drop).map_err(|e| format!("twincut-gate: {e}"))
 }
 
+/// The file is named here and not what is in it: everybody on a machine sees how a program was started.
+fn key(file: &str) -> Result<Key, String> {
+    Key::read(file.as_ref()).map_err(|e| format!("twincut-gate: --key {file}: {e}"))
+}
+
 fn mirror(args: &[String]) -> Result<(), String> {
-    let [listen, at, log, file] = args else { return Err(USAGE.into()) };
-    if listen != "--listen" || log != "--log" {
+    let [listen, at, log, file, with, secret] = args else { return Err(USAGE.into()) };
+    if listen != "--listen" || log != "--log" || with != "--key" {
         return Err(USAGE.into());
     }
-    twincut_gate::mirror::serve(at.parse()?, file.into()).map_err(|e| format!("twincut-gate: {e}"))
+    twincut_gate::mirror::serve(at.parse()?, file.into(), key(secret)?).map_err(|e| format!("twincut-gate: {e}"))
 }
 
 /// Plays the log to the copy that this runs in. The connections stay open, so something of this stays there.

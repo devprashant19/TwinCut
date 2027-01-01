@@ -1,0 +1,14 @@
+A gate that goes on with a log calls nobody before the mirror has said that it is the one.
+net: only_one
+
+--- a/src/io/mirror.rs
++++ b/src/io/mirror.rs
+@@ -91,7 +91,7 @@
+     /// say first that no other one took the log since.
+     pub(super) fn may_call_far(&self) -> bool {
+         let shape = self.journal.as_ref().and_then(|j| j.mirror.as_ref()).map(Mirror::shape);
+-        matches!(shape, None | Some(Shape::Whole | Shape::Behind))
++        matches!(shape, None | Some(_))
+     }
+ 
+     /// Whether a point may be taken. The mirror has to know of it before an older one is removed.

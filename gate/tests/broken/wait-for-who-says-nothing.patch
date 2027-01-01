@@ -1,0 +1,13 @@
+Whoever calls the mirror has a second to prove to have the key.
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -261,7 +261,7 @@
+ }
+ 
+ /// How long a caller may take to prove who it is.
+-const PROVE: Duration = Duration::from_secs(1);
++const PROVE: Duration = Duration::from_secs(600);
+ 
+ /// How many may be at it at once, and from one address.
+ const CALLERS: usize = 32;

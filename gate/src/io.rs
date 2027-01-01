@@ -6,6 +6,7 @@ use crate::control::{self, Command};
 use crate::core::{Action, Answer, Core, Cover, Excuse, Id, Near, Side, State, To, Turns};
 use crate::hold::{Given, Hands};
 use crate::journal::{Entry, Journal, Sink};
+use crate::key::Key;
 use crate::past::{self, EndsAt, Past};
 use crate::pulse::{Pulse, Verdict};
 use crate::sys::{self, Addr, Ends, Poll, Prober};
@@ -42,6 +43,8 @@ pub struct Config {
     pub sync: bool,
     /// The machine that has to have the log as well before anything leaves.
     pub mirror: Option<Option<Addr>>,
+    /// What only that one and this gate know.
+    pub key: Option<Key>,
     pub resume: bool,
     /// The connections that a machine had before there was a gate, for one that has no log yet.
     pub met: Option<PathBuf>,

@@ -1,0 +1,14 @@
+A gate whose mirror has another one says nothing to anybody, not even that something arrived.
+net: only_one
+
+--- a/src/io/mirror.rs
++++ b/src/io/mirror.rs
+@@ -72,8 +72,6 @@
+                 if shape == Shape::Fenced && self.open {
+                     // Somebody who has the key took the log, and may speak to everyone here by now. So not even the kernel
+                     // is heard any more. What to do about it only the keeper knows: see `mirror.ts`.
+-                    self.open = false;
+-                    self.acks.as_ref().map_or(Ok(()), |a| self.poll.watch(a.fd(), ACKS, 0))?;
+                 }
+                 for (_, stream) in self.told.drain(..) {
+                     control::answer(&stream, Err(NO_MIRROR.into()));

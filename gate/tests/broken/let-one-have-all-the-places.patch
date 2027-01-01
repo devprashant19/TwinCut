@@ -1,0 +1,13 @@
+One address has only so many places at the mirror, and never those of all others.
+
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -279,7 +279,7 @@
+     /// A gate proves it at once. So when there are too many, the one that is at it for longest has to go, and not the one
+     /// that comes: else whoever says nothing would keep the gate out.
+     fn come(&mut self, stream: &Arc<TcpStream>, from: IpAddr) {
+-        let same = self.here.iter().filter(|(_, ip)| *ip == from).count() >= FROM_ONE;
++        let same = self.here.iter().filter(|(_, ip)| *ip == from).count() >= CALLERS;
+         if (same || self.here.len() >= CALLERS)
+             && let Some(first) = self.here.iter().position(|(_, ip)| !same || *ip == from)
+             && let Some((one, _)) = self.here.remove(first)
