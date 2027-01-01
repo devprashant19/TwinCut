@@ -38,3 +38,4 @@ artifacts/private/
 *.log
 fixtures/retail-v1/*.zip
 fixtures/retail-v1/*.xlsx
+/history.jsonl

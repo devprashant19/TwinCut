@@ -233,7 +233,10 @@ export class Calls {
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** Markdown for the page of a workflow's run, or for the terminal if there is none. */
-export const show = (page: string): void => (process.env.GITHUB_STEP_SUMMARY ? fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${page}\n`) : console.log(page));
+export function show(page: string): void {
+  console.log(page);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${page}\n`);
+}
 export const table = (head: string[], rows: (string | number)[][]): string =>
   [head, head.map((_, i) => (i && rows.every((r) => /^[\d*]/.test(String(r[i]))) ? "---:" : "---")), ...rows].map((r) => `| ${r.join(" | ")} |`).join("\n");
 

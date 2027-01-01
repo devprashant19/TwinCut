@@ -40,3 +40,9 @@ jobs:
         run: pnpm tsx live/try.ts "$LOSS"
         env:
           LOSS: ${{ inputs.loss }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: what the clients wrote down
+          path: history.jsonl
+          if-no-files-found: ignore

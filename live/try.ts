@@ -1,9 +1,11 @@
 /**
  * A trial to read. Redis runs in a machine with nothing on disk, eight clients never connect a second time, and the
- * machine is lost. What happened is written as a page, for the summary of a workflow if there is one.
+ * machine is lost. What happened is written as a page, for the summary of a workflow if there is one, and what the
+ * clients wrote down is left in history.jsonl, for anyone who wants to judge it: python3 proof/check.py history.jsonl
  *
  *   live/install.sh && tsx live/try.ts [LOSS]     (kernel panic, hypervisor killed, removed, reset; all if none is named)
  */
+import fs from "node:fs";
 import { inWords } from "../apps/cli/src/keep.js";
 import { Cloud, DEATHS, MIB, save, show, sleep, table, verdictTable, Watched, type Death, type Verdict } from "./cloud.js";
 
@@ -83,7 +85,9 @@ try {
   const checked = await cloud.sh(people, "python3 /check.py /history.jsonl");
   console.log(checked.out, checked.err);
   const verdict = JSON.parse(checked.out) as Verdict;
-  const history = (await cloud.client.machine.fs.readText(people, "/history.jsonl")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as Told).filter((h) => h.told).sort((a, b) => a.told - b.told);
+  const written = await cloud.client.machine.fs.readText(people, "/history.jsonl");
+  fs.writeFileSync("history.jsonl", written);
+  const history = written.split("\n").filter(Boolean).map((line) => JSON.parse(line) as Told).filter((h) => h.told).sort((a, b) => a.told - b.told);
 
   const [first] = losses as [Loss];
   const { last, next } = pause(history, first);
