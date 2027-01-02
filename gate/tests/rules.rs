@@ -222,6 +222,26 @@ fn what_a_lost_machine_still_says_is_for_nobody() {
 }
 
 #[test]
+fn what_a_copy_answers_before_it_is_believed_is_heard_before_it_breaks_off() {
+    let mut c = core();
+    let a = client(&mut c);
+    point(&mut c, "p");
+    ask(&mut c, a, b"q\n");
+    c.lost();
+    c.doubt();
+    back(&mut c, "p", false, &[(a, 0, 0)]);
+    c.near_bytes(a, b"error\n");
+    c.near_broke(a);
+    assert!(
+        !drain(&mut c).iter().any(|did| matches!(did, Action::SendFar(..) | Action::ResetFar(_))),
+        "nobody hears a copy that is not believed"
+    );
+    c.vouch();
+    let heard: Vec<Action> = drain(&mut c).into_iter().filter(|did| matches!(did, Action::SendFar(..) | Action::ResetFar(_))).collect();
+    assert_eq!(heard, [Action::SendFar(a, b"error\n".into()), Action::ResetFar(a)]);
+}
+
+#[test]
 fn a_break_does_not_hide_that_an_answer_is_missing() {
     let mut c = core();
     let a = client(&mut c);
