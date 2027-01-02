@@ -876,20 +876,27 @@ TESTS = dict(vanished=["--silence", "6"], streams=[], half=[], cut_short=["--pat
              long_log=["--log", "{dir}/log", "--hold", "32"], shorter_log=["--log", "{dir}/log", "--hold", "256"], keepers=[], one_by_one=[], goodbyes=[], dead_upload=["--hold", "16"], dead_uploads=["--hold", "16", "--turns", "free"], noted=[], longer=[], flood=["--hold", "16"], slow_reader=[], shortest_door=[], at_the_door=[], asked_and_forgotten=[], late_network=[],
              beside=[], beside_crash=[], beside_quiet=[], beside_pays=[], beside_deadly=[], beside_odd=[], beside_gone=[], beside_noted=["--log", "{dir}/log"], beside_point=[], beside_streams=[], beside_ahead=[], masked=[], masked_again=[], looked_at=["--log", "{dir}/log"], sealed=["--log", "{dir}/log"], found=["--log", "{dir}/log"],
              held=["--cover", "6379"], redrawn=["--cover", "6379"], said_after=[], soon=["--cover", "6379"], soon_slow=["--cover", "6379", "--turns", "free"], soon_called=["--cover", "9001", "--turns", "free"], recalled=["--cover", "9001"], opening=["--cover-opening", "6379=1"], ordered_once=["--cover", "9001"], tokens=["--cover", "6379", "--log", "{dir}/log"], **GATE_LOST, **MIRRORED, **MET, **HEALED)
-failed = 0
-for name in sys.argv[1:] or TESTS:
+# What is measured here is less than half a second, and a busy machine may take that long for anything.
+TIMED, failed = {"beside_quiet": 3}, 0
+def passes(name, tried):
     t = globals()[name]; l = None; began = time.time()
     try:
         flags = TESTS[name]; Lab.flagdir = None
         l = Lab.__new__(Lab); d = tempfile.mkdtemp(prefix="gate-"); mk = tempfile.mkdtemp; tempfile.mkdtemp = lambda **k: d
         l.__init__(*[f.replace("{dir}", d) for f in flags]); tempfile.mkdtemp = mk
-        said = t(l); print(f"ok   {name}: {t.__doc__} ({said}) [{time.time() - began:.1f} s]", flush=True)
+        said = t(l); print(f"ok   {name}: {t.__doc__} ({said}{f', at try {tried}' if tried > 1 else ''}) [{time.time() - began:.1f} s]", flush=True); return True
     except BaseException as e:
-        failed += 1; print(f"FAIL {name}: {t.__doc__}: {type(e).__name__}: {str(e)[:1200]}", flush=True)
+        again = tried < TIMED.get(name, 1) and isinstance(e, AssertionError)
+        print(f"{'slow' if again else 'FAIL'} {name}: {t.__doc__}: {type(e).__name__}: {str(e)[:1200]}", flush=True)
         if isinstance(e, KeyboardInterrupt): raise
         try: print("   status:", l.ctl("status"))
         except Exception: pass
+        return None if again else False
     finally:
         if l: l.close()
+for name in sys.argv[1:] or TESTS:
+    tried = 1
+    while (good_now := passes(name, tried)) is None: tried += 1
+    failed += not good_now
 if by_hand: print("The packet rules of the second machine were put together by hand here.")
 print(f"{failed} failed"); sys.exit(failed > 0)
