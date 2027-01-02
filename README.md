@@ -166,6 +166,15 @@ What took most of the work:
 - **A point has to be there.** A machine lost before its first point is ready is lost. TwinCut leaves it as it is, for you to look at. The same holds while it moves more than the gate can remember, some 64 MB in a second with the default size ([how much is kept](docs/how-it-works.md#how-much-is-kept)).
 - **Without `--mirror`, connections break when the gate's machine is lost.** If that machine starts again, the gate goes on with its log when it was made with `--sync`. Otherwise it begins a new one in front of the machine, which has all that clients were told ([how](docs/how-it-works.md#when-the-gate-is-lost)). If both were lost at once without `--sync`, it says so and brings nothing back. When the gate's worker is gone for good, so is its log. The machine runs on, and `keep` with the same `--port` puts a new gate in front of it, at the old address. When both are gone for good, `start-over` goes back to the newest point.
 
+## What is new
+
+This repository was started during the hackathon, on 29 December 2026, and all of its code has come since then.
+
+- **First, on 29 and 30 December:** the [experiment](experiment/README.md), with its console and the scripts that run it on rented servers. It showed what goes wrong when machines are restored from points of different moments.
+- **Then, from 30 December on:** the gate, the keeper, the `twincut` commands, the second machine and the mirror, the checker, and the tests on Virtax with all that they saved.
+
+A restore brings a machine back as it was at the point. What TwinCut adds is the way from there to the last byte, while the clients hold on to the connections they had: it learns from the copy's own kernel what is missing, feeds it only that, and lets nobody hear the copy before every byte it repeats has been compared. The software in the machine, its kernel and Virtax stay as they are.
+
 ## What is in here
 
 | | |
