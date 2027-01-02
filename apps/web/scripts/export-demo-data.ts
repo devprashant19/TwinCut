@@ -120,6 +120,46 @@ const tourCompact = {
   }),
 };
 
+/** Every run whose clients wrote down what they were told, and what happened in it. */
+const RUNS: [name: string, what: string][] = [
+  ["rounds-strict", "Losses under load, one request at a time"],
+  ["plain", "The same losses with an ordinary restore, without TwinCut"],
+  ["rounds-strict-standby", "Losses with a second machine standing by"],
+  ["rounds-queued", "Losses with many requests at once, in one order"],
+  ["rounds-free", "Losses with requests in any order"],
+  ["full-strict", "Losses at full load, one request at a time"],
+  ["full-queued", "Losses at full load, many requests at once"],
+  ["long-strict", "Losses in a row, as many as we had time for"],
+  ["long-free", "Requests in any order, until a race ends another way"],
+  ["servers", "The machine's own server is lost"],
+  ["servers-gates", "The gate's own server is lost"],
+  ["workers", "The worker of the machine is lost"],
+  ["workers-standby", "The worker of the machine is lost, with one standing by"],
+  ["gates", "The worker of the gate is lost"],
+  ["inside", "A worker is lost while TwinCut itself runs in the cluster"],
+  ["gate-worker", "The worker of a gate without a mirror is lost"],
+  ["step-in", "A gate steps in front of a busy machine, which is then lost"],
+  ["step-in-queued", "The same with many requests at once"],
+  ["step-in-mirror", "The same with a mirror of the gate"],
+  ["past", "Moments of the past are asked while the machine works"],
+  ["heal", "Changes that no request shows are found and undone"],
+  ["heal-standby", "The same with a second machine standing by"],
+];
+const allRuns = RUNS.map(([name, what]) => {
+  const { run, rounds, verdict: v } = readJson<{ run: string; rounds?: number | unknown[]; verdict: Record<string, number | null> }>(`${name}.json`);
+  return {
+    name,
+    what,
+    run,
+    times: Array.isArray(rounds) ? rounds.length : (rounds ?? 1),
+    writes: v.acknowledged_writes,
+    lost: Math.max(v.lost ?? 0, v.forgotten ?? 0),
+    doubled: v.doubled,
+    broken: (v.broken ?? 0) + (v.breaks ?? 0),
+    longest_wait_s: v.longest_wait_s,
+  };
+});
+
 const bundle = {
   generatedAt: new Date().toISOString(),
   fullStrict,
@@ -157,6 +197,7 @@ const bundle = {
   speedElsewhere,
   cores,
   tour: tourCompact,
+  runs: allRuns,
 };
 
 fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });

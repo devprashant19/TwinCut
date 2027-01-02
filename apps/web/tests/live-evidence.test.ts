@@ -59,6 +59,20 @@ describe("the figures on the site are those of the recorded runs", () => {
     expect(LIVE_EVIDENCE[key]).toMatchObject({ run, verdict, min_back_ms: Math.min(...back), max_back_ms: Math.max(...back) });
   });
 
+  it("lists every recorded run that has a count of writes, with its own figures", () => {
+    const names = fs.readdirSync(new URL("../../../evidence/live/", import.meta.url)).filter((f) => /^[a-z-]+\.json$/.test(f)).map((f) => f.slice(0, -5));
+    const counted = names.filter((name) => (recorded(name).verdict as { acknowledged_writes?: number } | undefined)?.acknowledged_writes !== undefined);
+    expect(LIVE_EVIDENCE.runs.map((r) => r.name).sort()).toEqual(counted.sort());
+    for (const line of LIVE_EVIDENCE.runs) {
+      const { run, verdict } = recorded(line.name);
+      const v = verdict as Record<string, number | null>;
+      expect(line).toMatchObject({ run, writes: v.acknowledged_writes, doubled: v.doubled, longest_wait_s: v.longest_wait_s });
+      expect(line.lost).toBe(Math.max(v.lost!, v.forgotten ?? 0));
+      expect(line.broken).toBe(v.broken! + v.breaks!);
+      if (line.name !== "plain") expect([line.lost, line.doubled]).toEqual([0, 0]);
+    }
+  });
+
   it("says of each safeguard what the run without it and the run with it showed", () => {
     const shown = LIVE_EVIDENCE.safeguards.rows.map((r) => [r.name, r.without, r.with]);
     expect(shown).toEqual(rows(recorded("controls").results as Side[]).map(([name, , , without, kept]) => [name, without, kept]));

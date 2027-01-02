@@ -76,6 +76,21 @@ export interface TourScene {
   lines: TourLine[];
 }
 
+/** One line of the list of all runs. */
+export interface RunLine {
+  /** Its file in evidence/live. */
+  name: string;
+  what: string;
+  run: string;
+  /** How many losses, changes or questions there were in it. */
+  times: number;
+  writes: number;
+  lost: number;
+  doubled: number;
+  broken: number;
+  longest_wait_s: number;
+}
+
 /** Eight clients at a limited pace, and a machine that is lost a few times. */
 export interface PacedRun {
   run: string;
@@ -280,4 +295,5 @@ export const LIVE_EVIDENCE = raw as {
   speedElsewhere: { run: string; worker: string; rows: SpeedRow[] };
   cores: { run: string; worker: string; rows: CoreRow[] };
   tour: { run: string; scenes: TourScene[] };
+  runs: RunLine[];
 };

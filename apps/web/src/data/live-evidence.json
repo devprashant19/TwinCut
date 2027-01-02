@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-01T21:13:51.291Z",
+  "generatedAt": "2027-01-02T10:04:00.141Z",
   "fullStrict": {
     "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
     "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
@@ -4209,5 +4209,249 @@
         ]
       }
     ]
-  }
+  },
+  "runs": [
+    {
+      "name": "rounds-strict",
+      "what": "Losses under load, one request at a time",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 12,
+      "writes": 68156,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 1.767
+    },
+    {
+      "name": "plain",
+      "what": "The same losses with an ordinary restore, without TwinCut",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 12,
+      "writes": 73223,
+      "lost": 18609,
+      "doubled": 18609,
+      "broken": 88,
+      "longest_wait_s": 2.034
+    },
+    {
+      "name": "rounds-strict-standby",
+      "what": "Losses with a second machine standing by",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 12,
+      "writes": 65945,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 0.14
+    },
+    {
+      "name": "rounds-queued",
+      "what": "Losses with many requests at once, in one order",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 12,
+      "writes": 21150,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 1.2
+    },
+    {
+      "name": "rounds-free",
+      "what": "Losses with requests in any order",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 8,
+      "writes": 48414,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 2.02
+    },
+    {
+      "name": "full-strict",
+      "what": "Losses at full load, one request at a time",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 6,
+      "writes": 458468,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 4.853
+    },
+    {
+      "name": "full-queued",
+      "what": "Losses at full load, many requests at once",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 6,
+      "writes": 1243394,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 4.793
+    },
+    {
+      "name": "long-strict",
+      "what": "Losses in a row, as many as we had time for",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 300,
+      "writes": 239694,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 1.741
+    },
+    {
+      "name": "long-free",
+      "what": "Requests in any order, until a race ends another way",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 28,
+      "writes": 60337,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 8,
+      "longest_wait_s": 1.789
+    },
+    {
+      "name": "servers",
+      "what": "The machine's own server is lost",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192426883",
+      "times": 20,
+      "writes": 101043,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 8.247
+    },
+    {
+      "name": "servers-gates",
+      "what": "The gate's own server is lost",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192426883",
+      "times": 9,
+      "writes": 116967,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 33.334
+    },
+    {
+      "name": "workers",
+      "what": "The worker of the machine is lost",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 6,
+      "writes": 43637,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 2.019
+    },
+    {
+      "name": "workers-standby",
+      "what": "The worker of the machine is lost, with one standing by",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 6,
+      "writes": 56677,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 2.49
+    },
+    {
+      "name": "gates",
+      "what": "The worker of the gate is lost",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+      "times": 6,
+      "writes": 156519,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 30.474
+    },
+    {
+      "name": "inside",
+      "what": "A worker is lost while TwinCut itself runs in the cluster",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+      "times": 6,
+      "writes": 68951,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 32.104
+    },
+    {
+      "name": "gate-worker",
+      "what": "The worker of a gate without a mirror is lost",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+      "times": 1,
+      "writes": 13275,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 8,
+      "longest_wait_s": 36.185
+    },
+    {
+      "name": "step-in",
+      "what": "A gate steps in front of a busy machine, which is then lost",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 6,
+      "writes": 65578,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 1.961
+    },
+    {
+      "name": "step-in-queued",
+      "what": "The same with many requests at once",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 6,
+      "writes": 21720,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 1.355
+    },
+    {
+      "name": "step-in-mirror",
+      "what": "The same with a mirror of the gate",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192475825",
+      "times": 4,
+      "writes": 42608,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 2.285
+    },
+    {
+      "name": "past",
+      "what": "Moments of the past are asked while the machine works",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 3,
+      "writes": 125011,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 0.212
+    },
+    {
+      "name": "heal",
+      "what": "Changes that no request shows are found and undone",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 4,
+      "writes": 475363,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 1.314
+    },
+    {
+      "name": "heal-standby",
+      "what": "The same with a second machine standing by",
+      "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
+      "times": 2,
+      "writes": 211302,
+      "lost": 0,
+      "doubled": 0,
+      "broken": 0,
+      "longest_wait_s": 0.181
+    }
+  ]
 }

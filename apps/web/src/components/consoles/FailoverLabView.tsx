@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { LIVE_EVIDENCE } from "../../data/live-evidence";
 import { count, runNumber, seconds } from "../../lib/format";
 
-type TabId = "redis-full" | "redis-300" | "servers" | "postgres" | "orders" | "speed";
+type TabId = "all" | "redis-full" | "redis-300" | "servers" | "postgres" | "orders" | "speed";
 
 const WAYS: Record<string, string> = {
   direct: "straight to Redis",
@@ -13,6 +13,81 @@ const WAYS: Record<string, string> = {
   free: "with --turns free",
   "strict-sync": "with --sync",
 };
+
+const FILES = "https://github.com/devprashant19/TwinCut/blob/main/evidence/live";
+
+/** Recorded runs with other figures than what was written. */
+const MORE: [name: string, label: string][] = [
+  ["tour", "The four scenes"],
+  ["postgres-strict", "Postgres 17"],
+  ["postgres-free", "Postgres 17, any order"],
+  ["orders", "Node orders"],
+  ["visits", "Page visits"],
+  ["software", "Nine kinds of server"],
+  ["faults", "Nine faults"],
+  ["controls", "Safeguards taken out"],
+  ["rewind", "Rewind"],
+  ["over", "Start over"],
+  ["speed", "Speed"],
+];
+
+/** Every run, what came of it, and where to check that. */
+function AllRuns() {
+  const ours = LIVE_EVIDENCE.runs.filter((r) => r.name !== "plain");
+  const clean = ours.filter((r) => r.broken === 0);
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <p className="s-body">
+        {ours.length} runs with TwinCut and one without it, each on real Virtax machines. In {clean.length} of the {ours.length}{" "}
+        no connection broke, and in all of them no confirmed write was lost:{" "}
+        {count(ours.reduce((a, r) => a + r.writes, 0))} writes in all. Open a run on GitHub, or the file with its figures.
+      </p>
+      <div className="tc-card tc-table-wrap">
+        <table className="tc-matrix">
+          <thead>
+            <tr>
+              <th>Run</th>
+              <th>Times</th>
+              <th>Writes Told</th>
+              <th>Lost</th>
+              <th>Doubled</th>
+              <th>Broken</th>
+              <th>Longest Wait</th>
+              <th>Check It</th>
+            </tr>
+          </thead>
+          <tbody>
+            {LIVE_EVIDENCE.runs.map((r) => {
+              const figure = (n: number) => <td className="mono" style={{ color: n > 0 ? "var(--crit)" : "var(--tc-neon)" }}>{count(n)}</td>;
+              return (
+                <tr key={r.name}>
+                  <td>{r.what}</td>
+                  <td className="mono">{r.times}</td>
+                  <td className="mono">{count(r.writes)}</td>
+                  {figure(r.lost)}
+                  {figure(r.doubled)}
+                  {figure(r.broken)}
+                  <td className="mono">{r.longest_wait_s.toFixed(1)} s</td>
+                  <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                    <a href={r.run} target="_blank" rel="noreferrer" style={{ color: "var(--tc-cyan)" }}>run</a>
+                    {" · "}
+                    <a href={`${FILES}/${r.name}.json`} target="_blank" rel="noreferrer" style={{ color: "var(--tc-cyan)" }}>file</a>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px", fontSize: 13, color: "var(--text-3)" }}>
+        <span>Runs with other figures:</span>
+        {MORE.map(([name, label]) => (
+          <a key={name} href={`${FILES}/${name}.json`} target="_blank" rel="noreferrer" style={{ color: "var(--text-2)" }}>{label}</a>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** The middle one of the rounds with eight connections. */
 function coresFigure(where: string): number {
@@ -37,6 +112,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
           {(
             [
               ["redis-full", "Redis, Full Load"],
+              ["all", "All Runs"],
               ["redis-300", `${e.longStrict.asked_for} Losses`],
               ["servers", `${e.software.results.length} Servers`],
               ["postgres", "Postgres 17"],
@@ -50,6 +126,8 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
           ))}
         </div>
       </div>
+
+      {tab === "all" && <AllRuns />}
 
       {tab === "redis-full" && (
         <div style={{ display: "grid", gap: 12 }}>
