@@ -43,7 +43,7 @@ function AllRuns() {
         {count(ours.reduce((a, r) => a + r.writes, 0))} writes in all. Open a run on GitHub, or the file with its figures.
       </p>
       <div className="tc-card tc-table-wrap">
-        <table className="tc-matrix">
+        <table className="tc-matrix" style={{ whiteSpace: "nowrap" }}>
           <thead>
             <tr>
               <th>Run</th>
@@ -61,14 +61,14 @@ function AllRuns() {
               const figure = (n: number) => <td className="mono" style={{ color: n > 0 ? "var(--crit)" : "var(--tc-neon)" }}>{count(n)}</td>;
               return (
                 <tr key={r.name}>
-                  <td>{r.what}</td>
+                  <td style={{ whiteSpace: "normal", minWidth: 150 }}>{r.what}</td>
                   <td className="mono">{r.times}</td>
                   <td className="mono">{count(r.writes)}</td>
                   {figure(r.lost)}
                   {figure(r.doubled)}
                   {figure(r.broken)}
                   <td className="mono">{r.longest_wait_s.toFixed(1)} s</td>
-                  <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                  <td className="mono">
                     <a href={r.run} target="_blank" rel="noreferrer" style={{ color: "var(--tc-cyan)" }}>run</a>
                     {" · "}
                     <a href={`${FILES}/${r.name}.json`} target="_blank" rel="noreferrer" style={{ color: "var(--tc-cyan)" }}>file</a>
