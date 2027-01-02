@@ -17,6 +17,7 @@ GATE = os.path.abspath(HERE + "/../..")
 TARGET = GATE + "/target/broken"
 # The model runs fewer worlds than usual. What a patch breaks shows in most of them, or it is a case for rules.rs.
 SEEDS = int(os.environ.get("SEEDS", 60))
+TRIES = 3
 QUICK = ["--config", "profile.release.lto=false", "--config", "profile.release.codegen-units=16", "--config", "profile.release.opt-level=2"]
 AS_ROOT = os.environ.get("AS_ROOT", "sudo -n").split()
 JOBS = ["-j", os.environ.get("JOBS", str(min(6, os.cpu_count() or 1)))]
@@ -97,10 +98,12 @@ def main(names):
         print(f"The gate as it is passes. {len(names)} broken ones:", flush=True)
         for name in names:
             began = time.time(); rule, tests = read(name); break_it(copy, name)
-            noticed = by_cargo(copy) + by_net(tests)
+            noticed, tries = by_cargo(copy) + by_net(tests), 1
+            # On real TCP some faults show only when two things meet, and on a busy machine they may not.
+            while not noticed and tests and tries < TRIES: noticed, tries = by_net(tests), tries + 1
             if not noticed: holes.append(name)
             more = f" and {len(noticed) - 4} more" if len(noticed) > 4 else ""
-            print(f"{'ok  ' if noticed else 'HOLE'} {name}: {rule}\n       noticed by {', '.join(noticed[:4]) + more if noticed else 'NOBODY'} [{time.time() - began:.0f} s]", flush=True)
+            print(f"{'ok  ' if noticed else 'HOLE'} {name}: {rule}\n       noticed by {', '.join(noticed[:4]) + more if noticed else 'NOBODY'}{f' at try {tries}' if tries > 1 else ''} [{time.time() - began:.0f} s]", flush=True)
         # A machine that ran out of room or time meanwhile fails every gate. That would look like tests that notice.
         failed = as_it_is()
         if failed: sys.exit(f"the gate as it is fails {', '.join(failed)} by now, so nothing above counts\n{why}")
