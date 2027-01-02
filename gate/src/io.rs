@@ -393,6 +393,7 @@ pub struct Gate {
     changing: Option<(u64, u64)>,
     /// When the newest point was begun, and where the machine was then in what it says on each connection.
     begun: Instant,
+    spin: Duration,
     stood: HashMap<Id, u64>,
     no_room: Option<Instant>,
     /// Why the machine may be lost. Nothing new that it does counts from here on.
@@ -498,6 +499,7 @@ impl Gate {
             did: None,
             changing: None,
             begun: Instant::now(),
+            spin: Duration::ZERO,
             stood: HashMap::new(),
             no_room: None,
             suspect: short.filter(Option::is_none).map(|_| SHORT.into()),
@@ -602,7 +604,7 @@ impl Gate {
                 wait = wait.min(NO_ROOM.as_millis() as u64);
             }
         }
-        let n = self.poll.wait(events, wait as i32);
+        let n = self.poll.watchful(events, wait as i32, self.spin);
         let now = self.now();
         self.core.tick(now);
         let since = self.keeper.as_ref().map_or(self.begun, |(_, held)| self.begun.max(*held));
@@ -1621,6 +1623,10 @@ impl Gate {
             }
             Command::Hold(id) => {
                 self.hold(id);
+                Ok(())
+            }
+            Command::Spin(us) => {
+                self.spin = Duration::from_micros(us);
                 Ok(())
             }
             Command::Release(id) => {

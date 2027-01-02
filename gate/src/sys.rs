@@ -808,6 +808,24 @@ impl Poll {
         unsafe { libc::epoll_ctl(self.0.as_raw_fd(), libc::EPOLL_CTL_DEL, fd, std::ptr::null_mut()) };
     }
 
+    /// The same, but looks for this long first without going to sleep: waking a processor takes longer than most answers.
+    pub fn watchful(&self, events: &mut [libc::epoll_event], ms: i32, spin: std::time::Duration) -> usize {
+        let mut n = self.wait(events, 0);
+        if n > 0 || ms == 0 {
+            return n;
+        }
+        if !spin.is_zero() {
+            let began = std::time::Instant::now();
+            while began.elapsed() < spin {
+                n = self.wait(events, 0);
+                if n > 0 {
+                    return n;
+                }
+            }
+        }
+        self.wait(events, ms)
+    }
+
     pub fn wait(&self, events: &mut [libc::epoll_event], ms: i32) -> usize {
         // SAFETY: the slice is live and its length is given.
         unsafe { libc::epoll_wait(self.0.as_raw_fd(), events.as_mut_ptr(), events.len() as i32, ms) }.max(0) as usize

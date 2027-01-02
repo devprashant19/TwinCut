@@ -63,6 +63,7 @@ pub enum Command {
         at: Option<Addr>,
         keeper: Option<String>,
     },
+    Spin(u64),
     Quit,
 }
 
@@ -106,6 +107,7 @@ pub fn parse(line: &str) -> Result<Command, String> {
             let number = number.parse().map_err(|e| format!("{number}: {e}"))?;
             Command::Did { number, why: why.map(|w| String::from_utf8_lossy(&w).into()), keeper }
         }
+        ["spin", us] => Command::Spin(us.parse().map_err(|e| format!("{us}: {e}"))?),
         ["quit"] => Command::Quit,
         _ => return Err(format!("not a command: {}", line.trim())),
     })
