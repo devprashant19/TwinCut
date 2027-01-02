@@ -1277,7 +1277,8 @@ impl Core {
         let lsn = self.append(id, Kind::Reset);
         let c = self.conn(id);
         c.reset = Some(lsn);
-        if c.owed.is_empty() {
+        // What a copy said before it was believed is on its way only after this.
+        if c.owed.is_empty() && !(c.far_up && c.far_sent < c.output.end()) {
             self.actions.push(Action::ResetFar(id));
         } else {
             c.reset_owed = true;
