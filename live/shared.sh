@@ -2,7 +2,7 @@
 version=${VIRTAX_VERSION:-0.1.30}
 base=https://storage.googleapis.com/virtax-releases
 installer=virtax-install-linux-x86_64
-declare -A at=([ctl]=172.30.0.11 [one]=172.30.0.21 [two]=172.30.0.22 [three]=172.30.0.23)
+declare -A at=([ctl]=172.30.0.11 [edge]=172.30.0.12 [one]=172.30.0.21 [two]=172.30.0.22 [three]=172.30.0.23)
 nqn=nqn.2026-12.twincut:pool
 pool=00000000-0000-4000-8000-0000000000aa
 
@@ -62,6 +62,19 @@ host_nqn = "nqn.2014-08.twincut:$s"
 host_id = "$(uuidgen --sha1 --namespace @dns --name "$s")"
 E
   done
+  [ -z "${public:-}" ] || cat <<E
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["${at[edge]}/32"]
+only = [{ from = 30000, to = 32767 }]
+[[ingress]]
+name = "edge"
+ssh = "${at[edge]}"
+at = "${at[edge]}"
+addresses = ["${at[edge]}"]
+edge = ["eth0"]
+E
 }
 
 # Installs vx, and says where the cluster is.

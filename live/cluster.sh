@@ -13,6 +13,8 @@ work=${VIRTAX_WORK:-$HOME/virtax-cluster}
 # How long a worker is silent before the cluster calls it dead, in seconds. Virtax takes 30 unless told, and no less.
 dead_after=${DEAD_AFTER:-}
 workers=(one two three)
+# The server through which the outside reaches the public ports.
+public=edge
 
 # The host's end of the cable to a server.
 cable() { grep -lx "$(docker exec "$1" cat /sys/class/net/eth0/iflink)" /sys/class/net/*/ifindex | cut -d/ -f5; }
@@ -59,14 +61,14 @@ E
 docker build -q -t server . >/dev/null
 docker network create --subnet 172.30.0.0/24 -o com.docker.network.bridge.name=servers servers >/dev/null
 for chain in DOCKER-USER FORWARD; do sudo iptables -I "$chain" -i servers -j ACCEPT; sudo iptables -I "$chain" -o servers -j ACCEPT; done
-for s in ctl "${workers[@]}"; do
+for s in ctl edge "${workers[@]}"; do
   dir=/srv/$s; sudo mkdir -p "$dir/modules" "$dir/src" "$dir/virtax"
   sudo cp -a "/lib/modules/$kernel" "$dir/modules/"; sudo cp -a /usr/src/. "$dir/src/"
   uuidgen | tr -d - | sudo tee "$dir/machine-id" >/dev/null
   docker run -d --name "$s" --hostname "$s" --privileged --cgroupns=private --network servers --ip "${at[$s]}" --tmpfs /run --tmpfs /run/lock \
     -v "$dir/modules:/lib/modules" -v "$dir/src:/usr/src" -v /boot:/boot:ro -v "$dir/virtax:/var/lib/virtax" -v "$dir/machine-id:/etc/machine-id" server >/dev/null
 done
-for s in ctl "${workers[@]}"; do timeout 60 sh -c "until ssh ${at[$s]} true 2>/dev/null; do sleep 0.5; done"; done
+for s in ctl edge "${workers[@]}"; do timeout 60 sh -c "until ssh ${at[$s]} true 2>/dev/null; do sleep 0.5; done"; done
 
 # --- Virtax ---
 serve_pool 172.30.0.1
