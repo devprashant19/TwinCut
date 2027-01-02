@@ -10,7 +10,7 @@ For most software that is what one wants. For a gate it is the most dangerous mo
 
 *What TwinCut does:* it asks the kernel itself, ten times a second, by the first sequence numbers of three connections ([Is it still the same machine?](how-it-works.md#is-it-still-the-same-machine)).
 
-*What would help:* a count of starts, or the time of the last one, beside `phase`.
+*What would help:* a count of starts, or the time of the last one, beside `phase`. We asked for it in [#3369](https://github.com/boxd-sh/virtax/issues/3369).
 
 ## 2. A point does not say which moment it shows
 
@@ -72,7 +72,7 @@ A machine is shown the same processor for life, and a copy of it runs only where
 
 *What TwinCut does:* it reads `waiting` while it waits for a copy, takes the copy away after the first try, and never asks that worker again.
 
-*What would help:* placement that knows processors, or a failure of its own kind at once.
+*What would help:* placement that knows processors, or a failure of its own kind at once. We asked for it in [#3367](https://github.com/boxd-sh/virtax/issues/3367).
 
 ## 11. Only the first worker makes disks from images
 
@@ -80,7 +80,7 @@ A disk from an image is made by the first worker by name, also when that one is 
 
 *What TwinCut does:* it leaves a disk of each image that nothing ever runs from, and copies that.
 
-*What would help:* another worker when the first one is dead, or a reason in the disk's state.
+*What would help:* another worker when the first one is dead, or a reason in the disk's state. We asked for it in [#3368](https://github.com/boxd-sh/virtax/issues/3368).
 
 ## 12. Before 0.1.30, a machine took no command while a point of it was taken
 
