@@ -991,6 +991,20 @@ describe("keeper", () => {
     expect((await client.point.list({ labels: { [FOR]: "redis" } })).map((p) => p.name)).toEqual(gate.points);
   });
 
+  it("goes on with the gate that another keeper made in the same moment, and takes nothing of it away", async () => {
+    const create = client.machine.create.bind(client.machine) as (...a: unknown[]) => unknown;
+    let first: Keeper | undefined;
+    const spy = vi.spyOn(client.machine, "create").mockImplementation((async (...a: [{ name: string }]) => {
+      if (a[0].name !== "redis-gate") return create(...a);
+      spy.mockImplementation(((...b: [{ name: string }]) => (b[0].name === "redis-gate" && first ? Promise.reject(new VirtaxError({ class: "conflict", code: "address-taken" } as never)) : create(...b))) as never);
+      first = await protect();
+      throw new VirtaxError({ class: "conflict", code: "address-taken" } as never);
+    }) as never);
+    const second = await protect();
+    expect((await client.machine.list({ labels: { [GATE_FOR]: "redis" } })).map((m) => m.id)).toEqual([first!.gate.machine.id]);
+    expect([second.gate.machine.id, (await kept())?.labels?.[FOR], await client.disk.list({ labels: { [GATE_FOR]: "redis" } })]).toEqual([first!.gate.machine.id, "redis", [expect.anything()]]);
+  }, 20_000);
+
   it("leaves no gate disk behind when the gate's machine cannot be made", async () => {
     const disks = () => client.disk.list({ labels: { [GATE_FOR]: "redis" } });
     const spy = vi.spyOn(client.machine, "create").mockRejectedValue(new VirtaxError({ class: "exhausted", code: "no-room" }));

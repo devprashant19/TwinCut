@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Client, NodeName, OciMachine, OciPoint } from "virtax";
+import { failed, type Client, type NodeName, type OciMachine, type OciPoint } from "virtax";
 import { AT, BARE, FACE, FOR, fromLabels, Gate, GATE_MEMORY, GateLost, HOME, inside, isInPlace, isMasked, netOf, pointName, reason, SPARE_FOR, takenAt, toLabels, type Asked, type GateOptions, type GateStatus, type Kept } from "./gate.js";
 import { canGoOn, forgetGate, LogLost, Mirror, nextGate, type MirrorEvent } from "./mirror.js";
 import { place } from "./place.js";
@@ -310,11 +310,14 @@ export class Keeper {
     const made = await place(client, { needs: machine.needs, memory, apart: [machine.on] })
       .then((on) => Gate.create(client, kept, { ...gate, ...(address ? { address } : {}) }, memory, on))
       .catch(async (error: unknown) => {
+        // Then there is no gate of this keeper, and the one that is there is another keeper's.
+        if (failed(error) && error.failure.code === "address-taken" && (await Gate.find(client, name))) return undefined;
         // Nothing is kept then, and the machine is as it was.
         await forgetGate(client, name).catch(() => undefined);
         await client.machine.update(machine, { labels: machine.labels ?? {} }).catch(() => undefined);
         throw error;
       });
+    if (!made) return Keeper.resume(client, name, options);
     const keeper = new Keeper(client, made, { ...kept, gate: made.address }, options);
     keeper.tell({ what: "protected", address: made.address, machine: machine.id });
     await keeper.takePoint();
