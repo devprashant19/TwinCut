@@ -157,6 +157,7 @@ const none = (v: Verdict) => `${n(v.acknowledged_writes)} writes told, ${v.forgo
 const summed = (v: Verdict, waited = `${v.longest_wait_s.toFixed(1)} s`) => [n(v.acknowledged_writes), n(v.forgotten ?? NaN), n(v.doubled), v.breaks || v.broken, waited];
 
 /** One line for each kind of loss. Only runs whose clients never connect again. */
+const cutOff = (run: Apart | undefined) => run?.rounds.filter((r) => r.how.startsWith("cut off")).length ?? 0;
 const kindsOfLoss: [string, string, (Losses | Workers | Inside | undefined)][] = [
   ["The machine: kernel panic, reset, hypervisor killed, removed", "killed-in-four-ways", strict],
   [`The same, ${long.rounds.length} times in a row`, "killed-in-four-ways", long],
@@ -165,7 +166,7 @@ const kindsOfLoss: [string, string, (Losses | Workers | Inside | undefined)][] =
   ["The whole worker of the machine, killed or cut off", "the-whole-worker-gone", workers],
   ["The same, with a second machine on another worker", "the-whole-worker-gone", workersStandby],
   ["The worker of the gate, with the log on another one (`--mirror`)", "the-gates-worker-gone", gates],
-  ["The server of the machine, on servers that are really apart", "on-separate-servers", separate],
+  [`The server of the machine cut off (${cutOff(separate)} times), or the machine alone removed (${(separate?.rounds.length ?? 0) - cutOff(separate)}), on servers that are really apart`, "on-separate-servers", separate],
   ["The server of the gate, on servers that are really apart (`--mirror`)", "on-separate-servers", separateGates],
   ["Either of two workers that all of TwinCut is on (`--in-cluster`)", "nobody-outside", inside],
 ];

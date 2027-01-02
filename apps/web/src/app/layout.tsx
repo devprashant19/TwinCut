@@ -15,7 +15,7 @@ import "../story/story.css";
 export const metadata: Metadata = {
   title: "TwinCut: a lost Virtax machine comes back behind open connections",
   description:
-    "Brings a lost Virtax machine back from an older point, up to the last byte, behind the connections its clients keep open. For software whose answers can be repeated, and as long as the gate in front of it lives.",
+    "Brings a lost Virtax machine back from an older point, up to the last byte, behind the connections its clients keep open. For software whose answers can be repeated.",
   icons: {
     icon: "/favicon.svg",
   },

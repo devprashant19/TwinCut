@@ -67,9 +67,9 @@ describe("the figures on the site are those of the recorded runs", () => {
       const { run, verdict } = recorded(line.name);
       const v = verdict as Record<string, number | null>;
       expect(line).toMatchObject({ run, writes: v.acknowledged_writes, doubled: v.doubled, longest_wait_s: v.longest_wait_s });
-      expect(line.lost).toBe(Math.max(v.lost!, v.forgotten ?? 0));
+      expect(line.lost).toBe(v.lost! > 0 ? v.lost : v.forgotten);
       expect(line.broken).toBe(v.broken! + v.breaks!);
-      if (line.name !== "plain") expect([line.lost, line.doubled]).toEqual([0, 0]);
+      if (line.name !== "plain") expect([line.lost, line.doubled]).toEqual([line.name === "long-free" ? null : 0, 0]);
     }
   });
 

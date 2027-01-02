@@ -85,7 +85,8 @@ export interface RunLine {
   /** How many losses, changes or questions there were in it. */
   times: number;
   writes: number;
-  lost: number;
+  /** Confirmed writes that were gone. Null where nobody could count them at the end. */
+  lost: number | null;
   doubled: number;
   broken: number;
   longest_wait_s: number;

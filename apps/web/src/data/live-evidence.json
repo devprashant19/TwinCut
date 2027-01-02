@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-02T10:04:00.141Z",
+  "generatedAt": "2027-01-02T11:35:01.324Z",
   "fullStrict": {
     "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
     "commit": "cce8eeb3a700dee49e1763f920fd1eb87923b82d",
@@ -4305,14 +4305,14 @@
       "run": "https://github.com/devprashant19/TwinCut/actions/runs/53184993698",
       "times": 28,
       "writes": 60337,
-      "lost": 0,
+      "lost": null,
       "doubled": 0,
       "broken": 8,
       "longest_wait_s": 1.789
     },
     {
       "name": "servers",
-      "what": "The machine's own server is lost",
+      "what": "On separate servers, the machine's server is cut off or the machine alone is removed",
       "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192426883",
       "times": 20,
       "writes": 101043,
@@ -4323,7 +4323,7 @@
     },
     {
       "name": "servers-gates",
-      "what": "The gate's own server is lost",
+      "what": "On separate servers, the gate's server is lost",
       "run": "https://github.com/devprashant19/TwinCut/actions/runs/53192426883",
       "times": 9,
       "writes": 116967,

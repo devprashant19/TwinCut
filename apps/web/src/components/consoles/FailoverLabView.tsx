@@ -35,12 +35,13 @@ const MORE: [name: string, label: string][] = [
 function AllRuns() {
   const ours = LIVE_EVIDENCE.runs.filter((r) => r.name !== "plain");
   const clean = ours.filter((r) => r.broken === 0);
+  const known = ours.filter((r) => r.lost !== null);
   return (
     <div style={{ display: "grid", gap: 12 }}>
       <p className="s-body">
         {ours.length} runs with TwinCut and one without it, each on real Virtax machines. In {clean.length} of the {ours.length}{" "}
-        no connection broke, and in all of them no confirmed write was lost:{" "}
-        {count(ours.reduce((a, r) => a + r.writes, 0))} writes in all. Open a run on GitHub, or the file with its figures.
+        no connection broke. No confirmed write was lost in the {known.length} where they could be counted at the end:{" "}
+        {count(known.reduce((a, r) => a + r.writes, 0))} writes in all. Open a run on GitHub, or the file with its figures.
       </p>
       <div className="tc-card tc-table-wrap">
         <table className="tc-matrix" style={{ whiteSpace: "nowrap" }}>
@@ -58,7 +59,7 @@ function AllRuns() {
           </thead>
           <tbody>
             {LIVE_EVIDENCE.runs.map((r) => {
-              const figure = (n: number) => <td className="mono" style={{ color: n > 0 ? "var(--crit)" : "var(--tc-neon)" }}>{count(n)}</td>;
+              const figure = (n: number | null) => <td className="mono" style={{ color: n === null ? "var(--text-3)" : n > 0 ? "var(--crit)" : "var(--tc-neon)" }}>{n === null ? "not known" : count(n)}</td>;
               return (
                 <tr key={r.name}>
                   <td style={{ whiteSpace: "normal", minWidth: 150 }}>{r.what}</td>
@@ -334,7 +335,7 @@ export function FailoverLabView({ compact = false }: { compact?: boolean }) {
             </div>
           ))}
           <div style={{ fontSize: 12.5, color: "var(--text-3)" }}>
-            Each figure is the middle one of 3 rounds, on virtual servers with two cores for everything. On such an Intel server
+            Each figure is the middle one of 3 rounds, on virtual servers whose processors, named above it, did everything. On an Intel server with two
             eight connections got {count(coresFigure("anywhere"))} requests a second, and {count(coresFigure("on one processor"))}{" "}
             when the test held the gate and the machine on one processor (cores.json). TwinCut has no option for that.
           </div>
