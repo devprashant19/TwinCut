@@ -132,7 +132,11 @@ What took most of the work:
 | Labels | All that a keeper has to know is in the cluster. If it dies in the middle of a recovery, another one goes on |
 | Secrets, restarts, rules for what goes out, moves of a running machine | With `--in-cluster` two machines on different workers are the keepers. Each can open connections to the API's addresses and to nothing else, and each sees to it that the other is there. They hold a key that can do all that its owner can, so give them one of their own |
 
-[What we saw of Virtax](docs/virtax-notes.md) says what we learned about it on the way.
+[What we saw of Virtax](docs/virtax-notes.md) says what we learned about it on the way, including three upstream issues we filed on `boxd-sh/virtax`:
+
+- [CPU feature mismatches on point copies](https://github.com/boxd-sh/virtax/issues/3367) — a copy of a point is placed on a worker lacking required CPUID features and retried 5 times in ~100 s rather than being placed elsewhere or rejected after the first failure.
+- [Dead first worker blocking `image.oci` disks](https://github.com/boxd-sh/virtax/issues/3368) — while the lowest-named worker is dead, new disks from an image wait silently without routing to a live worker or reporting the blocker in disk state.
+- [Unchanged machine phase after kernel panics and resets](https://github.com/boxd-sh/virtax/issues/3369) — after a reset inside the VM, `phase` stays `running` and `ended` stays empty, giving external watchers no start count or timestamp beside `phase`.
 
 ## What it does not do
 
