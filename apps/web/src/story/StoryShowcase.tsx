@@ -21,6 +21,8 @@ import { SERVERS, ServersScene } from "./scenes/ServersScene";
 import { StepInScene } from "./scenes/StepInScene";
 import { TurnsScene } from "./scenes/TurnsScene";
 
+const FILM = "https://youtu.be/btfH-LEOsMs";
+
 gsap.registerPlugin(ScrollTrigger);
 
 /** Where a scene is there in full. Between two of these, one fades into the next. */
@@ -445,6 +447,10 @@ export function StoryShowcase() {
                     See the Runs
                     <ArrowRight size={14} />
                   </Link>
+                  <a href={FILM} target="_blank" rel="noreferrer" className="s-btn">
+                    <Play size={14} />
+                    The Film
+                  </a>
                 </div>
               </div>
             </div>
@@ -1056,6 +1062,7 @@ then every point was refused`}</pre>
                   <Link href="/failover" className="s-btn s-btn-primary">
                     See the Recorded Runs <ArrowRight size={14} />
                   </Link>
+                  <a href={FILM} target="_blank" rel="noreferrer" className="s-btn">The Film</a>
                   <button
                     type="button"
                     className="s-btn"
